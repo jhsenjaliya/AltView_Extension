@@ -19,6 +19,7 @@ import {
 } from "../shared/constants";
 import { selectRotatingContentType } from "../shared/content-rotation";
 import { buildLocalAssistCard } from "../shared/local-content";
+import { extractPageContext, sanitizeForProvider } from "./context-extractor";
 import {
   getPagePanelOverride,
   getUserPreferences,
@@ -585,11 +586,15 @@ class ContentRuntime {
         : (selectedContentType as FallbackMode);
     const contentSource = deriveContentSource(this.prefs, localModes);
 
+    const pageContext = extractPageContext();
+    const sanitizedContext = sanitizeForProvider(pageContext);
+
     return {
       url: window.location.href,
       title: document.title,
       hostname: window.location.hostname,
       query: readQueryFromUrl(),
+      sanitizedContext,
       preferences: {
         fallbackMode,
         selectedContentType,

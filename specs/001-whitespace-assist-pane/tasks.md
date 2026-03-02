@@ -12,7 +12,7 @@
 
 - [x] T001 Create extension project scaffold in `extension/` with TypeScript build config
 - [x] T002 Add MV3 `extension/manifest.json` with minimum permissions and host rules
-- [ ] T003 [P] Add linting and formatting config for extension codebase
+- [x] T003 [P] Add linting and formatting config for extension codebase
 - [x] T004 [P] Add test runners (Vitest + Playwright) and initial test scripts
 - [x] T004A [P] Author initial OpenAPI contract schema at `specs/001-whitespace-assist-pane/contracts/provider-api.openapi.yaml` defining versioned `/v1/assistant/cards` request/response shapes per constitution Technical Constraints
 
@@ -24,8 +24,8 @@
 - [x] T006 [P] Implement storage adapter for user preferences in `extension/src/shared/storage.ts`
 - [x] T007 [P] Implement service worker message bus in `extension/src/background/service-worker.ts` with routing support for content API requests (prerequisite for T026A content API server integration)
 - [x] T008 Implement shadow-root host and lifecycle utilities in `extension/src/content/injector.ts`, including cleanup/teardown of injected nodes on page unload, navigation, and SPA route changes (FR-016)
-- [ ] T009 Implement page context sanitizer in `extension/src/content/context-extractor.ts`
-- [ ] T010 Implement provider API client with timeout/fallback semantics in `extension/src/provider/client.ts`
+- [x] T009 Implement page context sanitizer in `extension/src/content/context-extractor.ts`
+- [x] T010 Implement provider API client with timeout/fallback semantics in `extension/src/provider/client.ts`
 
 **Checkpoint**: Foundation complete, user stories can proceed independently.
 
@@ -79,10 +79,9 @@
 
 ### Tests for User Story 2
 
-- [ ] T019 [P] [US2] Contract tests for `/v1/assistant/cards` schema validated against `contracts/provider-api.openapi.yaml` (T004A) in `extension/tests/contract/provider-cards.contract.test.ts`
-- [ ] T020 [P] [US2] Unit tests for ranking and fallback in `extension/tests/unit/ranking.test.ts`
-- [ ] T021 [P] [US2] Integration test for network timeout fallback in `extension/tests/integration/fallback.test.ts`
-  > Note: content-api-server.test.ts covers some ranking/fallback behavior but dedicated tests per task not yet created
+- [x] T019 [P] [US2] Contract tests for `/v1/assistant/cards` schema validated against `contracts/provider-api.openapi.yaml` (T004A) in `extension/tests/contract/provider-cards.contract.test.ts`
+- [x] T020 [P] [US2] Unit tests for ranking and fallback in `extension/tests/unit/ranking.test.ts`
+- [x] T021 [P] [US2] Integration test for network timeout fallback in `extension/tests/integration/fallback.test.ts`
 
 ### Implementation for User Story 2
 
@@ -108,7 +107,7 @@
 ### Tests for User Story 3
 
 - [x] T027 [P] [US3] Unit tests for domain rules in `extension/tests/unit/domain-rules.test.ts`
-- [ ] T028 [P] [US3] Integration tests for preference propagation in `extension/tests/integration/preferences.test.ts`
+- [x] T028 [P] [US3] Integration tests for preference propagation in `extension/tests/integration/preferences.test.ts`
 - [ ] T029 [P] [US3] E2E options flow in `extension/tests/e2e/options.spec.ts`
 - [ ] T029A [P] [US3] E2E popup-config layout checks (480px/540px/560px widths) with zero horizontal overflow in `extension/tests/e2e/config-layout.spec.ts`
 
@@ -129,7 +128,7 @@
 - [x] T030D [US3] Redesign config surface with rich grouped sections, helper text, and popup-safe responsive sizing in `extension/config.html` and `extension/options.html`
 - [x] T030E [US3] Ensure config footer save affordance stays reachable in constrained popup heights and status feedback remains visible
 - [x] T031 [US3] Implement domain allowlist/blocklist logic in `extension/src/shared/domain-rules.ts`
-- [ ] T032 [US3] Implement provider data-minimization guardrails in `extension/src/content/context-extractor.ts`
+- [x] T032 [US3] Implement provider data-minimization guardrails in `extension/src/content/context-extractor.ts`
 - [x] T033 [US3] Add quick disable and source transparency controls in `extension/src/content/injector.ts` *(integrated into injector.ts instead of panel/app.tsx)*
 - [x] T033A [US3] Implement action-icon click to always open inline config (no implicit enable-toggle) and keep badge state synced to saved enable preference in `extension/src/background/service-worker.ts`
 - [x] T033C [US3] Add top-level enable/disable control in config header and persist immediately
@@ -142,12 +141,12 @@
 
 ## Phase 6: Polish & Cross-Cutting
 
-- [ ] T034 [P] Add performance instrumentation and logging in `extension/src/shared/telemetry.ts`
-- [ ] T035 [P] Accessibility audit and keyboard navigation fixes in `extension/src/panel/`
-- [ ] T035A [P] Implement `prefers-reduced-motion` support: disable or reduce all panel transitions, animations, and card rotation effects when user preference indicates reduced motion (FR-014A)
+- [x] T034 [P] Add performance instrumentation and logging in `extension/src/shared/telemetry.ts`
+- [x] T035 [P] Accessibility audit and keyboard navigation fixes in `extension/src/content/injector.ts`
+- [x] T035A [P] Implement `prefers-reduced-motion` support: disable or reduce all panel transitions, animations, and card rotation effects when user preference indicates reduced motion (FR-014A)
 - [x] T036 Add problematic-domain suppression list and safeguards in `extension/src/shared/constants.ts`
-- [ ] T037 Validate quickstart end-to-end and update docs in `/specs/001-whitespace-assist-pane/quickstart.md`
-- [ ] T038 [P] Integration test for tab-isolation: verify error state in one tab does not cascade to other tabs (Constitution Principle III)
+- [x] T037 Validate quickstart end-to-end and update docs in `/specs/001-whitespace-assist-pane/quickstart.md`
+- [x] T038 [P] Integration test for tab-isolation: verify error state in one tab does not cascade to other tabs (Constitution Principle III)
 
 ---
 

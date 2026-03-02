@@ -567,10 +567,13 @@ export class ContentApiServer {
         "content-type": "application/json",
       },
       body: JSON.stringify({
-        url: payload.url,
-        title: payload.title,
-        hostname: payload.hostname,
-        query: payload.query,
+        page_context: payload.sanitizedContext ?? {
+          url_class: "other",
+          domain: payload.hostname,
+          title_tokens: [],
+          query_tokens: [],
+          language: "en",
+        },
         selectedContentType: payload.preferences.selectedContentType,
       }),
     });

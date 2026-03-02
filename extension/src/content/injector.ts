@@ -143,6 +143,26 @@ function styles(): string {
       bottom: 6px;
       cursor: nwse-resize;
     }
+
+    .panel:focus-visible {
+      outline: 2px solid rgba(59, 130, 246, 0.6);
+      outline-offset: 2px;
+    }
+
+    .compact:focus-visible {
+      outline: 2px solid rgba(59, 130, 246, 0.6);
+      outline-offset: 2px;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .panel-resize {
+        transition: none;
+      }
+
+      .shell {
+        transition: none;
+      }
+    }
   `;
 }
 
@@ -778,6 +798,7 @@ export class PanelInjector {
       section.className = "panel shell";
       section.setAttribute("role", "complementary");
       section.setAttribute("aria-label", "MySpace Assistant panel");
+      section.tabIndex = 0;
 
       const title = document.createElement("div");
       title.className = "title";

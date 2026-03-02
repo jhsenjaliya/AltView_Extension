@@ -122,6 +122,8 @@ export interface ContentRequestPayload {
   title: string;
   hostname: string;
   query: string;
+  /** Privacy-safe sanitized context for provider payloads (FR-011 / FR-012). */
+  sanitizedContext?: Record<string, unknown>;
   preferences: {
     fallbackMode: FallbackMode;
     selectedContentType: ContentType;

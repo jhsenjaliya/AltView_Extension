@@ -26,7 +26,7 @@ Expected output: distributable files under `extension/dist/`.
 1. Open `chrome://extensions`
 2. Enable **Developer mode**
 3. Click **Load unpacked**
-4. Select `/Users/jsenjaliya/src/AI/MySpace/extension/dist`
+4. Select the `extension/dist` folder within the project root
 
 ## 4. Validate MVP Behavior (US1)
 

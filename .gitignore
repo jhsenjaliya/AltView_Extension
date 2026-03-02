@@ -1,1 +1,8 @@
 extension/node_modules
+extension/dist/
+extension/coverage/
+*.log
+.DS_Store
+.env*
+*.tmp
+*.swp
