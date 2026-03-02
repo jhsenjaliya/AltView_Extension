@@ -115,7 +115,7 @@ As a user, I want a polished inline configuration surface that fits extension po
 - Full-screen media apps and canvas-heavy apps that should be excluded.
 - Single-page apps with frequent DOM mutations triggering rapid re-detection.
 - RTL pages where most whitespace may be on the left.
-- Zoom levels above 125% or below 80% that alter bounding geometry.
+- Zoom levels above 150% or below 80% that alter bounding geometry.
 - Pages with strict CSP and shadow-root hostile style resets.
 
 ## Requirements *(mandatory)*
@@ -131,17 +131,15 @@ As a user, I want a polished inline configuration surface that fits extension po
 - **FR-004D**: When a large stable side-rail whitespace region remains available during scroll, system SHOULD allow the primary panel to track that rail so it stays visible without jitter.
 - **FR-004B**: System MUST render at most one panel by default and up to user-configured maximum panel count when additional safe non-overlapping candidates exist.
 - **FR-004C**: System MUST default to a single panel and allow users to configure maximum panel count from 1 to 5 in config page.
-- **FR-005**: System MUST enforce minimum panel dimensions before rendering full panel mode.
-- **FR-005A**: System MUST size the panel according to a single user-configured whitespace occupancy percentage interpreted as target area usage, bounded by safety margins.
+- **FR-005**: System MUST enforce minimum panel dimensions (200px wide x 150px tall) before rendering full panel mode.
+- **FR-005A**: System MUST size the panel according to a single user-configured whitespace occupancy percentage interpreted as target area usage, bounded by safety margins, and MUST convert this percentage into adaptive panel geometry based on candidate shape (tall side rails expand vertically, wide bands expand horizontally) while inferring panel aspect ratio from whitespace geometry (preferring rail-like vertical panels for tall side columns) and preserving visual breathing room.
 - **FR-005B**: System MUST support adaptive minimum panel thresholds so medium whitespace regions render full panel mode instead of compact mode when safe.
-- **FR-005C**: System MUST convert occupancy percentage into adaptive panel geometry based on candidate shape so tall side rails expand vertically and wide bands expand horizontally while preserving visual breathing room.
-- **FR-005D**: System MUST bias panel placement away from nearby content edges so text is not visually crowded.
-- **FR-005E**: System MUST infer panel aspect from whitespace geometry and prefer rail-like vertical panels for tall side columns while respecting safety limits.
-- **FR-005F**: System MUST support user-selectable side preference (`right` default, `left` optional) and prioritize candidate ranking accordingly when both sides are viable.
+- **FR-005D**: System MUST bias panel placement at least 12px away from nearby content edges so text is not visually crowded.
+- **FR-005F**: System MUST support user-selectable side preference (`right` default, `left` optional) and prioritize candidate ranking accordingly when both sides are viable. *(Config UI: see FR-010I.)*
 - **FR-005G**: System MUST treat padding as reserved clearance from nearby content, not as a direct reduction of the configured occupancy target, except when the candidate cannot physically fit the requested area.
 - **FR-006**: System MUST only render compact fallback mode when a compact rectangle is explicitly verified as clear; otherwise it MUST render hidden.
-- **FR-007**: System MUST re-evaluate placement on resize, orientation change, significant DOM mutation, and tab activation.
-- **FR-007B**: System MUST re-evaluate placement on significant scroll movement and recompute visible panel placement(s) for newly rendered viewport regions.
+- **FR-007**: System MUST re-evaluate placement on resize, orientation change, significant DOM mutation (subtree structural changes affecting layout-relevant elements or > 10 layout-affecting attribute mutations within a debounce window), and tab activation.
+- **FR-007B**: System MUST re-evaluate placement on significant scroll movement (vertical delta > 200px from last evaluation) and recompute visible panel placement(s) for newly rendered viewport regions.
 - **FR-007C**: System MUST re-check the currently held placement on every detection cycle and immediately hide or relocate it if page mutations make that rectangle overlap visible content.
 - **FR-007A**: System MUST provide a developer mode that overlays all detected whitespace candidates with visual boundaries and dimensions.
 - **FR-008**: System MUST rank and render assistive cards using page context, user-enabled content tiles, and daypart-aware source rotation.
@@ -149,8 +147,8 @@ As a user, I want a polished inline configuration surface that fits extension po
 - **FR-008B**: System MUST support built-in API-backed content types for weather, latest news, joke of the day, inspirational quote, photo of the day, market price, history/fun fact, and ads-feed placeholders, while still supporting calendar, reminder, image, Reddit, Google News, X news, and remote URL cards.
 - **FR-009**: System MUST support fallback card strategy when recommendation confidence is low, provider is unavailable, or required API credentials/feeds are missing.
 - **FR-009A**: System MUST delay showing the visible panel shell until content is available for the selected card, rather than flashing an empty box.
-- **FR-010**: System MUST allow user preferences for enable/disable, site allowlist/blocklist, single percentage-based panel occupancy, percentage-based outside padding, fallback content type, and user-selectable maximum panel count.
-- **FR-010A**: System MUST provide a dedicated configuration page for placement and content-source controls, including local/remote/hybrid content source selection, tile-based content-type preferences, optional remote endpoint URL, and API-account placeholder inputs for supported sources.
+- **FR-010**: System MUST allow user preferences for enable/disable, site allowlist/blocklist, single percentage-based panel occupancy, percentage-based outside padding, and user-selectable maximum panel count. *(Placement and behavioral preferences only; content-source preferences are defined in FR-010A.)*
+- **FR-010A**: System MUST provide content-source controls in the configuration page, including local/remote/hybrid content source selection, tile-based content-type preferences, fallback content type, optional remote endpoint URL, and API-account placeholder inputs for supported sources. *(Content and sourcing preferences only; placement preferences are defined in FR-010.)*
 - **FR-010B**: System MUST provide multiple low-stress themes including a website-matched mode and allow users to switch theme from configuration.
 - **FR-010C**: Config UI MUST be popup-safe and responsive for widths from 480px to 560px (default 540px) without horizontal clipping, truncation overlap, or layout breakage.
 - **FR-010D**: Config UI MUST group controls into purposeful sections with inline helper text for advanced settings (placement, sourcing, appearance, site/dev).
@@ -158,7 +156,7 @@ As a user, I want a polished inline configuration surface that fits extension po
 - **FR-010F**: Panel occupancy in config MUST use direct manipulation inside the preview surface rather than detached text or slider-only controls.
 - **FR-010G**: Config UI MUST provide interactive preview controls with one blue handle for panel occupancy and one green handle for whitespace envelope sizing.
 - **FR-010H**: Config UI MUST provide tile-based multi-select content type controls covering calendar, reminder, image, Reddit, Google News, X news, weather, latest news, joke, quote, photo of the day, market, history, ads, and remote URL rather than single-select dropdown.
-- **FR-010I**: Config UI MUST provide tile-based side preference selection and footer close/save actions inside popup surface.
+- **FR-010I**: Config UI MUST provide tile-based side preference selection *(implements UI for FR-005F)* and footer close/save actions inside popup surface.
 - **FR-010J**: Config UI MUST display explicit outside-padding metrics (per-side horizontal and vertical) in both pixels and percentages derived from the chosen whitespace envelope and occupancy settings.
 - **FR-010K**: Visual-comfort theme selection MUST render each option as a full-tile preview background instead of a dot-only indicator.
 - **FR-010L**: Config UI MUST expose current-site preset controls so users can save the current safe panel placement for the active host/path and clear that override later.
@@ -169,15 +167,19 @@ As a user, I want a polished inline configuration surface that fits extension po
 - **FR-012**: System MUST show an in-panel indicator when external data is used to generate recommendations.
 - **FR-013**: System MUST degrade gracefully on unsupported/blocked pages without console error spam.
 - **FR-014**: System MUST keep panel interactions keyboard-accessible and screen-reader navigable.
+- **FR-014A**: System MUST respect `prefers-reduced-motion` by disabling or reducing all panel transitions, animations, and card rotation effects when the user's OS or browser indicates a preference for reduced motion.
 - **FR-015**: System MUST support at least one local-only widget that does not require network calls.
 - **FR-016**: System MUST maintain cleanup for injected nodes on unload/navigation and prevent panel-host accumulation across detection cycles.
-- **FR-017**: Panel visuals MUST avoid artificial cards/chrome by using page-native background and no forced border styling in integrated/matched modes.
+- **FR-017**: Panel visuals MUST avoid artificial cards/chrome by using page-native background and no forced border styling in matched theme mode.
 - **FR-017A**: In `matched` theme mode, system MUST sample rendered background color near panel placement (excluding extension-injected nodes) and apply adaptive text contrast tokens.
 - **FR-018**: Extension action icon click MUST open config inline and MUST NOT toggle enable/disable state by itself.
 - **FR-018A**: Config surface MUST provide an explicit top-level enable/disable control so users can toggle extension state from configuration.
 - **FR-019**: Config surface opened from action icon MUST render inline as action popup (anchored to icon), not as detached window.
 - **FR-020**: System MUST support built-in per-domain placement presets and user-saved per-domain placement presets that can bypass whitespace detection when the preset rectangle still passes the no-overlap safety check.
 - **FR-020A**: System MUST persist page-specific user resize overrides in local storage keyed by exact page URL without hash and apply them only when the resized rectangle still passes the no-overlap safety check.
+- **FR-021**: System MUST inject panel using CSP-compatible techniques (inline styles via Shadow DOM, no external stylesheet injection on the host page) and degrade gracefully on pages with restrictive Content Security Policies.
+- **FR-022**: System MUST support RTL page layouts by detecting document direction and adjusting candidate ranking so whitespace on the logical trailing side (typically left in RTL) is evaluated correctly.
+- **FR-023**: System MUST account for browser zoom levels between 80% and 150% when computing candidate geometry, adjusting bounding rectangles by the effective device pixel ratio.
 
 ### Key Entities *(include if feature involves data)*
 
@@ -189,7 +191,7 @@ As a user, I want a polished inline configuration surface that fits extension po
 - **AssistContentCard**: Renderable unit in panel (content type, title, body, source metadata, optional CTA, relevance score, expiry).
 - **ApiAccountSettings**: User-managed placeholder credentials and source settings for supported API-backed content (weather location, OpenWeather key, News API key/country, API Ninjas key, NASA key, market asset/currency).
 - **UserPreference**: Persisted per-user settings including site rules, panel/whitespace size envelope, fallback mode, and privacy toggles.
-- **ThemePreset**: Visual preset tokens for low-stress backgrounds (`matched`, `mist`, `warm`, `sage`, `cloud`, `integrated`).
+- **ThemePreset**: Visual preset tokens for low-stress backgrounds (`matched`, `mist`, `warm`, `sage`, `cloud`).
 - **BackgroundSample**: Sampled background color candidates near panel coordinates used to compute matched theme tokens.
 - **SidePreference**: User-selected horizontal placement bias (`right`, `left`) used during candidate ranking.
 - **PanelOccupancyPreference**: User-selected target percentage of whitespace area that the panel should occupy; placement engine maps this to actual width/height based on candidate shape.
@@ -209,9 +211,9 @@ As a user, I want a polished inline configuration surface that fits extension po
 - **SC-003**: Placement decision latency (from layout-stable signal to render) is less than 150ms p95 on target hardware.
 - **SC-004**: User-visible overlap incidents with host interactive controls occur in less than 2% of sessions.
 - **SC-005**: At least 80% of provider request failures are recovered by local fallback within 500ms.
-- **SC-006**: At least 85% of beta users report panel relevance or usefulness as neutral-or-better in feedback prompt.
+- **SC-006**: *(Deferred to post-MVP)* At least 85% of beta users report panel relevance or usefulness as neutral-or-better in feedback prompt. Feedback collection mechanism is not in scope for initial implementation; metric will be measured via a separate lightweight survey or in-extension prompt added after core features stabilize.
 - **SC-007**: In popup-based usability checks, config surface renders with zero horizontal overflow incidents across tested widths (480px, 540px, 560px).
-- **SC-008**: In matched-theme checks on representative sites, rendered panel background color differs from locally sampled page background by less than a perceptible threshold in at least 90% of captures.
+- **SC-008**: In matched-theme checks on representative sites, rendered panel background color differs from locally sampled page background by less than CIEDE2000 deltaE 5.0 in at least 90% of captures.
 - **SC-009**: On tall sidebar-style whitespace rails (for example, social/news layouts), the panel renders in full panel mode rather than compact mode in at least 85% of evaluated sessions.
 - **SC-010**: On dense application pages with no verified safe whitespace, the extension renders hidden instead of overlapping content in at least 98% of evaluated sessions.
 - **SC-011**: On pages with saved per-domain presets or per-page resize overrides, the extension restores the saved geometry without falling back to a full whitespace scan in at least 90% of cases where the saved rectangle is still safe.

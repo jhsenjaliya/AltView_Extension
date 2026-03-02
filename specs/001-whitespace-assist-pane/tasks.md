@@ -14,6 +14,7 @@
 - [ ] T002 Add MV3 `extension/manifest.json` with minimum permissions and host rules
 - [ ] T003 [P] Add linting and formatting config for extension codebase
 - [ ] T004 [P] Add test runners (Vitest + Playwright) and initial test scripts
+- [ ] T004A [P] Author initial OpenAPI contract schema at `specs/001-whitespace-assist-pane/contracts/provider-api.openapi.yaml` defining versioned `/v1/assistant/cards` request/response shapes per constitution Technical Constraints
 
 ---
 
@@ -21,8 +22,8 @@
 
 - [ ] T005 Implement shared types in `extension/src/shared/types.ts` from `data-model.md`
 - [ ] T006 [P] Implement storage adapter for user preferences in `extension/src/shared/storage.ts`
-- [ ] T007 [P] Implement service worker message bus in `extension/src/background/service-worker.ts`
-- [ ] T008 Implement shadow-root host and lifecycle utilities in `extension/src/content/injector.ts`
+- [ ] T007 [P] Implement service worker message bus in `extension/src/background/service-worker.ts` with routing support for content API requests (prerequisite for T026A content API server integration)
+- [ ] T008 Implement shadow-root host and lifecycle utilities in `extension/src/content/injector.ts`, including cleanup/teardown of injected nodes on page unload, navigation, and SPA route changes (FR-016)
 - [ ] T009 Implement page context sanitizer in `extension/src/content/context-extractor.ts`
 - [ ] T010 Implement provider API client with timeout/fallback semantics in `extension/src/provider/client.ts`
 
@@ -38,7 +39,7 @@
 
 ### Tests for User Story 1
 
-- [ ] T011 [P] [US1] Unit tests for candidate scoring and largest-area selection in `extension/tests/unit/placement-engine.test.ts`
+- [ ] T011 [P] [US1] Unit tests for candidate scoring, largest-area selection, RTL-aware ranking, and zoom-adjusted geometry in `extension/tests/unit/placement-engine.test.ts`
 - [ ] T012 [P] [US1] Integration test for document-anchored injection/no-overlap in `extension/tests/integration/injector.test.ts`
 - [ ] T013 [P] [US1] E2E viewport resize behavior in `extension/tests/e2e/panel-placement.spec.ts`
 - [ ] T013A [P] [US1] Integration test for multi-candidate whitespace detection in `extension/tests/integration/detector.test.ts`
@@ -57,11 +58,14 @@
 - [ ] T018F [US1] Add rail-aware vertical expansion for tall side whitespace so sidebar-like columns render full-height panels before compact fallback
 - [ ] T018G [US1] Remove unsafe fixed compact fallback and require final clear-rect validation before rendering any compact panel in `extension/src/content/placement-engine.ts`
 - [ ] T018H [US1] Re-check active placements after DOM mutation and hide/reposition immediately when a held rectangle is no longer clear in `extension/src/content/index.ts`
-- [ ] T018I [US1] Allow stable side-rail panels to follow persistent safe rails across scroll without jitter in `extension/src/content/index.ts`
+- [ ] T018I [US1] *(Optional — SHOULD level per FR-004D)* Allow stable side-rail panels to follow persistent safe rails across scroll without jitter in `extension/src/content/index.ts`
 - [ ] T018A [US1] Add developer debug mode to render all whitespace candidates in `extension/src/content/injector.ts` and `extension/src/settings/options.ts`
 - [ ] T018C [US1] Add low-stress light theme presets and apply selected tokens in `extension/src/content/injector.ts`
 - [ ] T018E [US1] Add `matched` theme mode that samples local page background near panel coordinates and applies adaptive contrast in `extension/src/content/injector.ts`
 - [ ] T018D [US1] Add geometry inference from whitespace shape (tall rails, wide bands, balanced blocks) in `extension/src/content/placement-engine.ts`
+- [ ] T018J [US1] Add RTL-aware candidate ranking by detecting document direction and adjusting trailing-side preference (FR-022) in `extension/src/content/placement-engine.ts`
+- [ ] T018K [US1] Add zoom-level compensation (80%-150%) for candidate bounding geometry (FR-023) in `extension/src/content/detector.ts`
+- [ ] T018L [US1] Ensure CSP-compatible injection: all styles via Shadow DOM, no host-page stylesheet injection, graceful degradation on restrictive CSP pages (FR-021) in `extension/src/content/injector.ts`
 
 **Checkpoint**: User Story 1 independently functional.
 
@@ -75,17 +79,17 @@
 
 ### Tests for User Story 2
 
-- [ ] T019 [P] [US2] Contract tests for `/v1/assistant/cards` schema in `extension/tests/contract/provider-cards.contract.test.ts`
+- [ ] T019 [P] [US2] Contract tests for `/v1/assistant/cards` schema validated against `contracts/provider-api.openapi.yaml` (T004A) in `extension/tests/contract/provider-cards.contract.test.ts`
 - [ ] T020 [P] [US2] Unit tests for ranking and fallback in `extension/tests/unit/ranking.test.ts`
 - [ ] T021 [P] [US2] Integration test for network timeout fallback in `extension/tests/integration/fallback.test.ts`
 
 ### Implementation for User Story 2
 
 - [ ] T022 [US2] Implement card ranking pipeline in `extension/src/provider/ranking.ts`
-- [ ] T023 [US2] Implement provider-to-card mapping in `extension/src/provider/mapper.ts`
-- [ ] T024 [US2] Implement fallback card generators in `extension/src/panel/cards/fallback.ts`
+- [ ] T023 [US2] Create and implement provider-to-card mapping module in `extension/src/provider/mapper.ts` (new file)
+- [ ] T024 [US2] Implement fallback card generators in `extension/src/panel/cards/fallback.ts`, ensuring at least one local-only widget requires no network calls (FR-015)
 - [ ] T025 [US2] Implement card rendering components in `extension/src/panel/cards/*.tsx`
-- [ ] T026 [US2] Add source badge and confidence handling in `extension/src/panel/app.tsx`
+- [ ] T026 [US2] Add source badge, confidence handling, and external-data indicator (FR-012) in `extension/src/panel/app.tsx`
 - [ ] T026A [US2] Implement internal queued content API server in `extension/src/background/content-api-server.ts` and integrate with service worker messaging
 - [ ] T026B [US2] Add daypart-aware content rotation plus API-backed content fetchers (weather, latest news, joke, quote, photo of the day, market, history, ads feeds) and safe local placeholders in `extension/src/background/content-api-server.ts`, `extension/src/shared/local-content.ts`, and `extension/src/shared/content-rotation.ts`
 - [ ] T026C [US2] Keep the visible panel hidden until card content is resolved so empty shells never flash on page load in `extension/src/content/index.ts`
@@ -113,15 +117,14 @@
 - [ ] T030A [US3] Add dedicated config page controls for local/remote/hybrid source and remote endpoint in `extension/config.html` + `extension/src/settings/options.ts`
 - [ ] T030B [US3] Add theme selector controls in config page and persist in preferences
 - [ ] T030F [US3] Expose website background matching theme option in config and set as default theme preference
-- [ ] T030C [US3] Add max-boxes control (default 1, max 5) and keep side-preference controls in config page
+- [ ] T030C [US3] Add max-boxes control (default 1, max 5) in config page
 - [ ] T030G [US3] Add side preference selector (left/right) and wire to placement ranking preferences
 - [ ] T030H [US3] Replace content-source dropdowns with tile-based multi-select content type controls (calendar, reminder, image, Reddit, Google News, X news, weather, latest news, joke, quote, photo, market, history, ads, remote) and conditional remote endpoint input
 - [ ] T030I [US3] Add interactive single-occupancy preview control plus whitespace-envelope control in config page
 - [ ] T030J [US3] Add explicit outside-padding readouts (per-side horizontal and vertical in px and %) to config preview metrics
 - [ ] T030K [US3] Update visual-comfort theme tiles to full-tile background previews (not dot-only indicators)
 - [ ] T030L [US3] Add current-site preset controls in config popup so users can save and clear per-host/path placement overrides
-- [ ] T030M [US3] Add on-panel resize handle and persist per-page local size overrides in `chrome.storage.local`
-- [ ] T030N [US3] Use top-right and bottom-right resize dots for safe vertical panel resizing and persist overrides by exact page URL (excluding hash)
+- [ ] T030M [US3] Add compact resize dots at top-right and bottom-right panel corners for safe vertical resizing, persist per-page size overrides in `chrome.storage.local` keyed by exact page URL (excluding hash), and restore overrides only when the resized rectangle passes the no-overlap safety check (FR-010M, FR-010N, FR-020A)
 - [ ] T030D [US3] Redesign config surface with rich grouped sections, helper text, and popup-safe responsive sizing in `extension/config.html` and `extension/options.html`
 - [ ] T030E [US3] Ensure config footer save affordance stays reachable in constrained popup heights and status feedback remains visible
 - [ ] T031 [US3] Implement domain allowlist/blocklist logic in `extension/src/shared/domain-rules.ts`
@@ -140,8 +143,10 @@
 
 - [ ] T034 [P] Add performance instrumentation and logging in `extension/src/shared/telemetry.ts`
 - [ ] T035 [P] Accessibility audit and keyboard navigation fixes in `extension/src/panel/`
+- [ ] T035A [P] Implement `prefers-reduced-motion` support: disable or reduce all panel transitions, animations, and card rotation effects when user preference indicates reduced motion (FR-014A)
 - [ ] T036 Add problematic-domain suppression list and safeguards in `extension/src/shared/constants.ts`
 - [ ] T037 Validate quickstart end-to-end and update docs in `/specs/001-whitespace-assist-pane/quickstart.md`
+- [ ] T038 [P] Integration test for tab-isolation: verify error state in one tab does not cascade to other tabs (Constitution Principle III)
 
 ---
 

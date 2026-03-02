@@ -1,7 +1,7 @@
 # Implementation Plan: Adaptive Whitespace Assistant Panel
 
-**Branch**: `[001-whitespace-assist-pane]` | **Date**: 2026-02-25 | **Spec**: [/Users/jsenjaliya/src/AI/MySpace/specs/001-whitespace-assist-pane/spec.md](/Users/jsenjaliya/src/AI/MySpace/specs/001-whitespace-assist-pane/spec.md)
-**Input**: Feature specification from `/specs/001-whitespace-assist-pane/spec.md`
+**Branch**: `[001-whitespace-assist-pane]` | **Date**: 2026-02-25 | **Spec**: [spec.md](./spec.md)
+**Input**: Feature specification from `specs/001-whitespace-assist-pane/spec.md`
 
 ## Summary
 
@@ -25,14 +25,23 @@ Build a Chrome Extension (MV3) that samples rendered viewport occupancy, extract
 
 *GATE: Must pass before Phase 0 research. Re-check after Phase 1 design.*
 
-Current constitution file is not yet project-customized, so this feature adopts temporary quality gates:
+**Reference**: `.specify/memory/constitution.md` v1.0.0 (Ratified 2026-02-25)
 
-- **Gate A (Privacy)**: Only sanitized context fields may leave the browser; no raw form inputs or full DOM payloads.
-- **Gate B (Non-intrusive UI)**: Injection must never shift host page layout; document-anchored shadow-host only.
-- **Gate C (Reliability)**: Provider unavailability must degrade to local fallback content without user-visible errors.
-- **Gate D (Accessibility)**: Panel navigation must support keyboard and assistive technologies.
+| Principle | Gate | Binding Spec Thresholds | Status |
+|-----------|------|------------------------|--------|
+| I. Non-Intrusive Assistance | Injection must never cause host layout reflow; embedded div placement with compact-mode degradation. | SC-002: CLS impact < 0.01 | Pass |
+| II. Privacy-First Context Handling | Only sanitized context fields may leave the browser; no raw form inputs or full DOM payloads. Schema-constrained payloads only. | FR-011, FR-012 (T032) | Pass |
+| III. Reliable Degradation | Provider unavailability must degrade to local fallback content. Tab isolation. Bounded logging on unsupported pages. | SC-005: 80% fallback recovery < 500ms | Pass |
+| IV. Accessibility As A Product Requirement | Panel keyboard navigation, screen-reader labels, landmark semantics, reducible motion. | FR-014, FR-014A | Pass |
+| V. Measurable Quality Gates | Placement latency, CLS, and overlap thresholds enforced. API contracts versioned via OpenAPI. | SC-002: CLS < 0.01, SC-003: latency < 150ms p95, SC-004: overlap < 2% | Pass |
 
-Gate status at plan time: **Pass with planned implementation controls**.
+**Technical Constraints Compliance**:
+- Runtime: Chrome Extension Manifest V3 (FR-001) ✓
+- Permissions: minimum required set (T002) ✓
+- Storage: browser-provided extension storage only (plan Technical Context) ✓
+- External API contracts: versioned OpenAPI schema at `contracts/provider-api.openapi.yaml` (T004A, T019) ✓
+
+Gate status at plan time: **Pass — all five constitutional principles mapped to spec thresholds and implementation tasks**.
 
 ## Project Structure
 
@@ -54,6 +63,8 @@ specs/001-whitespace-assist-pane/
 ```text
 extension/
 ├── manifest.json
+├── config.html
+├── options.html
 ├── src/
 │   ├── background/
 │   │   ├── service-worker.ts
@@ -62,20 +73,28 @@ extension/
 │   │   ├── detector.ts
 │   │   ├── injector.ts
 │   │   ├── placement-engine.ts
-│   │   └── observers.ts
+│   │   ├── context-extractor.ts
+│   │   ├── observers.ts
+│   │   └── index.ts
 │   ├── panel/
 │   │   ├── app.tsx
 │   │   ├── cards/
 │   │   └── styles.css
 │   ├── provider/
 │   │   ├── client.ts
-│   │   └── ranking.ts
+│   │   ├── ranking.ts
+│   │   └── mapper.ts
 │   ├── settings/
 │   │   └── options.ts
 │   └── shared/
 │       ├── types.ts
 │       ├── constants.ts
-│       └── storage.ts
+│       ├── storage.ts
+│       ├── domain-rules.ts
+│       ├── domain-placement-presets.ts
+│       ├── local-content.ts
+│       ├── content-rotation.ts
+│       └── telemetry.ts
 └── tests/
     ├── unit/
     ├── integration/
@@ -90,3 +109,4 @@ extension/
 | Violation | Why Needed | Simpler Alternative Rejected Because |
 |-----------|------------|-------------------------------------|
 | Optional lightweight visual-occupancy fallback | DOM-only detection can fail on heavily transformed layouts | DOM-only approach produced unstable candidates on complex CSS transforms |
+| Hidden mode instead of always-compact on unsafe pages | Constitution I says "degrade to compact mode and notify the user" but rendering compact in an unsafe rectangle violates the non-intrusive principle itself | Badge state sync (T033A) provides passive notification; active in-page notification would itself risk layout disruption on dense pages |
