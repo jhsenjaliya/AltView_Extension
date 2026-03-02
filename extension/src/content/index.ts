@@ -1,0 +1,1017 @@
+import { detectWhitespaceCandidates, panelRectIsClear } from "./detector";
+import { PanelInjector } from "./injector";
+import { DetectionObservers } from "./observers";
+import {
+  createPanelRectForCandidate,
+  decidePlacement,
+  deriveSizingModel,
+} from "./placement-engine";
+import {
+  buildDomainPresetFromPlacement,
+  resolveDomainPlacementPreset,
+} from "../shared/domain-placement-presets";
+import { isDomainBlocked } from "../shared/domain-rules";
+import {
+  DEFAULT_PREFERENCES,
+  FLEX_MIN_PANEL_HEIGHT,
+  FLEX_MIN_PANEL_WIDTH,
+  SAFE_VIEWPORT_MARGIN,
+} from "../shared/constants";
+import { selectRotatingContentType } from "../shared/content-rotation";
+import { buildLocalAssistCard } from "../shared/local-content";
+import {
+  getPagePanelOverride,
+  getUserPreferences,
+  savePagePanelOverride,
+  STORAGE_KEYS,
+} from "../shared/storage";
+import type {
+  AssistContentCard,
+  ContentSourceMode,
+  ContentType,
+  ContentRequestPayload,
+  ContentResponsePayload,
+  DomainPlacementPreset,
+  FallbackMode,
+  PanelPlacement,
+  PanelSidePreference,
+  PagePanelOverride,
+  PlacementDecision,
+  UserPreferences,
+  ViewportSnapshot,
+  WhitespaceCandidate,
+} from "../shared/types";
+
+interface ContentApiMessageResponse {
+  ok: boolean;
+  response?: ContentResponsePayload;
+  error?: string;
+}
+
+const MIN_CYCLE_GAP_MS = 140;
+
+function readQueryFromUrl(): string {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    return (params.get("q") ?? params.get("query") ?? "").trim();
+  } catch {
+    return "";
+  }
+}
+
+function toAbsolutePlacement(placement: PanelPlacement): PanelPlacement {
+  return {
+    ...placement,
+    panelX: placement.panelX + window.scrollX,
+    panelY: placement.panelY + window.scrollY,
+  };
+}
+
+function panelFromDecision(decision: PlacementDecision): PanelPlacement | null {
+  if (
+    decision.mode === "hidden" ||
+    decision.panelX === null ||
+    decision.panelY === null ||
+    decision.panelWidth === null ||
+    decision.panelHeight === null
+  ) {
+    return null;
+  }
+
+  return {
+    id: "primary",
+    mode: decision.mode,
+    panelX: decision.panelX,
+    panelY: decision.panelY,
+    panelWidth: decision.panelWidth,
+    panelHeight: decision.panelHeight,
+  };
+}
+
+function intersectionRatio(a: PanelPlacement, b: PanelPlacement): number {
+  const left = Math.max(a.panelX, b.panelX);
+  const top = Math.max(a.panelY, b.panelY);
+  const right = Math.min(a.panelX + a.panelWidth, b.panelX + b.panelWidth);
+  const bottom = Math.min(a.panelY + a.panelHeight, b.panelY + b.panelHeight);
+
+  if (right <= left || bottom <= top) {
+    return 0;
+  }
+
+  const overlap = (right - left) * (bottom - top);
+  const minArea = Math.max(
+    1,
+    Math.min(a.panelWidth * a.panelHeight, b.panelWidth * b.panelHeight),
+  );
+
+  return overlap / minArea;
+}
+
+function clampViewportPosition(value: number, size: number, viewportSize: number): number {
+  return Math.max(
+    SAFE_VIEWPORT_MARGIN,
+    Math.min(value, Math.max(SAFE_VIEWPORT_MARGIN, viewportSize - size - SAFE_VIEWPORT_MARGIN)),
+  );
+}
+
+function isPlacementClearInViewport(placement: PanelPlacement): boolean {
+  return panelRectIsClear({
+    x: placement.panelX - window.scrollX,
+    y: placement.panelY - window.scrollY,
+    width: placement.panelWidth,
+    height: placement.panelHeight,
+  });
+}
+
+function isLikelySideRailPlacement(placement: PanelPlacement): boolean {
+  const viewportX = placement.panelX - window.scrollX;
+  const nearLeft = viewportX <= 88;
+  const nearRight = viewportX + placement.panelWidth >= window.innerWidth - 88;
+  const tallEnough = placement.panelHeight >= Math.floor(window.innerHeight * 0.72);
+
+  return tallEnough && (nearLeft || nearRight);
+}
+
+function buildDecisionFromPreset(preset: DomainPlacementPreset): PlacementDecision | null {
+  const viewportWidth = Math.max(1, window.innerWidth);
+  const viewportHeight = Math.max(1, window.innerHeight);
+  const baseWidth = Math.max(
+    FLEX_MIN_PANEL_WIDTH,
+    Math.round((viewportWidth * preset.panelWidthPercent) / 100),
+  );
+  const baseHeight = Math.max(
+    FLEX_MIN_PANEL_HEIGHT,
+    Math.round((viewportHeight * preset.panelHeightPercent) / 100),
+  );
+
+  if (
+    baseWidth > viewportWidth - SAFE_VIEWPORT_MARGIN * 2 ||
+    baseHeight > viewportHeight - SAFE_VIEWPORT_MARGIN * 2
+  ) {
+    return null;
+  }
+
+  const baseX = clampViewportPosition(
+    Math.round((viewportWidth * preset.panelXPercent) / 100),
+    baseWidth,
+    viewportWidth,
+  );
+  const baseY = clampViewportPosition(
+    Math.round((viewportHeight * preset.panelYPercent) / 100),
+    baseHeight,
+    viewportHeight,
+  );
+
+  for (const shrink of [1, 0.94, 0.88]) {
+    const width = Math.max(FLEX_MIN_PANEL_WIDTH, Math.round(baseWidth * shrink));
+    const height = Math.max(FLEX_MIN_PANEL_HEIGHT, Math.round(baseHeight * shrink));
+    const panelX = clampViewportPosition(
+      baseX + Math.round((baseWidth - width) / 2),
+      width,
+      viewportWidth,
+    );
+    const panelY = clampViewportPosition(
+      baseY + Math.round((baseHeight - height) / 2),
+      height,
+      viewportHeight,
+    );
+
+    if (
+      panelRectIsClear({
+        x: panelX,
+        y: panelY,
+        width,
+        height,
+      })
+    ) {
+      return {
+        mode: "panel",
+        selectedCandidateId: `preset:${preset.hostnamePattern}`,
+        panelX,
+        panelY,
+        panelWidth: width,
+        panelHeight: height,
+        reasonCode: "SUCCESS",
+      };
+    }
+  }
+
+  return null;
+}
+
+function buildViewportSnapshot(): ViewportSnapshot {
+  return {
+    timestamp: new Date().toISOString(),
+    viewportWidth: window.innerWidth,
+    viewportHeight: window.innerHeight,
+    whitespaceRatio: 0,
+    candidateRects: [],
+  };
+}
+
+type LocalFallbackMode =
+  | "calendar"
+  | "reminder"
+  | "image"
+  | "reddit"
+  | "google_news"
+  | "x_news"
+  | "weather"
+  | "latest_news"
+  | "joke"
+  | "quote"
+  | "photo_day"
+  | "market"
+  | "history"
+  | "ads";
+const LOCAL_FALLBACK_ORDER: LocalFallbackMode[] = [
+  "calendar",
+  "reminder",
+  "image",
+  "reddit",
+  "google_news",
+  "x_news",
+  "weather",
+  "latest_news",
+  "joke",
+  "quote",
+  "photo_day",
+  "market",
+  "history",
+  "ads",
+];
+
+function fallbackModesFromPreferences(prefs: UserPreferences | null): FallbackMode[] {
+  const enabled = new Set<ContentType>(prefs?.enabledContentTypes ?? ["calendar"]);
+  const localModes = LOCAL_FALLBACK_ORDER.filter((mode) => enabled.has(mode));
+  return localModes.length > 0 ? localModes : ["none"];
+}
+
+function hashString(value: string): number {
+  let hash = 0;
+  for (let index = 0; index < value.length; index += 1) {
+    hash = (hash * 31 + value.charCodeAt(index)) >>> 0;
+  }
+  return hash;
+}
+
+function pickFallbackMode(url: string, modes: FallbackMode[]): FallbackMode {
+  if (modes.length === 0) {
+    return "none";
+  }
+  if (modes.length === 1) {
+    return modes[0];
+  }
+  return modes[hashString(url) % modes.length];
+}
+
+function isAsyncBackedContentType(contentType: ContentType): boolean {
+  return (
+    contentType === "weather" ||
+    contentType === "latest_news" ||
+    contentType === "joke" ||
+    contentType === "quote" ||
+    contentType === "photo_day" ||
+    contentType === "market" ||
+    contentType === "history" ||
+    contentType === "ads" ||
+    contentType === "remote"
+  );
+}
+
+function deriveContentSource(
+  prefs: UserPreferences | null,
+  localModes: FallbackMode[],
+): ContentSourceMode {
+  const enabled = new Set<ContentType>(prefs?.enabledContentTypes ?? ["calendar"]);
+  const hasRemote = enabled.has("remote");
+  const hasLocal = localModes.some((mode) => mode !== "none");
+
+  if (hasRemote && hasLocal) {
+    return "hybrid";
+  }
+  if (hasRemote) {
+    return "remote";
+  }
+  return "local";
+}
+
+function sidePriority(
+  candidate: WhitespaceCandidate,
+  preference: PanelSidePreference,
+): number {
+  if (candidate.edgeAffinity === preference) {
+    return 2;
+  }
+  if (candidate.edgeAffinity === "center") {
+    return 1;
+  }
+  return 0;
+}
+
+function rankCandidatesForSide(
+  candidates: WhitespaceCandidate[],
+  preference: PanelSidePreference,
+): WhitespaceCandidate[] {
+  return [...candidates].sort((a, b) => {
+    const sideDelta = sidePriority(b, preference) - sidePriority(a, preference);
+    if (sideDelta !== 0) {
+      return sideDelta;
+    }
+    return b.area - a.area || b.finalScore - a.finalScore;
+  });
+}
+
+class ContentRuntime {
+  private prefs: UserPreferences | null = null;
+  private readonly injector = new PanelInjector((payload) => {
+    this.handleManualResize(payload.panelWidth, payload.panelHeight);
+  });
+  private readonly observers = new DetectionObservers(() => this.requestRunCycle());
+  private started = false;
+  private warmupTimers: number[] = [];
+  private cycleTimer: number | null = null;
+  private cycleRunning = false;
+  private cycleQueued = false;
+  private lastCycleAt = 0;
+  private destroyed = false;
+  private stablePrimaryPlacement: PanelPlacement | null = null;
+  private stableAnchorScrollX = 0;
+  private stableAnchorScrollY = 0;
+  private lastRenderedPlacements: PanelPlacement[] = [];
+  private pagePanelOverride: PagePanelOverride | null = null;
+
+  private contentCard: AssistContentCard | null = null;
+  private contentRequestKey = "";
+  private contentRequestInFlight = false;
+
+  async start(): Promise<void> {
+    if (this.started) {
+      return;
+    }
+
+    if (window.top !== window.self) {
+      return;
+    }
+
+    this.prefs = await getUserPreferences();
+    this.pagePanelOverride = await getPagePanelOverride(window.location.href);
+    this.started = true;
+
+    if (this.shouldDisable()) {
+      this.renderHidden(this.getDisableReason());
+      return;
+    }
+
+    this.requestRunCycle(true);
+    this.scheduleWarmupReruns();
+    this.observers.start();
+
+    if (typeof chrome !== "undefined" && chrome.storage?.onChanged) {
+      chrome.storage.onChanged.addListener((changes, areaName) => {
+        if (areaName !== "sync" || !changes[STORAGE_KEYS.USER_PREFERENCES]) {
+          return;
+        }
+        void this.refreshPreferences();
+      });
+    }
+
+    if (typeof chrome !== "undefined" && chrome.runtime?.onMessage) {
+      chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+        if (message?.type === "MYSPACE_ASSIST_TAB_ACTIVATED") {
+          this.requestRunCycle();
+          return false;
+        }
+
+        if (message?.type === "MYSPACE_ASSIST_CAPTURE_CURRENT_PLACEMENT") {
+          sendResponse({
+            ok: true,
+            preset: this.captureCurrentDomainPreset(),
+          });
+          return false;
+        }
+
+        return false;
+      });
+    }
+  }
+
+  private shouldDisable(): boolean {
+    if (!this.prefs || !this.prefs.enabled) {
+      return true;
+    }
+
+    return isDomainBlocked(window.location.hostname, this.prefs);
+  }
+
+  private getDisableReason(): "BLOCKED_SITE" | "PERMISSION_DISABLED" {
+    if (!this.prefs || !this.prefs.enabled) {
+      return "PERMISSION_DISABLED";
+    }
+
+    return "BLOCKED_SITE";
+  }
+
+  private async refreshPreferences(): Promise<void> {
+    this.prefs = await getUserPreferences();
+    this.pagePanelOverride = await getPagePanelOverride(window.location.href);
+    this.contentRequestKey = "";
+
+    if (this.shouldDisable()) {
+      this.renderHidden(this.getDisableReason());
+      return;
+    }
+
+    this.requestRunCycle(true);
+  }
+
+  private renderHidden(reason: "BLOCKED_SITE" | "PERMISSION_DISABLED"): void {
+    this.lastRenderedPlacements = [];
+    this.injector.render(
+      {
+        mode: "hidden",
+        selectedCandidateId: null,
+        panelX: null,
+        panelY: null,
+        panelWidth: null,
+        panelHeight: null,
+        reasonCode: reason,
+      },
+      {
+        showAllWhitespace: false,
+        candidates: [],
+        placements: [],
+      },
+    );
+  }
+
+  private applyPagePanelOverride(placements: PanelPlacement[]): PanelPlacement[] {
+    if (!this.pagePanelOverride || placements.length === 0) {
+      return placements;
+    }
+
+    const primary = placements[0];
+    if (!primary || primary.mode !== "panel") {
+      return placements;
+    }
+
+    const width = Math.max(
+      FLEX_MIN_PANEL_WIDTH,
+      Math.min(
+        this.pagePanelOverride.width,
+        window.innerWidth - SAFE_VIEWPORT_MARGIN * 2,
+      ),
+    );
+    const height = Math.max(
+      FLEX_MIN_PANEL_HEIGHT,
+      Math.min(
+        this.pagePanelOverride.height,
+        window.innerHeight - SAFE_VIEWPORT_MARGIN * 2,
+      ),
+    );
+
+    const viewportX = primary.panelX - window.scrollX;
+    const viewportY = primary.panelY - window.scrollY;
+    const anchorRight = viewportX + primary.panelWidth >= window.innerWidth - 64;
+    const anchorBottom = viewportY + primary.panelHeight >= window.innerHeight - 64;
+
+    let nextViewportX = anchorRight
+      ? viewportX + primary.panelWidth - width
+      : viewportX;
+    let nextViewportY = anchorBottom
+      ? viewportY + primary.panelHeight - height
+      : viewportY;
+
+    nextViewportX = clampViewportPosition(nextViewportX, width, window.innerWidth);
+    nextViewportY = clampViewportPosition(nextViewportY, height, window.innerHeight);
+
+    const resizedPrimary: PanelPlacement = {
+      ...primary,
+      panelX: nextViewportX + window.scrollX,
+      panelY: nextViewportY + window.scrollY,
+      panelWidth: width,
+      panelHeight: height,
+    };
+
+    if (!isPlacementClearInViewport(resizedPrimary)) {
+      return placements;
+    }
+
+    return [resizedPrimary, ...placements.slice(1)];
+  }
+
+  private handleManualResize(width: number, height: number): void {
+    this.pagePanelOverride = {
+      pageKey: window.location.href,
+      width,
+      height,
+      updatedAt: new Date().toISOString(),
+    };
+
+    void savePagePanelOverride(window.location.href, {
+      width,
+      height,
+    });
+  }
+
+  private resolveDomainPresetDecision(): PlacementDecision | null {
+    if (!this.prefs?.preferDomainPlacementPresets) {
+      return null;
+    }
+
+    const { preset } = resolveDomainPlacementPreset(
+      this.prefs,
+      window.location.hostname,
+      window.location.pathname,
+    );
+
+    if (!preset) {
+      return null;
+    }
+
+    return buildDecisionFromPreset(preset);
+  }
+
+  private captureCurrentDomainPreset(): DomainPlacementPreset | null {
+    const primary = this.lastRenderedPlacements[0];
+    if (!primary || primary.mode !== "panel" || !isPlacementClearInViewport(primary)) {
+      return null;
+    }
+
+    const viewportPlacement: PanelPlacement = {
+      ...primary,
+      panelX: primary.panelX - window.scrollX,
+      panelY: primary.panelY - window.scrollY,
+    };
+
+    return buildDomainPresetFromPlacement(
+      window.location.hostname,
+      window.location.pathname,
+      viewportPlacement,
+      window.innerWidth,
+      window.innerHeight,
+    );
+  }
+
+  private scheduleWarmupReruns(): void {
+    this.warmupTimers.forEach((timer) => {
+      window.clearTimeout(timer);
+    });
+    this.warmupTimers = [];
+
+    const delays = [450, 1100, 1900];
+    for (const delay of delays) {
+      const timer = window.setTimeout(() => {
+        try {
+          if (!this.started || this.destroyed || this.shouldDisable()) {
+            return;
+          }
+          this.requestRunCycle();
+        } catch (error) {
+          console.warn("[myspace-assistant] warmup rerun failed", error);
+        }
+      }, delay);
+      this.warmupTimers.push(timer);
+    }
+  }
+
+  private contentRequestPayload(): ContentRequestPayload {
+    const localModes = fallbackModesFromPreferences(this.prefs);
+    const enabledTypes = this.prefs?.enabledContentTypes ?? ["calendar"];
+    const selectedContentType = selectRotatingContentType(enabledTypes, new Date());
+    const fallbackMode =
+      selectedContentType === "remote"
+        ? localModes[0] ?? "quote"
+        : (selectedContentType as FallbackMode);
+    const contentSource = deriveContentSource(this.prefs, localModes);
+
+    return {
+      url: window.location.href,
+      title: document.title,
+      hostname: window.location.hostname,
+      query: readQueryFromUrl(),
+      preferences: {
+        fallbackMode,
+        selectedContentType,
+        contentSource,
+        remoteEndpoint: this.prefs?.remoteEndpoint ?? "",
+        apiAccounts: this.prefs?.apiAccounts ?? DEFAULT_PREFERENCES.apiAccounts,
+      },
+    };
+  }
+
+  private contentKey(payload: ContentRequestPayload): string {
+    const localModes = fallbackModesFromPreferences(this.prefs);
+    const enabledTypes = [...new Set(this.prefs?.enabledContentTypes ?? ["calendar"])].join(",");
+
+    return [
+      payload.url,
+      payload.title,
+      localModes.join(","),
+      enabledTypes,
+      payload.preferences.selectedContentType,
+      payload.preferences.fallbackMode,
+      payload.preferences.contentSource,
+      payload.preferences.remoteEndpoint,
+      payload.preferences.apiAccounts.weatherLocation,
+      payload.preferences.apiAccounts.newsCountryCode,
+      payload.preferences.apiAccounts.marketAssetId,
+      payload.preferences.apiAccounts.marketCurrency,
+    ].join("|");
+  }
+
+  private requestFallbackCard(): AssistContentCard {
+    const payload = this.contentRequestPayload();
+    return buildLocalAssistCard({
+      pageTitle: payload.title,
+      query: payload.query,
+      fallbackMode: payload.preferences.fallbackMode,
+    });
+  }
+
+  private ensureContentCard(): void {
+    if (!this.prefs) {
+      return;
+    }
+
+    const payload = this.contentRequestPayload();
+    const key = this.contentKey(payload);
+
+    if (key === this.contentRequestKey && this.contentCard) {
+      return;
+    }
+
+    if (this.contentRequestInFlight && key === this.contentRequestKey) {
+      return;
+    }
+
+    this.contentRequestKey = key;
+    const shouldWaitForAsyncContent =
+      isAsyncBackedContentType(payload.preferences.selectedContentType);
+
+    this.contentCard = shouldWaitForAsyncContent ? null : this.requestFallbackCard();
+    const requestKey = key;
+
+    if (!shouldWaitForAsyncContent) {
+      this.contentRequestInFlight = false;
+      return;
+    }
+
+    if (typeof chrome === "undefined" || !chrome.runtime?.sendMessage) {
+      if (!this.contentCard) {
+        this.contentCard = this.requestFallbackCard();
+      }
+      return;
+    }
+
+    this.contentRequestInFlight = true;
+
+    void chrome.runtime
+      .sendMessage({
+        type: "MYSPACE_ASSIST_CONTENT_REQUEST",
+        payload,
+      })
+      .then((response) => {
+        if (this.contentRequestKey !== requestKey) {
+          return;
+        }
+
+        const typed = response as ContentApiMessageResponse | undefined;
+
+        if (!typed?.ok || !typed.response?.card) {
+          return;
+        }
+
+        this.contentCard = typed.response.card;
+      })
+      .catch(() => {
+        if (this.contentRequestKey === requestKey) {
+          this.contentCard = this.requestFallbackCard();
+        }
+      })
+      .finally(() => {
+        if (this.contentRequestKey === requestKey) {
+          this.contentRequestInFlight = false;
+          this.requestRunCycle();
+        }
+      });
+  }
+
+  private requestRunCycle(immediate = false): void {
+    if (!this.started || this.destroyed || !this.prefs) {
+      return;
+    }
+
+    if (this.shouldDisable()) {
+      this.renderHidden(this.getDisableReason());
+      return;
+    }
+
+    if (document.hidden) {
+      this.cycleQueued = true;
+      return;
+    }
+
+    if (this.cycleRunning || this.cycleTimer !== null) {
+      this.cycleQueued = true;
+      return;
+    }
+
+    const sinceLastCycle = Date.now() - this.lastCycleAt;
+    const delay = immediate ? 0 : Math.max(0, MIN_CYCLE_GAP_MS - sinceLastCycle);
+
+    this.cycleTimer = window.setTimeout(() => {
+      this.cycleTimer = null;
+      this.runCycle();
+    }, delay);
+  }
+
+  private buildPlacements(
+    decision: PlacementDecision,
+    snapshot: ViewportSnapshot,
+    candidates: WhitespaceCandidate[],
+  ): PanelPlacement[] {
+    const primary = panelFromDecision(decision);
+
+    if (!primary) {
+      return [];
+    }
+
+    if (decision.mode !== "panel") {
+      return [toAbsolutePlacement(primary)];
+    }
+
+    const maxBoxes = Math.max(1, Math.min(5, this.prefs?.maxAssistBoxes ?? 1));
+    if (maxBoxes === 1) {
+      return [toAbsolutePlacement(primary)];
+    }
+
+    const sidePreference = this.prefs?.panelSidePreference ?? "right";
+    const sizingModel = deriveSizingModel(this.prefs ?? DEFAULT_PREFERENCES);
+
+    const viewportPlacements: PanelPlacement[] = [primary];
+    const selectedIds = new Set<string>();
+    if (decision.selectedCandidateId) {
+      selectedIds.add(decision.selectedCandidateId);
+    }
+
+    const rankedCandidates = rankCandidatesForSide(
+      candidates.filter((candidate) => !selectedIds.has(candidate.id)),
+      sidePreference,
+    );
+
+    for (const candidate of rankedCandidates) {
+      if (viewportPlacements.length >= maxBoxes) {
+        break;
+      }
+
+      const rect = createPanelRectForCandidate(
+        candidate,
+        snapshot,
+        FLEX_MIN_PANEL_WIDTH,
+        FLEX_MIN_PANEL_HEIGHT,
+        sizingModel,
+      );
+
+      if (!rect) {
+        continue;
+      }
+
+      const candidatePlacement: PanelPlacement = {
+        id: `panel-${viewportPlacements.length + 1}`,
+        mode: "panel",
+        panelX: rect.panelX,
+        panelY: rect.panelY,
+        panelWidth: rect.panelWidth,
+        panelHeight: rect.panelHeight,
+      };
+
+      const overlapsExisting = viewportPlacements.some(
+        (placement) => intersectionRatio(placement, candidatePlacement) >= 0.2,
+      );
+
+      if (overlapsExisting) {
+        continue;
+      }
+
+      viewportPlacements.push(candidatePlacement);
+      selectedIds.add(candidate.id);
+    }
+
+    return viewportPlacements.map((placement) => toAbsolutePlacement(placement));
+  }
+
+  private runCycle(): void {
+    if (!this.prefs || this.destroyed) {
+      return;
+    }
+
+    if (this.shouldDisable()) {
+      this.renderHidden(this.getDisableReason());
+      return;
+    }
+
+    if (this.cycleRunning) {
+      this.cycleQueued = true;
+      return;
+    }
+
+    this.cycleRunning = true;
+    this.lastCycleAt = Date.now();
+    this.cycleQueued = false;
+
+    try {
+      this.ensureContentCard();
+
+      if (!this.contentCard) {
+        this.lastRenderedPlacements = [];
+        this.injector.render(
+          {
+            mode: "hidden",
+            selectedCandidateId: null,
+            panelX: null,
+            panelY: null,
+            panelWidth: null,
+            panelHeight: null,
+            reasonCode: "NO_SPACE",
+          },
+          {
+            showAllWhitespace: this.prefs.debugShowAllWhitespace,
+            candidates: [],
+            placements: [],
+          },
+        );
+        return;
+      }
+
+      const presetDecision = this.resolveDomainPresetDecision();
+      if (presetDecision) {
+        const presetSnapshot = buildViewportSnapshot();
+        const presetPlacements = this.buildPlacements(
+          presetDecision,
+          presetSnapshot,
+          [],
+        );
+        const resizedPresetPlacements = this.applyPagePanelOverride(presetPlacements);
+        const stablePlacements = this.resolveStablePlacements(
+          presetDecision,
+          resizedPresetPlacements,
+        );
+        if (stablePlacements.length > 0) {
+          this.lastRenderedPlacements = stablePlacements;
+          this.injector.render(presetDecision, {
+            showAllWhitespace: this.prefs.debugShowAllWhitespace,
+            candidates: [],
+            placements: stablePlacements,
+            content: this.contentCard ?? this.requestFallbackCard(),
+            showSourceBadge: this.prefs.showSourceBadge,
+            theme: this.prefs.panelTheme,
+          });
+          return;
+        }
+      }
+
+      const result = detectWhitespaceCandidates(this.prefs);
+      const decision = decidePlacement(result.snapshot, result.candidates, this.prefs);
+
+      const placements = this.buildPlacements(
+        decision,
+        result.snapshot,
+        result.candidates,
+      );
+      const resizedPlacements = this.applyPagePanelOverride(placements);
+
+      const stablePlacements = this.resolveStablePlacements(decision, resizedPlacements);
+      this.lastRenderedPlacements = stablePlacements;
+
+      this.injector.render(decision, {
+        showAllWhitespace: this.prefs.debugShowAllWhitespace,
+        candidates: result.candidates,
+        placements: stablePlacements,
+        content: this.contentCard ?? this.requestFallbackCard(),
+        showSourceBadge: this.prefs.showSourceBadge,
+        theme: this.prefs.panelTheme,
+      });
+    } catch (error) {
+      console.warn("[myspace-assistant] detection cycle failed", error);
+    } finally {
+      this.cycleRunning = false;
+      if (this.cycleQueued && !this.destroyed) {
+        this.requestRunCycle();
+      }
+    }
+  }
+
+  destroy(): void {
+    this.destroyed = true;
+    this.warmupTimers.forEach((timer) => {
+      window.clearTimeout(timer);
+    });
+    this.warmupTimers = [];
+    if (this.cycleTimer !== null) {
+      window.clearTimeout(this.cycleTimer);
+      this.cycleTimer = null;
+    }
+    this.observers.stop();
+    this.injector.destroy();
+  }
+
+  private resolveStablePlacements(
+    decision: PlacementDecision,
+    nextPlacements: PanelPlacement[],
+  ): PanelPlacement[] {
+    if (this.stablePrimaryPlacement && !isPlacementClearInViewport(this.stablePrimaryPlacement)) {
+      this.stablePrimaryPlacement = null;
+    }
+
+    if (nextPlacements.length === 0) {
+      this.stablePrimaryPlacement = null;
+      this.stableAnchorScrollX = window.scrollX;
+      this.stableAnchorScrollY = window.scrollY;
+      return nextPlacements;
+    }
+
+    if (decision.mode !== "panel") {
+      this.stablePrimaryPlacement = nextPlacements[0] ?? null;
+      this.stableAnchorScrollX = window.scrollX;
+      this.stableAnchorScrollY = window.scrollY;
+      return nextPlacements;
+    }
+
+    const currentPrimary = nextPlacements[0];
+    if (!isPlacementClearInViewport(currentPrimary)) {
+      this.stablePrimaryPlacement = null;
+      return [];
+    }
+
+    if (!this.stablePrimaryPlacement) {
+      this.stablePrimaryPlacement = currentPrimary;
+      this.stableAnchorScrollX = window.scrollX;
+      this.stableAnchorScrollY = window.scrollY;
+      return nextPlacements;
+    }
+
+    const scrollThresholdX = Math.max(140, Math.floor(window.innerWidth * 0.4));
+    const scrollThresholdY = Math.max(220, Math.floor(window.innerHeight * 0.85));
+    const deltaScrollX = Math.abs(window.scrollX - this.stableAnchorScrollX);
+    const deltaScrollY = Math.abs(window.scrollY - this.stableAnchorScrollY);
+
+    if (deltaScrollX >= scrollThresholdX || deltaScrollY >= scrollThresholdY) {
+      this.stablePrimaryPlacement = currentPrimary;
+      this.stableAnchorScrollX = window.scrollX;
+      this.stableAnchorScrollY = window.scrollY;
+      return nextPlacements;
+    }
+
+    const overlap = intersectionRatio(this.stablePrimaryPlacement, currentPrimary);
+    const stableArea =
+      this.stablePrimaryPlacement.panelWidth * this.stablePrimaryPlacement.panelHeight;
+    const nextArea = currentPrimary.panelWidth * currentPrimary.panelHeight;
+    const areaDelta = Math.abs(nextArea - stableArea) / Math.max(1, stableArea);
+    const xDelta = Math.abs(currentPrimary.panelX - this.stablePrimaryPlacement.panelX);
+    const yDelta = Math.abs(currentPrimary.panelY - this.stablePrimaryPlacement.panelY);
+    const shouldTrackRail =
+      isLikelySideRailPlacement(currentPrimary) &&
+      isLikelySideRailPlacement(this.stablePrimaryPlacement) &&
+      xDelta < 48 &&
+      areaDelta <= 0.28;
+
+    if (shouldTrackRail) {
+      this.stablePrimaryPlacement = currentPrimary;
+      return nextPlacements;
+    }
+
+    const shouldHold =
+      overlap >= 0.58 &&
+      areaDelta <= 0.45 &&
+      xDelta < 120 &&
+      yDelta < 180;
+
+    if (shouldHold) {
+      return [
+        this.stablePrimaryPlacement,
+        ...nextPlacements.slice(1),
+      ];
+    }
+
+    this.stablePrimaryPlacement = currentPrimary;
+    this.stableAnchorScrollX = window.scrollX;
+    this.stableAnchorScrollY = window.scrollY;
+    return nextPlacements;
+  }
+}
+
+function bootstrap(): void {
+  const runtime = new ContentRuntime();
+  void runtime.start();
+
+  window.addEventListener("beforeunload", () => {
+    runtime.destroy();
+  });
+}
+
+if (document.readyState === "loading") {
+  document.addEventListener("DOMContentLoaded", bootstrap, { once: true });
+} else {
+  bootstrap();
+}

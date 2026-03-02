@@ -1,0 +1,774 @@
+import { DEFAULT_PREFERENCES } from "../shared/constants";
+import {
+  removeDomainPreset,
+  resolveDomainPlacementPreset,
+  upsertDomainPreset,
+} from "../shared/domain-placement-presets";
+import { getUserPreferences, saveUserPreferences } from "../shared/storage";
+import type {
+  ContentSourceMode,
+  ContentType,
+  FallbackMode,
+  PanelSidePreference,
+  PanelTheme,
+} from "../shared/types";
+
+const PANEL_USE_MIN_PERCENT = 40;
+const PANEL_USE_MAX_PERCENT = 88;
+const PANEL_PADDING_MIN_PERCENT = 0;
+const PANEL_PADDING_MAX_PERCENT = 20;
+const MAX_ASSIST_BOXES = 5;
+const PREVIEW_OUTER_WIDTH_MIN = 240;
+const PREVIEW_OUTER_WIDTH_MAX = 340;
+const PREVIEW_OUTER_HEIGHT_MIN = 140;
+const PREVIEW_OUTER_HEIGHT_MAX = 220;
+
+type LocalFallbackMode =
+  | "calendar"
+  | "reminder"
+  | "image"
+  | "reddit"
+  | "google_news"
+  | "x_news"
+  | "weather"
+  | "latest_news"
+  | "joke"
+  | "quote"
+  | "photo_day"
+  | "market"
+  | "history"
+  | "ads";
+
+const CONTENT_ORDER: ContentType[] = [
+  "calendar",
+  "reminder",
+  "image",
+  "reddit",
+  "google_news",
+  "x_news",
+  "weather",
+  "latest_news",
+  "joke",
+  "quote",
+  "photo_day",
+  "market",
+  "history",
+  "ads",
+  "remote",
+];
+const LOCAL_FALLBACK_ORDER: LocalFallbackMode[] = [
+  "calendar",
+  "reminder",
+  "image",
+  "reddit",
+  "google_news",
+  "x_news",
+  "weather",
+  "latest_news",
+  "joke",
+  "quote",
+  "photo_day",
+  "market",
+  "history",
+  "ads",
+];
+
+interface UiState {
+  panelUsagePercent: number;
+  whitespacePaddingPercent: number;
+  maxAssistBoxes: 1 | 2 | 3 | 4 | 5;
+  enabledContentTypes: Set<ContentType>;
+  panelSidePreference: PanelSidePreference;
+}
+
+interface ActiveTabContext {
+  tabId: number | null;
+  hostname: string;
+  pathname: string;
+}
+
+const uiState: UiState = {
+  panelUsagePercent: DEFAULT_PREFERENCES.panelUsageWidthPercent,
+  whitespacePaddingPercent: DEFAULT_PREFERENCES.whitespacePaddingPercent,
+  maxAssistBoxes: DEFAULT_PREFERENCES.maxAssistBoxes,
+  enabledContentTypes: new Set(DEFAULT_PREFERENCES.enabledContentTypes),
+  panelSidePreference: DEFAULT_PREFERENCES.panelSidePreference,
+};
+
+const activeTabContext: ActiveTabContext = {
+  tabId: null,
+  hostname: "",
+  pathname: "/",
+};
+
+function byId<T extends HTMLElement>(id: string): T {
+  const element = document.getElementById(id);
+  if (!element) {
+    throw new Error(`Missing options element: ${id}`);
+  }
+  return element as T;
+}
+
+function setStatus(message: string, durationMs = 1800): void {
+  const status = byId<HTMLDivElement>("status");
+  status.textContent = message;
+  window.setTimeout(() => {
+    if (status.textContent === message) {
+      status.textContent = "";
+    }
+  }, durationMs);
+}
+
+function parseDomainLines(value: string): string[] {
+  return value
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean);
+}
+
+function clamp(value: number, min: number, max: number): number {
+  if (!Number.isFinite(value)) {
+    return min;
+  }
+  return Math.max(min, Math.min(max, value));
+}
+
+function clampBoxCount(value: number): 1 | 2 | 3 | 4 | 5 {
+  if (!Number.isFinite(value)) {
+    return 1;
+  }
+  const rounded = Math.round(value);
+  if (rounded <= 1) {
+    return 1;
+  }
+  if (rounded >= MAX_ASSIST_BOXES) {
+    return 5;
+  }
+  return rounded as 2 | 3 | 4;
+}
+
+async function loadActiveTabContext(): Promise<void> {
+  if (typeof chrome === "undefined" || !chrome.tabs?.query) {
+    return;
+  }
+
+  const [activeTab] = await chrome.tabs.query({
+    active: true,
+    currentWindow: true,
+  });
+
+  activeTabContext.tabId = typeof activeTab?.id === "number" ? activeTab.id : null;
+
+  const url = activeTab?.url;
+  if (!url) {
+    activeTabContext.hostname = "";
+    activeTabContext.pathname = "/";
+    return;
+  }
+
+  try {
+    const parsed = new URL(url);
+    activeTabContext.hostname = parsed.hostname.toLowerCase();
+    activeTabContext.pathname = parsed.pathname || "/";
+  } catch {
+    activeTabContext.hostname = "";
+    activeTabContext.pathname = "/";
+  }
+}
+
+function selectedTheme(): PanelTheme {
+  const checked = document.querySelector<HTMLInputElement>(
+    'input[name="panelTheme"]:checked',
+  );
+  const value = checked?.value ?? "matched";
+  if (
+    value === "matched" ||
+    value === "mist" ||
+    value === "integrated" ||
+    value === "warm" ||
+    value === "sage" ||
+    value === "cloud"
+  ) {
+    return value;
+  }
+  return "matched";
+}
+
+function setSelectedTheme(theme: PanelTheme): void {
+  const radio = document.querySelector<HTMLInputElement>(
+    `input[name="panelTheme"][value="${theme}"]`,
+  );
+  if (radio) {
+    radio.checked = true;
+  }
+}
+
+function derivedFallbackMode(): FallbackMode {
+  for (const mode of LOCAL_FALLBACK_ORDER) {
+    if (uiState.enabledContentTypes.has(mode)) {
+      return mode;
+    }
+  }
+  return "none";
+}
+
+function derivedContentSource(): ContentSourceMode {
+  const hasRemote = uiState.enabledContentTypes.has("remote");
+  const hasLocal = LOCAL_FALLBACK_ORDER.some((mode) =>
+    uiState.enabledContentTypes.has(mode),
+  );
+
+  if (hasRemote && hasLocal) {
+    return "hybrid";
+  }
+  if (hasRemote) {
+    return "remote";
+  }
+  return "local";
+}
+
+function setActiveButton(button: HTMLButtonElement, active: boolean): void {
+  button.classList.toggle("active", active);
+  button.setAttribute("aria-pressed", active ? "true" : "false");
+}
+
+function ensurePercentConstraints(): void {
+  uiState.whitespacePaddingPercent = clamp(
+    uiState.whitespacePaddingPercent,
+    PANEL_PADDING_MIN_PERCENT,
+    PANEL_PADDING_MAX_PERCENT,
+  );
+
+  uiState.panelUsagePercent = clamp(
+    uiState.panelUsagePercent,
+    PANEL_USE_MIN_PERCENT,
+    PANEL_USE_MAX_PERCENT,
+  );
+}
+
+function previewStageSize(): { width: number; height: number } {
+  const stage = byId<HTMLDivElement>("sizePreviewStage");
+  const width = clamp(
+    stage.clientWidth - 28,
+    PREVIEW_OUTER_WIDTH_MIN,
+    PREVIEW_OUTER_WIDTH_MAX,
+  );
+  const height = clamp(
+    stage.clientHeight - 24,
+    PREVIEW_OUTER_HEIGHT_MIN,
+    PREVIEW_OUTER_HEIGHT_MAX,
+  );
+
+  return {
+    width: Math.round(width),
+    height: Math.round(height),
+  };
+}
+
+function updateRemoteEndpointVisibility(): void {
+  const remoteGroup = byId<HTMLDivElement>("remoteEndpointGroup");
+  remoteGroup.hidden = !uiState.enabledContentTypes.has("remote");
+}
+
+function loadApiAccountInputs(): void {
+  const api = DEFAULT_PREFERENCES.apiAccounts;
+  byId<HTMLInputElement>("weatherLocation").value = api.weatherLocation;
+  byId<HTMLInputElement>("openWeatherApiKey").value = api.openWeatherApiKey;
+  byId<HTMLInputElement>("newsApiKey").value = api.newsApiKey;
+  byId<HTMLInputElement>("newsCountryCode").value = api.newsCountryCode;
+  byId<HTMLInputElement>("apiNinjasApiKey").value = api.apiNinjasApiKey;
+  byId<HTMLInputElement>("nasaApiKey").value = api.nasaApiKey;
+  byId<HTMLInputElement>("marketAssetId").value = api.marketAssetId;
+  byId<HTMLInputElement>("marketCurrency").value = api.marketCurrency;
+}
+
+function readApiAccountInputs(): typeof DEFAULT_PREFERENCES.apiAccounts {
+  return {
+    weatherLocation: byId<HTMLInputElement>("weatherLocation").value.trim(),
+    openWeatherApiKey: byId<HTMLInputElement>("openWeatherApiKey").value.trim(),
+    newsApiKey: byId<HTMLInputElement>("newsApiKey").value.trim(),
+    newsCountryCode: byId<HTMLInputElement>("newsCountryCode").value.trim().toLowerCase() || "us",
+    apiNinjasApiKey: byId<HTMLInputElement>("apiNinjasApiKey").value.trim(),
+    nasaApiKey: byId<HTMLInputElement>("nasaApiKey").value.trim() || "DEMO_KEY",
+    marketAssetId: byId<HTMLInputElement>("marketAssetId").value.trim().toLowerCase() || "bitcoin",
+    marketCurrency: byId<HTMLInputElement>("marketCurrency").value.trim().toLowerCase() || "usd",
+  };
+}
+
+function renderSizePreview(): void {
+  ensurePercentConstraints();
+
+  const whitespaceBox = byId<HTMLDivElement>("whitespacePreviewBox");
+  const panelBox = byId<HTMLDivElement>("panelPreviewBox");
+
+  const stageSize = previewStageSize();
+  const whitespaceScale = clamp(
+    1 - uiState.whitespacePaddingPercent / 50,
+    1 - PANEL_PADDING_MAX_PERCENT / 50,
+    1,
+  );
+  const whitespaceSize = {
+    width: Math.round(stageSize.width * whitespaceScale),
+    height: Math.round(stageSize.height * whitespaceScale),
+  };
+  whitespaceBox.style.width = `${whitespaceSize.width}px`;
+  whitespaceBox.style.height = `${whitespaceSize.height}px`;
+  const panelScale = Math.sqrt(uiState.panelUsagePercent / 100);
+
+  const panelWidth = Math.round(
+    whitespaceSize.width * panelScale,
+  );
+  const panelHeight = Math.round(
+    whitespaceSize.height * panelScale,
+  );
+  panelBox.style.width = `${panelWidth}px`;
+  panelBox.style.height = `${panelHeight}px`;
+
+  const outsidePaddingX = Math.max(0, Math.round((whitespaceSize.width - panelWidth) / 2));
+  const outsidePaddingY = Math.max(
+    0,
+    Math.round((whitespaceSize.height - panelHeight) / 2),
+  );
+
+  byId<HTMLSpanElement>("panelSizeReadout").textContent =
+    `${Math.round(uiState.panelUsagePercent)}%`;
+  byId<HTMLSpanElement>("panelUsageReadoutValue").textContent =
+    `${Math.round(uiState.panelUsagePercent)}%`;
+  byId<HTMLSpanElement>("whitespaceWidthReadout").textContent =
+    `${Math.round(whitespaceScale * 100)}% (${whitespaceSize.width}px)`;
+  byId<HTMLSpanElement>("whitespaceHeightReadout").textContent =
+    `${Math.round(whitespaceScale * 100)}% (${whitespaceSize.height}px)`;
+  byId<HTMLSpanElement>("outsidePaddingXReadout").textContent =
+    `${outsidePaddingX}px (${Math.round((outsidePaddingX / whitespaceSize.width) * 100)}%)`;
+  byId<HTMLSpanElement>("outsidePaddingYReadout").textContent =
+    `${outsidePaddingY}px (${Math.round((outsidePaddingY / whitespaceSize.height) * 100)}%)`;
+  byId<HTMLSpanElement>("paddingPercentReadout").textContent =
+    `${Math.round(uiState.whitespacePaddingPercent)}%`;
+
+  byId<HTMLInputElement>("panelUsageWidthPercent").value = String(
+    Math.round(uiState.panelUsagePercent),
+  );
+  byId<HTMLInputElement>("panelUsageHeightPercent").value = String(
+    Math.round(uiState.panelUsagePercent),
+  );
+  byId<HTMLInputElement>("whitespacePaddingPercent").value = String(
+    Math.round(uiState.whitespacePaddingPercent),
+  );
+}
+
+function setPanelUsagePercent(nextPercent: number): void {
+  uiState.panelUsagePercent = nextPercent;
+  renderSizePreview();
+}
+
+function setWhitespacePaddingPercent(nextPercent: number): void {
+  uiState.whitespacePaddingPercent = nextPercent;
+  renderSizePreview();
+}
+
+function attachPanelCornerDragHandle(): void {
+  const handle = byId<HTMLButtonElement>("panelCornerHandle");
+
+  handle.addEventListener("pointerdown", (event) => {
+    event.preventDefault();
+
+    const whitespaceBox = byId<HTMLDivElement>("whitespacePreviewBox");
+    const boxWidth = Math.max(1, whitespaceBox.clientWidth);
+    const boxHeight = Math.max(1, whitespaceBox.clientHeight);
+    const startX = event.clientX;
+    const startY = event.clientY;
+    const startPercent = uiState.panelUsagePercent;
+
+    const onPointerMove = (moveEvent: PointerEvent) => {
+      const deltaPercent =
+        (((moveEvent.clientX - startX) / boxWidth) +
+          ((moveEvent.clientY - startY) / boxHeight)) *
+        50;
+      setPanelUsagePercent(startPercent + deltaPercent);
+    };
+
+    const onPointerUp = () => {
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerup", onPointerUp);
+    };
+
+    window.addEventListener("pointermove", onPointerMove);
+    window.addEventListener("pointerup", onPointerUp);
+  });
+}
+
+function attachWhitespaceCornerDragHandle(): void {
+  const handle = byId<HTMLButtonElement>("whitespaceCornerHandle");
+
+  handle.addEventListener("pointerdown", (event) => {
+    event.preventDefault();
+
+    const stageSize = previewStageSize();
+    const startX = event.clientX;
+    const startY = event.clientY;
+    const startScale = clamp(
+      1 - uiState.whitespacePaddingPercent / 50,
+      1 - PANEL_PADDING_MAX_PERCENT / 50,
+      1,
+    );
+
+    const onPointerMove = (moveEvent: PointerEvent) => {
+      const deltaScaleX = ((moveEvent.clientX - startX) * 2) / Math.max(1, stageSize.width);
+      const deltaScaleY = ((moveEvent.clientY - startY) * 2) / Math.max(1, stageSize.height);
+      const nextScale = clamp(
+        startScale + (deltaScaleX + deltaScaleY) / 2,
+        1 - PANEL_PADDING_MAX_PERCENT / 50,
+        1,
+      );
+
+      setWhitespacePaddingPercent((1 - nextScale) * 50);
+    };
+
+    const onPointerUp = () => {
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerup", onPointerUp);
+    };
+
+    window.addEventListener("pointermove", onPointerMove);
+    window.addEventListener("pointerup", onPointerUp);
+  });
+}
+
+function applyBoxCountSelection(): void {
+  const buttons = document.querySelectorAll<HTMLButtonElement>("[data-box-count]");
+  buttons.forEach((button) => {
+    const count = Number(button.dataset.boxCount);
+    setActiveButton(button, count === uiState.maxAssistBoxes);
+  });
+}
+
+function applyContentTypeSelection(): void {
+  const buttons = document.querySelectorAll<HTMLButtonElement>("[data-content-type]");
+  buttons.forEach((button) => {
+    const type = (button.dataset.contentType ?? "") as ContentType;
+    setActiveButton(button, uiState.enabledContentTypes.has(type));
+  });
+  updateRemoteEndpointVisibility();
+}
+
+function applySidePreferenceSelection(): void {
+  const buttons = document.querySelectorAll<HTMLButtonElement>("[data-panel-side]");
+  buttons.forEach((button) => {
+    const side = (button.dataset.panelSide ?? "") as PanelSidePreference;
+    setActiveButton(button, side === uiState.panelSidePreference);
+  });
+}
+
+async function refreshCurrentSitePresetStatus(): Promise<void> {
+  const summary = byId<HTMLDivElement>("currentSiteSummary");
+  const status = byId<HTMLDivElement>("currentSitePresetStatus");
+  const saveButton = byId<HTMLButtonElement>("saveCurrentSitePreset");
+  const clearButton = byId<HTMLButtonElement>("clearCurrentSitePreset");
+  const enabledToggle = byId<HTMLInputElement>("preferDomainPlacementPresets");
+
+  if (!activeTabContext.hostname) {
+    summary.textContent = "Open the popup on a normal web page to manage a site preset.";
+    status.textContent = "No active page detected.";
+    saveButton.disabled = true;
+    clearButton.disabled = true;
+    enabledToggle.disabled = true;
+    return;
+  }
+
+  enabledToggle.disabled = false;
+  summary.textContent = `${activeTabContext.hostname}${activeTabContext.pathname}`;
+
+  const prefs = await getUserPreferences();
+  enabledToggle.checked = prefs.preferDomainPlacementPresets;
+
+  const match = resolveDomainPlacementPreset(
+    prefs,
+    activeTabContext.hostname,
+    activeTabContext.pathname,
+  );
+
+  if (match.source === "user") {
+    status.textContent = "Using your saved placement preset for this page path.";
+  } else if (match.source === "system") {
+    status.textContent = "Using a built-in domain preset. Save to override it for this page path.";
+  } else if (prefs.preferDomainPlacementPresets) {
+    status.textContent = "No saved preset for this page. Detection will run normally.";
+  } else {
+    status.textContent = "Domain presets are disabled. Detection will run normally.";
+  }
+
+  saveButton.disabled = !prefs.preferDomainPlacementPresets || activeTabContext.tabId === null;
+  clearButton.disabled = activeTabContext.tabId === null || match.source !== "user";
+}
+
+async function saveCurrentSitePresetFromTab(): Promise<void> {
+  if (
+    typeof chrome === "undefined" ||
+    !chrome.tabs?.sendMessage ||
+    activeTabContext.tabId === null ||
+    !activeTabContext.hostname
+  ) {
+    setStatus("Active page is not available.");
+    return;
+  }
+
+  const response = await chrome.tabs.sendMessage(activeTabContext.tabId, {
+    type: "MYSPACE_ASSIST_CAPTURE_CURRENT_PLACEMENT",
+  }).catch(() => null);
+
+  const preset = response?.preset;
+  if (!preset) {
+    setStatus("No safe visible panel to save yet.");
+    return;
+  }
+
+  const prefs = await getUserPreferences();
+  await saveUserPreferences({
+    domainPlacementPresets: upsertDomainPreset(prefs.domainPlacementPresets, preset),
+  });
+
+  setStatus("Saved site preset.");
+  await refreshCurrentSitePresetStatus();
+
+  void chrome.tabs.sendMessage(activeTabContext.tabId, {
+    type: "MYSPACE_ASSIST_TAB_ACTIVATED",
+  }).catch(() => undefined);
+}
+
+async function clearCurrentSitePresetOverride(): Promise<void> {
+  if (!activeTabContext.hostname) {
+    return;
+  }
+
+  const prefs = await getUserPreferences();
+  await saveUserPreferences({
+    domainPlacementPresets: removeDomainPreset(
+      prefs.domainPlacementPresets,
+      activeTabContext.hostname,
+      activeTabContext.pathname,
+    ),
+  });
+
+  setStatus("Cleared site preset.");
+  await refreshCurrentSitePresetStatus();
+
+  if (typeof chrome !== "undefined" && chrome.tabs?.sendMessage && activeTabContext.tabId !== null) {
+    void chrome.tabs.sendMessage(activeTabContext.tabId, {
+      type: "MYSPACE_ASSIST_TAB_ACTIVATED",
+    }).catch(() => undefined);
+  }
+}
+
+function setupBoxCountTiles(): void {
+  const buttons = document.querySelectorAll<HTMLButtonElement>("[data-box-count]");
+  buttons.forEach((button) => {
+    button.addEventListener("click", () => {
+      const count = Number(button.dataset.boxCount);
+      uiState.maxAssistBoxes = clampBoxCount(count);
+      applyBoxCountSelection();
+    });
+  });
+}
+
+function setupContentTypeTiles(): void {
+  const buttons = document.querySelectorAll<HTMLButtonElement>("[data-content-type]");
+  buttons.forEach((button) => {
+    button.addEventListener("click", () => {
+      const type = (button.dataset.contentType ?? "") as ContentType;
+      if (!CONTENT_ORDER.includes(type)) {
+        return;
+      }
+
+      if (uiState.enabledContentTypes.has(type)) {
+        if (uiState.enabledContentTypes.size === 1) {
+          return;
+        }
+        uiState.enabledContentTypes.delete(type);
+      } else {
+        uiState.enabledContentTypes.add(type);
+      }
+
+      applyContentTypeSelection();
+    });
+  });
+}
+
+function setupSidePreferenceTiles(): void {
+  const buttons = document.querySelectorAll<HTMLButtonElement>("[data-panel-side]");
+  buttons.forEach((button) => {
+    button.addEventListener("click", () => {
+      const side = (button.dataset.panelSide ?? "") as PanelSidePreference;
+      if (side !== "left" && side !== "right") {
+        return;
+      }
+      uiState.panelSidePreference = side;
+      applySidePreferenceSelection();
+    });
+  });
+}
+
+function closeConfigSurface(): void {
+  window.close();
+}
+
+async function loadOptions(): Promise<void> {
+  const prefs = await getUserPreferences();
+
+  byId<HTMLInputElement>("enabled").checked = prefs.enabled;
+  byId<HTMLInputElement>("preferDomainPlacementPresets").checked =
+    prefs.preferDomainPlacementPresets;
+  byId<HTMLTextAreaElement>("blockedDomains").value = prefs.blockedDomains.join("\n");
+  byId<HTMLInputElement>("remoteEndpoint").value = prefs.remoteEndpoint;
+  byId<HTMLInputElement>("showSourceBadge").checked = prefs.showSourceBadge;
+  byId<HTMLInputElement>("debugShowAllWhitespace").checked =
+    prefs.debugShowAllWhitespace;
+  byId<HTMLInputElement>("weatherLocation").value = prefs.apiAccounts.weatherLocation;
+  byId<HTMLInputElement>("openWeatherApiKey").value = prefs.apiAccounts.openWeatherApiKey;
+  byId<HTMLInputElement>("newsApiKey").value = prefs.apiAccounts.newsApiKey;
+  byId<HTMLInputElement>("newsCountryCode").value = prefs.apiAccounts.newsCountryCode;
+  byId<HTMLInputElement>("apiNinjasApiKey").value = prefs.apiAccounts.apiNinjasApiKey;
+  byId<HTMLInputElement>("nasaApiKey").value = prefs.apiAccounts.nasaApiKey;
+  byId<HTMLInputElement>("marketAssetId").value = prefs.apiAccounts.marketAssetId;
+  byId<HTMLInputElement>("marketCurrency").value = prefs.apiAccounts.marketCurrency;
+
+  uiState.panelUsagePercent = clamp(
+    Math.round(
+      (prefs.panelUsageWidthPercent + prefs.panelUsageHeightPercent) / 2,
+    ),
+    PANEL_USE_MIN_PERCENT,
+    PANEL_USE_MAX_PERCENT,
+  );
+  uiState.whitespacePaddingPercent = clamp(
+    prefs.whitespacePaddingPercent,
+    PANEL_PADDING_MIN_PERCENT,
+    PANEL_PADDING_MAX_PERCENT,
+  );
+
+  uiState.maxAssistBoxes = clampBoxCount(prefs.maxAssistBoxes);
+  uiState.enabledContentTypes = new Set(
+    prefs.enabledContentTypes.length > 0
+      ? prefs.enabledContentTypes
+      : DEFAULT_PREFERENCES.enabledContentTypes,
+  );
+  uiState.panelSidePreference = prefs.panelSidePreference;
+
+  setSelectedTheme(prefs.panelTheme);
+
+  renderSizePreview();
+  applyBoxCountSelection();
+  applyContentTypeSelection();
+  applySidePreferenceSelection();
+  await refreshCurrentSitePresetStatus();
+}
+
+async function saveOptions(): Promise<void> {
+  const enabled = byId<HTMLInputElement>("enabled").checked;
+
+  ensurePercentConstraints();
+
+  const contentTypes = CONTENT_ORDER.filter((type) =>
+    uiState.enabledContentTypes.has(type),
+  );
+
+  await saveUserPreferences({
+    enabled,
+    preferDomainPlacementPresets: byId<HTMLInputElement>("preferDomainPlacementPresets").checked,
+    panelUsageWidthPercent: Math.round(uiState.panelUsagePercent),
+    panelUsageHeightPercent: Math.round(uiState.panelUsagePercent),
+    whitespacePaddingPercent: Math.round(uiState.whitespacePaddingPercent),
+    maxAssistBoxes: uiState.maxAssistBoxes,
+    panelSidePreference: uiState.panelSidePreference,
+    enabledContentTypes: contentTypes,
+    blockedDomains: parseDomainLines(byId<HTMLTextAreaElement>("blockedDomains").value),
+    fallbackMode: derivedFallbackMode(),
+    contentSource: derivedContentSource(),
+    remoteEndpoint: byId<HTMLInputElement>("remoteEndpoint").value.trim(),
+    apiAccounts: readApiAccountInputs(),
+    panelTheme: selectedTheme(),
+    showSourceBadge: byId<HTMLInputElement>("showSourceBadge").checked,
+    debugShowAllWhitespace: byId<HTMLInputElement>("debugShowAllWhitespace").checked,
+  });
+
+  setStatus("Saved");
+  closeConfigSurface();
+}
+
+async function saveEnabledImmediately(): Promise<void> {
+  const enabled = byId<HTMLInputElement>("enabled").checked;
+  await saveUserPreferences({ enabled });
+  setStatus(enabled ? "Extension enabled" : "Extension disabled", 1600);
+}
+
+async function saveDomainPresetPreferenceImmediately(): Promise<void> {
+  const preferDomainPlacementPresets = byId<HTMLInputElement>(
+    "preferDomainPlacementPresets",
+  ).checked;
+  await saveUserPreferences({
+    preferDomainPlacementPresets,
+  });
+  setStatus(
+    preferDomainPlacementPresets ? "Domain presets enabled" : "Domain presets disabled",
+    1600,
+  );
+  await refreshCurrentSitePresetStatus();
+
+  if (typeof chrome !== "undefined" && chrome.tabs?.sendMessage && activeTabContext.tabId !== null) {
+    void chrome.tabs.sendMessage(activeTabContext.tabId, {
+      type: "MYSPACE_ASSIST_TAB_ACTIVATED",
+    }).catch(() => undefined);
+  }
+}
+
+function maybeNotifyPopupReady(): void {
+  if (!window.location.pathname.endsWith("/config.html")) {
+    return;
+  }
+
+  void chrome.runtime.sendMessage({
+    type: "MYSPACE_ASSIST_CONFIG_POPUP_READY",
+  });
+}
+
+function bootstrap(): void {
+  maybeNotifyPopupReady();
+  loadApiAccountInputs();
+
+  attachPanelCornerDragHandle();
+  attachWhitespaceCornerDragHandle();
+
+  setupBoxCountTiles();
+  setupContentTypeTiles();
+  setupSidePreferenceTiles();
+
+  byId<HTMLInputElement>("enabled").addEventListener("change", () => {
+    void saveEnabledImmediately();
+  });
+
+  byId<HTMLInputElement>("preferDomainPlacementPresets").addEventListener("change", () => {
+    void saveDomainPresetPreferenceImmediately();
+  });
+
+  byId<HTMLButtonElement>("saveCurrentSitePreset").addEventListener("click", () => {
+    void saveCurrentSitePresetFromTab();
+  });
+
+  byId<HTMLButtonElement>("clearCurrentSitePreset").addEventListener("click", () => {
+    void clearCurrentSitePresetOverride();
+  });
+
+  byId<HTMLButtonElement>("saveButton").addEventListener("click", () => {
+    void saveOptions();
+  });
+
+  byId<HTMLButtonElement>("closeButtonFooter").addEventListener("click", () => {
+    closeConfigSurface();
+  });
+
+  window.addEventListener("resize", () => {
+    renderSizePreview();
+  });
+
+  void loadActiveTabContext().then(() => loadOptions());
+}
+
+document.addEventListener("DOMContentLoaded", bootstrap);

@@ -1,0 +1,1081 @@
+import {
+  FLEX_MIN_PANEL_HEIGHT,
+  FLEX_MIN_PANEL_WIDTH,
+  PANEL_HOST_ID,
+  PANEL_ROOT_CLASS,
+  SAFE_VIEWPORT_MARGIN,
+} from "../shared/constants";
+import { panelRectIsClear } from "./detector";
+import type {
+  AssistContentCard,
+  PanelPlacement,
+  PanelTheme,
+  PlacementDecision,
+  WhitespaceCandidate,
+} from "../shared/types";
+
+const DEBUG_HOST_ID = "myspace-assist-debug-host";
+
+interface PanelDomRefs {
+  mode: PanelPlacement["mode"];
+  title: HTMLElement | null;
+  body: HTMLElement | null;
+  source: HTMLElement | null;
+  compactLabel: HTMLElement | null;
+  resizeHandleTop: HTMLButtonElement | null;
+  resizeHandleBottom: HTMLButtonElement | null;
+}
+
+interface PanelHostEntry {
+  host: HTMLDivElement;
+  shadowRootNode: ShadowRoot;
+  domRefs: PanelDomRefs | null;
+  cachedSampleKey: string;
+  cachedSampleColor: string;
+}
+
+interface ManualResizePayload {
+  panelWidth: number;
+  panelHeight: number;
+}
+
+interface ThemeTokens {
+  background: string;
+  border: string;
+  shadow: string;
+  titleColor: string;
+  textColor: string;
+}
+
+function styles(): string {
+  return `
+    :host {
+      all: initial;
+    }
+
+    .${PANEL_ROOT_CLASS} {
+      width: 100%;
+      height: 100%;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      pointer-events: none;
+    }
+
+    .shell {
+      width: 100%;
+      height: 100%;
+      box-sizing: border-box;
+      border-radius: 10px;
+      border: 1px solid var(--myspace-panel-border, rgba(17, 24, 39, 0.08));
+      background: var(--myspace-panel-bg, #f7f9fc);
+      color: var(--myspace-panel-text, #1f2937);
+      box-shadow: var(--myspace-panel-shadow, 0 2px 8px rgba(15, 23, 42, 0.05));
+      pointer-events: auto;
+    }
+
+    .panel {
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      overflow: hidden;
+      position: relative;
+    }
+
+    .title {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--myspace-panel-title, #111827);
+      text-align: center;
+    }
+
+    .body {
+      font-size: 13px;
+      line-height: 1.4;
+      color: var(--myspace-panel-text, #1f2937);
+      opacity: 0.88;
+    }
+
+    .source {
+      margin-top: auto;
+      font-size: 11px;
+      opacity: 0.75;
+      text-align: center;
+    }
+
+    .compact {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 12px;
+      font-weight: 600;
+      padding: 0 10px;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+
+    .panel-resize {
+      position: absolute;
+      width: 16px;
+      height: 16px;
+      border: 0;
+      border-radius: 999px;
+      background: rgba(59, 130, 246, 0.72);
+      box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.65);
+      padding: 0;
+      opacity: 0.34;
+      transition: opacity 120ms ease;
+      right: 6px;
+    }
+
+    .panel:hover .panel-resize,
+    .panel:focus-within .panel-resize {
+      opacity: 0.86;
+    }
+
+    .panel-resize.resize-top {
+      top: 6px;
+      bottom: auto;
+      cursor: nesw-resize;
+    }
+
+    .panel-resize.resize-bottom {
+      top: auto;
+      bottom: 6px;
+      cursor: nwse-resize;
+    }
+  `;
+}
+
+function debugCandidateMarkup(candidates: WhitespaceCandidate[]): string {
+  return candidates
+    .map((candidate, index) => {
+      const hue = (index * 31) % 360;
+      return `
+        <div
+          class="debug-candidate"
+          style="
+            left:${Math.round(candidate.x + window.scrollX)}px;
+            top:${Math.round(candidate.y + window.scrollY)}px;
+            width:${Math.round(candidate.width)}px;
+            height:${Math.round(candidate.height)}px;
+            border-color:hsl(${hue} 80% 45% / 0.9);
+            background:hsl(${hue} 90% 65% / 0.12);
+          "
+        >
+          <span class="debug-label">${Math.round(candidate.width)}x${Math.round(candidate.height)}</span>
+        </div>
+      `;
+    })
+    .join("\n");
+}
+
+function debugStyles(): string {
+  return `
+    :host {
+      all: initial;
+    }
+
+    .debug-root {
+      all: initial;
+    }
+
+    .debug-candidate {
+      position: absolute;
+      box-sizing: border-box;
+      border: 2px dashed;
+      border-radius: 6px;
+      pointer-events: none;
+      z-index: 2147482500;
+    }
+
+    .debug-label {
+      position: absolute;
+      top: 0;
+      left: 0;
+      transform: translateY(-100%);
+      font-family: Menlo, Consolas, Monaco, monospace;
+      font-size: 11px;
+      line-height: 1;
+      background: rgba(8, 21, 62, 0.85);
+      color: #fff;
+      padding: 3px 5px;
+      border-radius: 4px;
+      white-space: nowrap;
+    }
+  `;
+}
+
+function sanitizePanelId(panelId: string): string {
+  const sanitized = panelId
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, "-")
+    .replace(/^-+/, "")
+    .replace(/-+$/, "");
+
+  if (!sanitized) {
+    return "panel";
+  }
+
+  return sanitized.slice(0, 64);
+}
+
+function nonTransparentColor(color: string | null | undefined): string | null {
+  const value = (color ?? "").trim();
+  if (!value || value === "transparent" || value === "rgba(0, 0, 0, 0)") {
+    return null;
+  }
+  return value;
+}
+
+function isMySpaceInjectedNode(element: Element | null): boolean {
+  if (!element) {
+    return false;
+  }
+
+  return Boolean(
+    element.closest("[data-myspace-assistant]") ||
+      element.closest("[data-myspace-assistant-debug]"),
+  );
+}
+
+function resolveAncestorBackgroundColor(
+  element: Element,
+  colorCache: WeakMap<Element, string | null>,
+): string | null {
+  let node: Element | null = element;
+  while (node) {
+    if (colorCache.has(node)) {
+      const cached = colorCache.get(node) ?? null;
+      if (cached) {
+        return cached;
+      }
+      node = node.parentElement;
+      continue;
+    }
+
+    const color = nonTransparentColor(getComputedStyle(node).backgroundColor);
+    colorCache.set(node, color);
+    if (color) {
+      return color;
+    }
+    node = node.parentElement;
+  }
+  return null;
+}
+
+function parseRgbTriplet(color: string): [number, number, number] | null {
+  const rgbMatch = color.match(
+    /rgba?\(\s*(\d{1,3})[\s,]+(\d{1,3})[\s,]+(\d{1,3})(?:[\s,/.]+[\d.]+)?\s*\)/i,
+  );
+  if (rgbMatch) {
+    return [
+      Number.parseInt(rgbMatch[1], 10),
+      Number.parseInt(rgbMatch[2], 10),
+      Number.parseInt(rgbMatch[3], 10),
+    ];
+  }
+
+  const hex = color.trim();
+  if (/^#([a-f0-9]{3}|[a-f0-9]{6})$/i.test(hex)) {
+    const normalized =
+      hex.length === 4
+        ? `#${hex[1]}${hex[1]}${hex[2]}${hex[2]}${hex[3]}${hex[3]}`
+        : hex;
+    return [
+      Number.parseInt(normalized.slice(1, 3), 16),
+      Number.parseInt(normalized.slice(3, 5), 16),
+      Number.parseInt(normalized.slice(5, 7), 16),
+    ];
+  }
+
+  return null;
+}
+
+function srgbChannelToLinear(value: number): number {
+  const normalized = value / 255;
+  if (normalized <= 0.04045) {
+    return normalized / 12.92;
+  }
+  return ((normalized + 0.055) / 1.055) ** 2.4;
+}
+
+function relativeLuminance(color: string): number | null {
+  const rgb = parseRgbTriplet(color);
+  if (!rgb) {
+    return null;
+  }
+
+  const [r, g, b] = rgb;
+  return (
+    0.2126 * srgbChannelToLinear(r) +
+    0.7152 * srgbChannelToLinear(g) +
+    0.0722 * srgbChannelToLinear(b)
+  );
+}
+
+function isDarkColor(color: string): boolean {
+  const luminance = relativeLuminance(color);
+  if (luminance === null) {
+    return false;
+  }
+
+  return luminance < 0.45;
+}
+
+function isNearWhite(color: string): boolean {
+  const luminance = relativeLuminance(color);
+  if (luminance === null) {
+    return false;
+  }
+  return luminance > 0.9;
+}
+
+function chooseReadableTextColor(background: string, fallback: string): string {
+  if (!parseRgbTriplet(background)) {
+    return fallback;
+  }
+
+  return isDarkColor(background) ? "#f6f8fb" : "#1f2937";
+}
+
+function withAlpha(color: string, alpha: number): string {
+  const rgb = parseRgbTriplet(color);
+  if (!rgb) {
+    return `rgba(31, 41, 55, ${alpha})`;
+  }
+
+  return `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${alpha})`;
+}
+
+function blendColors(base: string, overlay: string, overlayRatio: number): string {
+  const baseRgb = parseRgbTriplet(base);
+  const overlayRgb = parseRgbTriplet(overlay);
+  if (!baseRgb || !overlayRgb) {
+    return base;
+  }
+
+  const ratio = Math.max(0, Math.min(1, overlayRatio));
+  const inverse = 1 - ratio;
+  const r = Math.round(baseRgb[0] * inverse + overlayRgb[0] * ratio);
+  const g = Math.round(baseRgb[1] * inverse + overlayRgb[1] * ratio);
+  const b = Math.round(baseRgb[2] * inverse + overlayRgb[2] * ratio);
+
+  return `rgb(${r}, ${g}, ${b})`;
+}
+
+function resolvedPageBackgroundColor(): string {
+  const bodyColor = nonTransparentColor(getComputedStyle(document.body).backgroundColor);
+  if (bodyColor) {
+    return bodyColor;
+  }
+
+  const htmlColor = nonTransparentColor(
+    getComputedStyle(document.documentElement).backgroundColor,
+  );
+
+  return htmlColor ?? "transparent";
+}
+
+function resolvedPageTextColor(): string {
+  const bodyColor = nonTransparentColor(getComputedStyle(document.body).color);
+  if (bodyColor) {
+    return bodyColor;
+  }
+
+  return nonTransparentColor(getComputedStyle(document.documentElement).color) ?? "#1f2937";
+}
+
+function resolveThemeTokens(
+  theme: PanelTheme,
+  pageBackground: string,
+  pageTextColor: string,
+  matchedBackground: string,
+): ThemeTokens {
+  const matchedText = chooseReadableTextColor(matchedBackground, pageTextColor);
+
+  if (theme === "matched") {
+    return {
+      background: matchedBackground,
+      border: withAlpha(matchedText, 0.12),
+      shadow: `0 2px 10px ${withAlpha(matchedText, 0.08)}`,
+      titleColor: matchedText,
+      textColor: withAlpha(matchedText, 0.94),
+    };
+  }
+
+  if (theme === "integrated") {
+    const integratedBackground = blendColors(matchedBackground, pageBackground, 0.1);
+    const integratedText = chooseReadableTextColor(
+      integratedBackground,
+      pageTextColor,
+    );
+    return {
+      background: integratedBackground,
+      border: withAlpha(integratedText, 0.1),
+      shadow: `0 2px 8px ${withAlpha(integratedText, 0.06)}`,
+      titleColor: integratedText,
+      textColor: withAlpha(integratedText, 0.94),
+    };
+  }
+
+  if (theme === "mist") {
+    const mistBackground = blendColors(matchedBackground, "#edf4ff", 0.2);
+    const mistText = chooseReadableTextColor(mistBackground, pageTextColor);
+    return {
+      background: mistBackground,
+      border: withAlpha(mistText, 0.12),
+      shadow: `0 2px 8px ${withAlpha(mistText, 0.07)}`,
+      titleColor: mistText,
+      textColor: withAlpha(mistText, 0.94),
+    };
+  }
+
+  if (theme === "warm") {
+    const warmBackground = blendColors(matchedBackground, "#fbf8f2", 0.32);
+    const warmText = chooseReadableTextColor(warmBackground, "#3f3428");
+    return {
+      background: warmBackground,
+      border: withAlpha(warmText, 0.15),
+      shadow: `0 2px 8px ${withAlpha(warmText, 0.08)}`,
+      titleColor: warmText,
+      textColor: withAlpha(warmText, 0.9),
+    };
+  }
+
+  if (theme === "sage") {
+    const sageBackground = blendColors(matchedBackground, "#f4f8f3", 0.3);
+    const sageText = chooseReadableTextColor(sageBackground, "#26422c");
+    return {
+      background: sageBackground,
+      border: withAlpha(sageText, 0.15),
+      shadow: `0 2px 8px ${withAlpha(sageText, 0.08)}`,
+      titleColor: sageText,
+      textColor: withAlpha(sageText, 0.9),
+    };
+  }
+
+  if (theme === "cloud") {
+    const cloudBackground = blendColors(matchedBackground, "#f3f7fb", 0.25);
+    const cloudText = chooseReadableTextColor(cloudBackground, "#24364d");
+    return {
+      background: cloudBackground,
+      border: withAlpha(cloudText, 0.15),
+      shadow: `0 2px 8px ${withAlpha(cloudText, 0.08)}`,
+      titleColor: cloudText,
+      textColor: withAlpha(cloudText, 0.9),
+    };
+  }
+
+  const fallbackBackground = blendColors(matchedBackground, "#f7f9fc", 0.35);
+  const fallbackText = chooseReadableTextColor(fallbackBackground, "#334a69");
+  return {
+    background: fallbackBackground,
+    border: withAlpha(fallbackText, 0.12),
+    shadow: `0 2px 8px ${withAlpha(fallbackText, 0.08)}`,
+    titleColor: fallbackText,
+    textColor: withAlpha(fallbackText, 0.9),
+  };
+}
+
+function sampleBackgroundColorAtPoint(
+  viewportX: number,
+  viewportY: number,
+  colorCache: WeakMap<Element, string | null>,
+): string | null {
+  if (typeof document.elementsFromPoint !== "function") {
+    return null;
+  }
+
+  const stack = document.elementsFromPoint(viewportX, viewportY);
+  for (const element of stack) {
+    if (isMySpaceInjectedNode(element)) {
+      continue;
+    }
+
+    const color = resolveAncestorBackgroundColor(element, colorCache);
+    if (color) {
+      return color;
+    }
+  }
+
+  return null;
+}
+
+function resolveMatchedPlacementBackground(
+  placement: PanelPlacement,
+  fallback: string,
+  pageTextColor: string,
+  colorCache: WeakMap<Element, string | null>,
+): string {
+  const viewportWidth =
+    window.innerWidth || document.documentElement.clientWidth || document.body.clientWidth;
+  const viewportHeight =
+    window.innerHeight ||
+    document.documentElement.clientHeight ||
+    document.body.clientHeight;
+
+  const offsets = [
+    [0.5, 0.5],
+    [0.24, 0.24],
+    [0.76, 0.24],
+    [0.24, 0.76],
+    [0.76, 0.76],
+  ] as const;
+
+  const colorHits = new Map<string, number>();
+  const panelLeft = placement.panelX - window.scrollX;
+  const panelTop = placement.panelY - window.scrollY;
+  const panelRight = panelLeft + placement.panelWidth;
+  const panelBottom = panelTop + placement.panelHeight;
+
+  function addSample(x: number, y: number, weight: number): void {
+    const viewportX = Math.max(0, Math.min(viewportWidth - 1, Math.round(x)));
+    const viewportY = Math.max(0, Math.min(viewportHeight - 1, Math.round(y)));
+
+    const sampled = sampleBackgroundColorAtPoint(viewportX, viewportY, colorCache);
+    if (!sampled) {
+      return;
+    }
+
+    colorHits.set(sampled, (colorHits.get(sampled) ?? 0) + weight);
+  }
+
+  for (const [xRatio, yRatio] of offsets) {
+    addSample(
+      panelLeft + placement.panelWidth * xRatio,
+      panelTop + placement.panelHeight * yRatio,
+      2,
+    );
+  }
+
+  const outsideProbeOffsets = [
+    [-12, -12],
+    [12, -12],
+    [-12, 12],
+    [12, 12],
+  ] as const;
+
+  for (const [dx, dy] of outsideProbeOffsets) {
+    addSample(panelLeft + dx, panelTop + dy, 1);
+    addSample(panelRight + dx, panelTop + dy, 1);
+    addSample(panelLeft + dx, panelBottom + dy, 1);
+    addSample(panelRight + dx, panelBottom + dy, 1);
+  }
+
+  if (colorHits.size === 0) {
+    return fallback;
+  }
+
+  let winner = fallback;
+  let winnerHits = 0;
+  let bestNonWhite = "";
+  let bestNonWhiteHits = 0;
+
+  for (const [color, hits] of colorHits) {
+    if (hits > winnerHits) {
+      winner = color;
+      winnerHits = hits;
+    }
+
+    if (!isNearWhite(color) && hits > bestNonWhiteHits) {
+      bestNonWhite = color;
+      bestNonWhiteHits = hits;
+    }
+  }
+
+  if (isNearWhite(winner) && bestNonWhite && bestNonWhiteHits >= Math.max(2, winnerHits - 1)) {
+    return bestNonWhite;
+  }
+
+  if (isNearWhite(winner) && isNearWhite(pageTextColor)) {
+    return "rgb(14, 23, 36)";
+  }
+
+  return winner;
+}
+
+export class PanelInjector {
+  private readonly panelHosts = new Map<string, PanelHostEntry>();
+
+  private debugHost: HTMLDivElement | null = null;
+  private debugShadowRootNode: ShadowRoot | null = null;
+
+  constructor(
+    private readonly onManualResize?: (payload: ManualResizePayload) => void,
+  ) {}
+
+  private isRightAnchored(entry: PanelHostEntry): boolean {
+    const viewportLeft = entry.host.offsetLeft - window.scrollX;
+    return viewportLeft + entry.host.offsetWidth >= window.innerWidth - 64;
+  }
+
+  private attachResizeBehavior(
+    entry: PanelHostEntry,
+    handle: HTMLButtonElement,
+    verticalAnchor: "top" | "bottom",
+  ): void {
+    if (!this.onManualResize) {
+      handle.hidden = true;
+      return;
+    }
+
+    handle.hidden = false;
+    handle.addEventListener("pointerdown", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+
+      const startX = event.clientX;
+      const startY = event.clientY;
+      const startWidth = Math.max(1, entry.host.offsetWidth);
+      const startHeight = Math.max(1, entry.host.offsetHeight);
+      const startLeft = entry.host.offsetLeft;
+      const startTop = entry.host.offsetTop;
+      const startBottom = startTop + startHeight;
+      const anchorRight = this.isRightAnchored(entry);
+
+      const onPointerMove = (moveEvent: PointerEvent) => {
+        const deltaX = moveEvent.clientX - startX;
+        const deltaY = moveEvent.clientY - startY;
+        const rawWidth = anchorRight ? startWidth - deltaX : startWidth + deltaX;
+        const width = Math.max(
+          FLEX_MIN_PANEL_WIDTH,
+          Math.min(
+            Math.round(rawWidth),
+            window.innerWidth - SAFE_VIEWPORT_MARGIN * 2,
+          ),
+        );
+        const height = Math.max(
+          FLEX_MIN_PANEL_HEIGHT,
+          Math.min(
+            Math.round(
+              verticalAnchor === "top"
+                ? startHeight - deltaY
+                : startHeight + deltaY,
+            ),
+            window.innerHeight - SAFE_VIEWPORT_MARGIN * 2,
+          ),
+        );
+
+        let nextLeft = anchorRight ? startLeft + (startWidth - width) : startLeft;
+        const minLeft = window.scrollX + SAFE_VIEWPORT_MARGIN;
+        const maxLeft =
+          window.scrollX + window.innerWidth - width - SAFE_VIEWPORT_MARGIN;
+        nextLeft = Math.max(minLeft, Math.min(nextLeft, Math.max(minLeft, maxLeft)));
+
+        let nextTop =
+          verticalAnchor === "top"
+            ? startBottom - height
+            : startTop;
+        const minTop = window.scrollY + SAFE_VIEWPORT_MARGIN;
+        const maxTop =
+          window.scrollY + window.innerHeight - height - SAFE_VIEWPORT_MARGIN;
+        nextTop = Math.max(minTop, Math.min(nextTop, Math.max(minTop, maxTop)));
+
+        if (
+          !panelRectIsClear({
+            x: nextLeft - window.scrollX,
+            y: nextTop - window.scrollY,
+            width,
+            height,
+          })
+        ) {
+          return;
+        }
+
+        entry.host.style.left = `${Math.round(nextLeft)}px`;
+        entry.host.style.top = `${Math.round(nextTop)}px`;
+        entry.host.style.width = `${Math.round(width)}px`;
+        entry.host.style.height = `${Math.round(height)}px`;
+      };
+
+      const onPointerUp = () => {
+        window.removeEventListener("pointermove", onPointerMove);
+        window.removeEventListener("pointerup", onPointerUp);
+
+        this.onManualResize?.({
+          panelWidth: entry.host.offsetWidth,
+          panelHeight: entry.host.offsetHeight,
+        });
+      };
+
+      window.addEventListener("pointermove", onPointerMove);
+      window.addEventListener("pointerup", onPointerUp, { once: true });
+    });
+  }
+
+  private ensurePanelHost(panelId: string): PanelHostEntry {
+    const existing = this.panelHosts.get(panelId);
+    if (existing) {
+      return existing;
+    }
+
+    const domId =
+      panelId === "primary"
+        ? PANEL_HOST_ID
+        : `${PANEL_HOST_ID}-${sanitizePanelId(panelId)}`;
+
+    let host = document.getElementById(domId) as HTMLDivElement | null;
+
+    if (!host) {
+      host = document.createElement("div");
+      host.id = domId;
+      host.setAttribute("data-myspace-assistant", "true");
+      host.style.position = "absolute";
+      host.style.zIndex = "2147483000";
+      host.style.pointerEvents = "none";
+      host.style.contain = "layout style paint";
+      host.style.display = "none";
+      document.documentElement.appendChild(host);
+    }
+
+    const shadowRootNode = host.shadowRoot ?? host.attachShadow({ mode: "open" });
+
+    const created: PanelHostEntry = {
+      host,
+      shadowRootNode,
+      domRefs: null,
+      cachedSampleKey: "",
+      cachedSampleColor: "",
+    };
+
+    this.panelHosts.set(panelId, created);
+    return created;
+  }
+
+  private setStyleValue(style: CSSStyleDeclaration, property: string, value: string): void {
+    if (style.getPropertyValue(property) !== value) {
+      style.setProperty(property, value);
+    }
+  }
+
+  private setInlineStyleValue(
+    style: CSSStyleDeclaration,
+    property: "left" | "top" | "width" | "height" | "display",
+    value: string,
+  ): void {
+    if (style[property] !== value) {
+      style[property] = value;
+    }
+  }
+
+  private createPanelDom(
+    entry: PanelHostEntry,
+    mode: PanelPlacement["mode"],
+  ): PanelDomRefs {
+    const shadow = entry.shadowRootNode;
+    shadow.textContent = "";
+
+    const styleNode = document.createElement("style");
+    styleNode.textContent = styles();
+    shadow.appendChild(styleNode);
+
+    const root = document.createElement("div");
+    root.className = PANEL_ROOT_CLASS;
+    shadow.appendChild(root);
+
+    if (mode === "panel") {
+      const section = document.createElement("section");
+      section.className = "panel shell";
+      section.setAttribute("role", "complementary");
+      section.setAttribute("aria-label", "MySpace Assistant panel");
+
+      const title = document.createElement("div");
+      title.className = "title";
+      section.appendChild(title);
+
+      const body = document.createElement("div");
+      body.className = "body";
+      section.appendChild(body);
+
+      const source = document.createElement("div");
+      source.className = "source";
+      section.appendChild(source);
+
+      const resizeHandleTop = document.createElement("button");
+      resizeHandleTop.className = "panel-resize resize-top";
+      resizeHandleTop.type = "button";
+      resizeHandleTop.setAttribute("aria-label", "Resize MySpace Assistant panel from top");
+      section.appendChild(resizeHandleTop);
+      this.attachResizeBehavior(entry, resizeHandleTop, "top");
+
+      const resizeHandleBottom = document.createElement("button");
+      resizeHandleBottom.className = "panel-resize resize-bottom";
+      resizeHandleBottom.type = "button";
+      resizeHandleBottom.setAttribute("aria-label", "Resize MySpace Assistant panel from bottom");
+      section.appendChild(resizeHandleBottom);
+      this.attachResizeBehavior(entry, resizeHandleBottom, "bottom");
+
+      root.appendChild(section);
+
+      return {
+        mode,
+        title,
+        body,
+        source,
+        compactLabel: null,
+        resizeHandleTop,
+        resizeHandleBottom,
+      };
+    }
+
+    const button = document.createElement("button");
+    button.className = "compact shell";
+    button.type = "button";
+    button.setAttribute("aria-label", "Open MySpace Assistant");
+    const label = document.createElement("span");
+    label.textContent = "MySpace Assist";
+    button.appendChild(label);
+    root.appendChild(button);
+
+    return {
+      mode,
+      title: null,
+      body: null,
+      source: null,
+      compactLabel: label,
+      resizeHandleTop: null,
+      resizeHandleBottom: null,
+    };
+  }
+
+  private ensurePanelDom(
+    entry: PanelHostEntry,
+    mode: PanelPlacement["mode"],
+  ): PanelDomRefs {
+    if (entry.domRefs && entry.domRefs.mode === mode) {
+      return entry.domRefs;
+    }
+
+    entry.domRefs = this.createPanelDom(entry, mode);
+    return entry.domRefs;
+  }
+
+  private renderPanelContent(
+    domRefs: PanelDomRefs,
+    mode: PanelPlacement["mode"],
+    content: AssistContentCard | null,
+    showSourceBadge: boolean,
+  ): void {
+    if (mode === "compact") {
+      if (domRefs.compactLabel && domRefs.compactLabel.textContent !== "MySpace Assist") {
+        domRefs.compactLabel.textContent = "MySpace Assist";
+      }
+      return;
+    }
+
+    const title = content?.title ?? "MySpace Assistant";
+    const body = content?.body ?? "Whitespace reserved for assistive content.";
+    const source =
+      showSourceBadge && content
+        ? `Source: ${content.sourceLabel ?? content.source}`
+        : "";
+
+    if (domRefs.title && domRefs.title.textContent !== title) {
+      domRefs.title.textContent = title;
+    }
+    if (domRefs.body && domRefs.body.textContent !== body) {
+      domRefs.body.textContent = body;
+    }
+    if (domRefs.source) {
+      if (domRefs.source.textContent !== source) {
+        domRefs.source.textContent = source;
+      }
+      domRefs.source.style.display = source ? "block" : "none";
+    }
+  }
+
+  private removePanelHost(panelId: string): void {
+    const entry = this.panelHosts.get(panelId);
+    if (!entry) {
+      return;
+    }
+
+    if (entry.host.parentElement) {
+      entry.host.parentElement.removeChild(entry.host);
+    }
+
+    this.panelHosts.delete(panelId);
+  }
+
+  private clearPanels(): void {
+    for (const panelId of [...this.panelHosts.keys()]) {
+      this.removePanelHost(panelId);
+    }
+  }
+
+  private ensureDebugHost(): void {
+    let host = document.getElementById(DEBUG_HOST_ID) as HTMLDivElement | null;
+
+    if (!host) {
+      host = document.createElement("div");
+      host.id = DEBUG_HOST_ID;
+      host.setAttribute("data-myspace-assistant-debug", "true");
+      host.style.position = "absolute";
+      host.style.left = "0px";
+      host.style.top = "0px";
+      host.style.width = "1px";
+      host.style.height = "1px";
+      host.style.pointerEvents = "none";
+      host.style.zIndex = "2147482500";
+      host.style.display = "none";
+      document.documentElement.appendChild(host);
+    }
+
+    this.debugHost = host;
+
+    if (!host.shadowRoot) {
+      this.debugShadowRootNode = host.attachShadow({ mode: "open" });
+    } else {
+      this.debugShadowRootNode = host.shadowRoot;
+    }
+  }
+
+  private renderDebugOverlay(candidates: WhitespaceCandidate[], enabled: boolean): void {
+    this.ensureDebugHost();
+
+    if (!this.debugHost || !this.debugShadowRootNode) {
+      return;
+    }
+
+    if (!enabled) {
+      this.debugHost.style.display = "none";
+      this.debugShadowRootNode.innerHTML = "";
+      return;
+    }
+
+    this.debugHost.style.display = "block";
+    this.debugShadowRootNode.innerHTML = `
+      <style>${debugStyles()}</style>
+      <div class="debug-root">
+        ${debugCandidateMarkup(candidates)}
+      </div>
+    `;
+  }
+
+  private placementFromDecision(decision: PlacementDecision): PanelPlacement[] {
+    if (
+      decision.mode === "hidden" ||
+      decision.panelX === null ||
+      decision.panelY === null ||
+      decision.panelWidth === null ||
+      decision.panelHeight === null
+    ) {
+      return [];
+    }
+
+    return [
+      {
+        id: "primary",
+        mode: decision.mode,
+        panelX: decision.panelX,
+        panelY: decision.panelY,
+        panelWidth: decision.panelWidth,
+        panelHeight: decision.panelHeight,
+      },
+    ];
+  }
+
+  private renderPanels(
+    placements: PanelPlacement[],
+    content: AssistContentCard | null,
+    showSourceBadge: boolean,
+    theme: PanelTheme,
+  ): void {
+    const activeIds = new Set<string>();
+    const pageBackground = resolvedPageBackgroundColor();
+    const pageTextColor = resolvedPageTextColor();
+    const backgroundColorCache = new WeakMap<Element, string | null>();
+
+    for (const placement of placements) {
+      const entry = this.ensurePanelHost(placement.id);
+      activeIds.add(placement.id);
+
+      const sampleKey = [
+        Math.round((placement.panelX - window.scrollX) / 10),
+        Math.round((placement.panelY - window.scrollY) / 10),
+        Math.round(placement.panelWidth / 12),
+        Math.round(placement.panelHeight / 12),
+      ].join(":");
+
+      let matchedBackground = entry.cachedSampleColor;
+      if (!matchedBackground || entry.cachedSampleKey !== sampleKey) {
+        matchedBackground = resolveMatchedPlacementBackground(
+          placement,
+          pageBackground,
+          pageTextColor,
+          backgroundColorCache,
+        );
+        entry.cachedSampleColor = matchedBackground;
+        entry.cachedSampleKey = sampleKey;
+      }
+
+      const tokens = resolveThemeTokens(
+        theme,
+        pageBackground,
+        pageTextColor,
+        matchedBackground,
+      );
+
+      const hostStyle = entry.host.style;
+      this.setInlineStyleValue(hostStyle, "display", "block");
+      this.setInlineStyleValue(hostStyle, "left", `${Math.round(placement.panelX)}px`);
+      this.setInlineStyleValue(hostStyle, "top", `${Math.round(placement.panelY)}px`);
+      this.setInlineStyleValue(hostStyle, "width", `${Math.round(placement.panelWidth)}px`);
+      this.setInlineStyleValue(hostStyle, "height", `${Math.round(placement.panelHeight)}px`);
+      this.setStyleValue(hostStyle, "--myspace-panel-bg", tokens.background);
+      this.setStyleValue(hostStyle, "--myspace-panel-border", tokens.border);
+      this.setStyleValue(hostStyle, "--myspace-panel-shadow", tokens.shadow);
+      this.setStyleValue(hostStyle, "--myspace-panel-title", tokens.titleColor);
+      this.setStyleValue(hostStyle, "--myspace-panel-text", tokens.textColor);
+
+      const domRefs = this.ensurePanelDom(entry, placement.mode);
+      this.renderPanelContent(domRefs, placement.mode, content, showSourceBadge);
+    }
+
+    for (const panelId of [...this.panelHosts.keys()]) {
+      if (!activeIds.has(panelId)) {
+        this.removePanelHost(panelId);
+      }
+    }
+  }
+
+  render(
+    decision: PlacementDecision,
+    options?: {
+      showAllWhitespace?: boolean;
+      candidates?: WhitespaceCandidate[];
+      placements?: PanelPlacement[];
+      content?: AssistContentCard | null;
+      showSourceBadge?: boolean;
+      theme?: PanelTheme;
+    },
+  ): void {
+    const debugCandidates = options?.candidates ?? [];
+    this.renderDebugOverlay(debugCandidates, Boolean(options?.showAllWhitespace));
+
+    const placements = options?.placements ?? this.placementFromDecision(decision);
+
+    if (placements.length === 0) {
+      this.clearPanels();
+      return;
+    }
+
+    this.renderPanels(
+      placements,
+      options?.content ?? null,
+      options?.showSourceBadge ?? true,
+      options?.theme ?? "matched",
+    );
+  }
+
+  destroy(): void {
+    this.clearPanels();
+
+    if (this.debugHost && this.debugHost.parentElement) {
+      this.debugHost.parentElement.removeChild(this.debugHost);
+    }
+
+    this.debugHost = null;
+    this.debugShadowRootNode = null;
+  }
+}

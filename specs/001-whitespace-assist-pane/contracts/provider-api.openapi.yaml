@@ -1,0 +1,185 @@
+openapi: 3.0.3
+info:
+  title: MySpace Assistant Provider API
+  version: 0.1.0
+  description: Remote-provider contract for contextual cards rendered in whitespace assistant panel.
+servers:
+  - url: https://api.myspace.example
+paths:
+  /v1/assistant/cards:
+    post:
+      summary: Generate ranked assist cards for active page context
+      operationId: generateAssistCards
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CardRequest'
+      responses:
+        '200':
+          description: Ranked cards response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CardResponse'
+        '400':
+          description: Invalid payload
+        '429':
+          description: Rate limited
+        '500':
+          description: Server error
+  /v1/assistant/fallback/next-calendar:
+    get:
+      summary: Fetch next calendar invite for local fallback display
+      operationId: getNextCalendarInvite
+      parameters:
+        - in: query
+          name: user_tz
+          schema:
+            type: string
+          required: true
+      responses:
+        '200':
+          description: Next calendar event
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CalendarFallbackResponse'
+        '204':
+          description: No upcoming event
+        '401':
+          description: Not authorized
+components:
+  schemas:
+    CardRequest:
+      type: object
+      required:
+        - request_id
+        - page_context
+        - placement
+      properties:
+        request_id:
+          type: string
+        page_context:
+          $ref: '#/components/schemas/PageContext'
+        placement:
+          $ref: '#/components/schemas/PlacementEnvelope'
+        user_preferences:
+          $ref: '#/components/schemas/UserPreferenceEnvelope'
+    PageContext:
+      type: object
+      required:
+        - url_class
+        - domain
+      properties:
+        url_class:
+          type: string
+          enum: [search, shopping, docs, news, social, other]
+        domain:
+          type: string
+        title_tokens:
+          type: array
+          items:
+            type: string
+        query_tokens:
+          type: array
+          items:
+            type: string
+        language:
+          type: string
+    PlacementEnvelope:
+      type: object
+      required:
+        - mode
+        - width
+        - height
+      properties:
+        mode:
+          type: string
+          enum: [panel, compact]
+        width:
+          type: integer
+        height:
+          type: integer
+    UserPreferenceEnvelope:
+      type: object
+      properties:
+        provider_recommendations_enabled:
+          type: boolean
+        fallback_mode:
+          type: string
+          enum:
+            [calendar, reminder, image, reddit, google_news, x_news, weather, latest_news, joke, quote, photo_day, market, history, ads, none]
+        selected_content_type:
+          type: string
+          enum:
+            [calendar, reminder, image, reddit, google_news, x_news, weather, latest_news, joke, quote, photo_day, market, history, ads, remote]
+        enabled_content_types:
+          type: array
+          items:
+            type: string
+            enum:
+              [calendar, reminder, image, reddit, google_news, x_news, weather, latest_news, joke, quote, photo_day, market, history, ads, remote]
+        content_source:
+          type: string
+          enum: [local, remote, hybrid]
+    CardResponse:
+      type: object
+      required:
+        - cards
+      properties:
+        cards:
+          type: array
+          items:
+            $ref: '#/components/schemas/AssistCard'
+    AssistCard:
+      type: object
+      required:
+        - id
+        - type
+        - source
+        - title
+        - confidence
+      properties:
+        id:
+          type: string
+        type:
+          type: string
+          enum:
+            [calendar, reminder, image, reddit, google_news, x_news, weather, latest_news, joke, quote, photo_day, market, history, ads, remote]
+        source:
+          type: string
+          enum: [provider, local, api]
+        title:
+          type: string
+        subtitle:
+          type: string
+        source_label:
+          type: string
+        action_label:
+          type: string
+        action_url:
+          type: string
+          format: uri
+        confidence:
+          type: number
+          minimum: 0
+          maximum: 1
+        expires_at:
+          type: string
+          format: date-time
+    CalendarFallbackResponse:
+      type: object
+      required:
+        - event_title
+        - start_time
+      properties:
+        event_title:
+          type: string
+        start_time:
+          type: string
+          format: date-time
+        meeting_url:
+          type: string
+          format: uri

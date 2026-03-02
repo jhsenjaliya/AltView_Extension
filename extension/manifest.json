@@ -1,0 +1,33 @@
+{
+  "manifest_version": 3,
+  "name": "MySpace Whitespace Assistant",
+  "version": "0.1.0",
+  "description": "Detects safe webpage whitespace and injects an assistive panel.",
+  "icons": {
+    "16": "assets/icons/assist-orb/16.png",
+    "32": "assets/icons/assist-orb/32.png",
+    "48": "assets/icons/assist-orb/48.png",
+    "128": "assets/icons/assist-orb/128.png"
+  },
+  "permissions": ["storage", "tabs"],
+  "host_permissions": ["http://*/*", "https://*/*"],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "MySpace Assistant",
+    "default_icon": {
+      "16": "assets/icons/assist-orb/16.png",
+      "32": "assets/icons/assist-orb/32.png",
+      "48": "assets/icons/assist-orb/48.png"
+    }
+  },
+  "options_page": "config.html",
+  "content_scripts": [
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}
