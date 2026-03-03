@@ -62,6 +62,18 @@ export const DETECTION_DEBOUNCE_MS = 180;
 export const SCROLL_REDETECT_STEP_PX = 64;
 export const MAX_ALLOWED_OVERLAP_RISK = 0.45;
 
+export const AD_CAROUSEL_DEFAULT_INTERVAL_MS = 10000;
+export const AD_CAROUSEL_MIN_INTERVAL_MS = 5000;
+export const AD_CAROUSEL_MAX_INTERVAL_MS = 20000;
+export const AD_CAROUSEL_RESUME_DELAY_MS = 15000;
+export const AD_CAROUSEL_TRANSITION_MS = 300;
+export const AD_CAROUSEL_MAX_ADS = 5;
+export const AD_FETCH_TIMEOUT_MS = 2500;
+export const AI_CONTEXT_TIMEOUT_MS = 3000;
+export const AD_HEADLINE_MAX_LENGTH = 90;
+export const AD_BODY_MAX_LENGTH = 180;
+export const AD_IMAGE_MIN_PANEL_AREA = 40000;
+
 export const DEFAULT_PREFERENCES: UserPreferences = {
   enabled: true,
   blockedDomains: [],
@@ -95,4 +107,7 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   providerRecommendationsEnabled: true,
   showSourceBadge: true,
   debugShowAllWhitespace: false,
+  adEndpoint: "",
+  adCarouselIntervalMs: 10000,
+  useMockAds: true,
 };

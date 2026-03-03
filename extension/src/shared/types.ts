@@ -180,4 +180,7 @@ export interface UserPreferences {
   providerRecommendationsEnabled: boolean;
   showSourceBadge: boolean;
   debugShowAllWhitespace: boolean;
+  adEndpoint: string;
+  adCarouselIntervalMs: number;
+  useMockAds: boolean;
 }
