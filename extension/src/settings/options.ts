@@ -79,6 +79,9 @@ interface UiState {
   maxAssistBoxes: 1 | 2 | 3 | 4 | 5;
   enabledContentTypes: Set<ContentType>;
   panelSidePreference: PanelSidePreference;
+  adEndpoint: string;
+  adCarouselIntervalMs: number;
+  useMockAds: boolean;
 }
 
 interface ActiveTabContext {
@@ -93,6 +96,9 @@ const uiState: UiState = {
   maxAssistBoxes: DEFAULT_PREFERENCES.maxAssistBoxes,
   enabledContentTypes: new Set(DEFAULT_PREFERENCES.enabledContentTypes),
   panelSidePreference: DEFAULT_PREFERENCES.panelSidePreference,
+  adEndpoint: DEFAULT_PREFERENCES.adEndpoint,
+  adCarouselIntervalMs: DEFAULT_PREFERENCES.adCarouselIntervalMs,
+  useMockAds: DEFAULT_PREFERENCES.useMockAds,
 };
 
 const activeTabContext: ActiveTabContext = {
@@ -268,6 +274,13 @@ function previewStageSize(): { width: number; height: number } {
 function updateRemoteEndpointVisibility(): void {
   const remoteGroup = byId<HTMLDivElement>("remoteEndpointGroup");
   remoteGroup.hidden = !uiState.enabledContentTypes.has("remote");
+}
+
+function updateAdSettingsVisibility(): void {
+  const adSettingsSection = document.getElementById("ad-settings-section") as HTMLElement | null;
+  if (adSettingsSection) {
+    adSettingsSection.style.display = uiState.enabledContentTypes.has("ads") ? "block" : "none";
+  }
 }
 
 function loadApiAccountInputs(): void {
@@ -449,6 +462,7 @@ function applyContentTypeSelection(): void {
     setActiveButton(button, uiState.enabledContentTypes.has(type));
   });
   updateRemoteEndpointVisibility();
+  updateAdSettingsVisibility();
 }
 
 function applySidePreferenceSelection(): void {
@@ -631,6 +645,24 @@ async function loadOptions(): Promise<void> {
   byId<HTMLInputElement>("marketAssetId").value = prefs.apiAccounts.marketAssetId;
   byId<HTMLInputElement>("marketCurrency").value = prefs.apiAccounts.marketCurrency;
 
+  const adEndpointInput = document.getElementById("ad-endpoint-input") as HTMLInputElement | null;
+  const carouselIntervalSelect = document.getElementById("carousel-interval-select") as HTMLSelectElement | null;
+  const useMockAdsCheckbox = document.getElementById("use-mock-ads-checkbox") as HTMLInputElement | null;
+
+  if (adEndpointInput) {
+    adEndpointInput.value = prefs.adEndpoint ?? "";
+  }
+  if (carouselIntervalSelect) {
+    carouselIntervalSelect.value = String(prefs.adCarouselIntervalMs ?? 10000);
+  }
+  if (useMockAdsCheckbox) {
+    useMockAdsCheckbox.checked = prefs.useMockAds ?? true;
+  }
+
+  uiState.adEndpoint = prefs.adEndpoint ?? "";
+  uiState.adCarouselIntervalMs = prefs.adCarouselIntervalMs ?? 10000;
+  uiState.useMockAds = prefs.useMockAds ?? true;
+
   uiState.panelUsagePercent = clamp(
     Math.round(
       (prefs.panelUsageWidthPercent + prefs.panelUsageHeightPercent) / 2,
@@ -683,6 +715,9 @@ async function saveOptions(): Promise<void> {
     fallbackMode: derivedFallbackMode(),
     contentSource: derivedContentSource(),
     remoteEndpoint: byId<HTMLInputElement>("remoteEndpoint").value.trim(),
+    adEndpoint: (document.getElementById("ad-endpoint-input") as HTMLInputElement | null)?.value?.trim() ?? "",
+    adCarouselIntervalMs: Number((document.getElementById("carousel-interval-select") as HTMLSelectElement | null)?.value ?? "10000"),
+    useMockAds: (document.getElementById("use-mock-ads-checkbox") as HTMLInputElement | null)?.checked ?? true,
     apiAccounts: readApiAccountInputs(),
     panelTheme: selectedTheme(),
     showSourceBadge: byId<HTMLInputElement>("showSourceBadge").checked,

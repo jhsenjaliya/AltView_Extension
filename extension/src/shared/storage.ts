@@ -379,6 +379,20 @@ function sanitizePreferences(input: Partial<UserPreferences>): UserPreferences {
       ALLOWED_THEMES.has(input.panelTheme)
         ? input.panelTheme
         : DEFAULT_PREFERENCES.panelTheme,
+    adEndpoint:
+      typeof input.adEndpoint === "string"
+        ? input.adEndpoint.trim()
+        : DEFAULT_PREFERENCES.adEndpoint,
+    adCarouselIntervalMs: clampNumber(
+      input.adCarouselIntervalMs,
+      DEFAULT_PREFERENCES.adCarouselIntervalMs,
+      5000,
+      20000,
+    ),
+    useMockAds:
+      typeof input.useMockAds === "boolean"
+        ? input.useMockAds
+        : DEFAULT_PREFERENCES.useMockAds,
   };
 }
 

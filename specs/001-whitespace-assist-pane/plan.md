@@ -94,7 +94,22 @@ extension/
 │       ├── domain-placement-presets.ts
 │       ├── local-content.ts
 │       ├── content-rotation.ts
-│       └── telemetry.ts
+│       ├── telemetry.ts
+│       ├── ad-types.ts
+│       ├── mock-ads.ts
+│       └── ai-context.ts
+├── background/
+│       ├── service-worker.ts
+│       ├── content-api-server.ts
+│       └── ad-server.ts
+├── content/
+│       ├── index.ts
+│       ├── injector.ts
+│       ├── detector.ts
+│       ├── placement-engine.ts
+│       ├── observers.ts
+│       ├── context-extractor.ts
+│       └── ad-carousel.ts
 └── tests/
     ├── unit/
     ├── integration/
@@ -103,6 +118,22 @@ extension/
 ```
 
 **Structure Decision**: Single extension-focused project rooted at `extension/` to keep content script, service worker, and UI concerns versioned and testable together.
+
+## Phase 7: Ad Integration (AdSense + Browser AI + Carousel)
+
+**Architecture**: Content script extracts page context via Chrome Built-in AI APIs (Prompt API → Summarizer → heuristic fallback), sends context to background service worker which fetches ads from a configurable JSON endpoint (with mock fallback), and the panel renders multiple ads in an auto-rotating carousel with manual controls.
+
+**Key Modules**:
+- `shared/ad-types.ts` — AdCreative, AdCarouselState, PageAdContext type definitions
+- `shared/mock-ads.ts` — 3 built-in mock ad creatives for development/preview
+- `shared/ai-context.ts` — Browser AI context engine with 3-tier fallback (Prompt API → Summarizer → heuristic)
+- `background/ad-server.ts` — Ad fetch client with 2500ms timeout and mock fallback
+- `content/ad-carousel.ts` — Carousel controller with auto-rotate, pause, manual navigation
+- `content/injector.ts` — Extended with `renderAds()` method for carousel DOM rendering
+- `content/index.ts` — Extended with `ensureAdContent()` for ad request flow
+- `background/service-worker.ts` — Extended with `MYSPACE_ASSIST_AD_REQUEST` handler
+
+**Privacy**: Only keywords (max 5) and topic summary (one sentence) leave the browser. No raw DOM, full URLs, or user input fields sent to ad endpoint.
 
 ## Complexity Tracking
 

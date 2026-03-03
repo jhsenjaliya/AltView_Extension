@@ -27,6 +27,14 @@ import {
   STORAGE_KEYS,
 } from "../shared/storage";
 import type {
+  AdCreative,
+  AdRequestPayload,
+  AdResponsePayload,
+  PageAdContext,
+} from "../shared/ad-types";
+import { AdCarouselController } from "./ad-carousel";
+import { extractPageAdContext } from "../shared/ai-context";
+import type {
   AssistContentCard,
   ContentSourceMode,
   ContentType,
@@ -346,6 +354,10 @@ class ContentRuntime {
   private contentRequestKey = "";
   private contentRequestInFlight = false;
 
+  private adCarousel: AdCarouselController | null = null;
+  private adCreatives: AdCreative[] = [];
+  private adContextCache: PageAdContext | null = null;
+
   async start(): Promise<void> {
     if (this.started) {
       return;
@@ -417,6 +429,11 @@ class ContentRuntime {
     this.prefs = await getUserPreferences();
     this.pagePanelOverride = await getPagePanelOverride(window.location.href);
     this.contentRequestKey = "";
+
+    this.adCarousel?.destroy();
+    this.adCarousel = null;
+    this.adCreatives = [];
+    this.adContextCache = null;
 
     if (this.shouldDisable()) {
       this.renderHidden(this.getDisableReason());
@@ -702,6 +719,56 @@ class ContentRuntime {
       });
   }
 
+  private ensureAdContent(panelWidth: number, panelHeight: number): void {
+    if (this.adCreatives.length > 0) {
+      return;
+    }
+
+    if (this.contentRequestInFlight) {
+      return;
+    }
+
+    this.contentRequestInFlight = true;
+
+    void (async () => {
+      try {
+        const context = this.adContextCache ?? await extractPageAdContext();
+        this.adContextCache = context;
+
+        if (typeof chrome === "undefined" || !chrome.runtime?.sendMessage) {
+          return;
+        }
+
+        const payload: AdRequestPayload = {
+          context,
+          panelSize: { width: panelWidth, height: panelHeight },
+          adEndpoint: this.prefs?.adEndpoint ?? "",
+          useMockAds: this.prefs?.useMockAds ?? true,
+        };
+
+        const response = await chrome.runtime.sendMessage({
+          type: "MYSPACE_ASSIST_AD_REQUEST",
+          payload,
+        });
+
+        const typed = response as { ok: boolean; response?: AdResponsePayload } | undefined;
+
+        if (typed?.ok && typed.response?.ads?.length) {
+          this.adCreatives = typed.response.ads;
+          this.adCarousel = new AdCarouselController(this.adCreatives, {
+            onChange: () => this.requestRunCycle(),
+          });
+          this.adCarousel.start(this.prefs?.adCarouselIntervalMs ?? 10000);
+        }
+      } catch (error) {
+        console.warn("[myspace-assistant] ad content fetch failed", error);
+      } finally {
+        this.contentRequestInFlight = false;
+        this.requestRunCycle();
+      }
+    })();
+  }
+
   private requestRunCycle(immediate = false): void {
     if (!this.started || this.destroyed || !this.prefs) {
       return;
@@ -826,9 +893,16 @@ class ContentRuntime {
     this.cycleQueued = false;
 
     try {
-      this.ensureContentCard();
+      const selectedContentType = selectRotatingContentType(
+        this.prefs.enabledContentTypes ?? ["calendar"],
+        new Date(),
+      );
 
-      if (!this.contentCard) {
+      if (selectedContentType !== "ads") {
+        this.ensureContentCard();
+      }
+
+      if (selectedContentType !== "ads" && !this.contentCard) {
         this.lastRenderedPlacements = [];
         this.injector.render(
           {
@@ -864,6 +938,27 @@ class ContentRuntime {
         );
         if (stablePlacements.length > 0) {
           this.lastRenderedPlacements = stablePlacements;
+
+          if (selectedContentType === "ads") {
+            this.ensureAdContent(
+              stablePlacements[0]?.panelWidth ?? 320,
+              stablePlacements[0]?.panelHeight ?? 280,
+            );
+
+            if (this.adCreatives.length > 0 && this.adCarousel) {
+              this.injector.renderAds(presetDecision, this.adCreatives, this.adCarousel.getState().activeIndex, {
+                placements: stablePlacements,
+                theme: this.prefs.panelTheme,
+                onNext: () => this.adCarousel?.next(),
+                onPrev: () => this.adCarousel?.prev(),
+                onDotClick: (index: number) => this.adCarousel?.goTo(index),
+                onPause: () => this.adCarousel?.pause(),
+                onResume: () => this.adCarousel?.resume(),
+              });
+              return;
+            }
+          }
+
           this.injector.render(presetDecision, {
             showAllWhitespace: this.prefs.debugShowAllWhitespace,
             candidates: [],
@@ -888,6 +983,26 @@ class ContentRuntime {
 
       const stablePlacements = this.resolveStablePlacements(decision, resizedPlacements);
       this.lastRenderedPlacements = stablePlacements;
+
+      if (selectedContentType === "ads") {
+        this.ensureAdContent(
+          stablePlacements[0]?.panelWidth ?? 320,
+          stablePlacements[0]?.panelHeight ?? 280,
+        );
+
+        if (this.adCreatives.length > 0 && this.adCarousel) {
+          this.injector.renderAds(decision, this.adCreatives, this.adCarousel.getState().activeIndex, {
+            placements: stablePlacements,
+            theme: this.prefs.panelTheme,
+            onNext: () => this.adCarousel?.next(),
+            onPrev: () => this.adCarousel?.prev(),
+            onDotClick: (index: number) => this.adCarousel?.goTo(index),
+            onPause: () => this.adCarousel?.pause(),
+            onResume: () => this.adCarousel?.resume(),
+          });
+          return;
+        }
+      }
 
       this.injector.render(decision, {
         showAllWhitespace: this.prefs.debugShowAllWhitespace,
@@ -917,6 +1032,9 @@ class ContentRuntime {
       window.clearTimeout(this.cycleTimer);
       this.cycleTimer = null;
     }
+    this.adCarousel?.destroy();
+    this.adCarousel = null;
+    this.adCreatives = [];
     this.observers.stop();
     this.injector.destroy();
   }

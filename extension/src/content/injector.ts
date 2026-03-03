@@ -1,10 +1,12 @@
 import {
+  AD_IMAGE_MIN_PANEL_AREA,
   FLEX_MIN_PANEL_HEIGHT,
   FLEX_MIN_PANEL_WIDTH,
   PANEL_HOST_ID,
   PANEL_ROOT_CLASS,
   SAFE_VIEWPORT_MARGIN,
 } from "../shared/constants";
+import type { AdCreative } from "../shared/ad-types";
 import { panelRectIsClear } from "./detector";
 import type {
   AssistContentCard,
@@ -162,6 +164,160 @@ function styles(): string {
       .shell {
         transition: none;
       }
+
+      .ad-slide {
+        transition: none;
+      }
+    }
+
+    .ad-carousel {
+      display: flex;
+      flex-direction: column;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      padding: 10px;
+      box-sizing: border-box;
+      position: relative;
+    }
+
+    .ad-slide {
+      opacity: 0;
+      position: absolute;
+      width: 100%;
+      height: 100%;
+      top: 0;
+      left: 0;
+      padding: 10px;
+      box-sizing: border-box;
+      display: flex;
+      flex-direction: column;
+      transition: opacity 300ms ease;
+      pointer-events: none;
+    }
+
+    .ad-slide.active {
+      opacity: 1;
+      position: relative;
+      pointer-events: auto;
+    }
+
+    .ad-image {
+      max-width: 100%;
+      max-height: 40%;
+      object-fit: cover;
+      border-radius: 6px;
+      margin-bottom: 8px;
+    }
+
+    .ad-headline {
+      font-size: 14px;
+      font-weight: 700;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .ad-body {
+      font-size: 12px;
+      line-height: 1.3;
+      display: -webkit-box;
+      -webkit-line-clamp: 3;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .ad-attribution {
+      font-size: 10px;
+      opacity: 0.7;
+      margin-top: auto;
+      display: flex;
+      flex-direction: row;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .ad-cta {
+      text-decoration: none;
+      color: inherit;
+      font-weight: 600;
+      margin-left: auto;
+    }
+
+    .carousel-controls {
+      display: flex;
+      flex-direction: row;
+      justify-content: center;
+      align-items: center;
+      gap: 6px;
+      margin-top: 6px;
+    }
+
+    .carousel-dots {
+      display: flex;
+      flex-direction: row;
+      gap: 4px;
+    }
+
+    .dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: currentColor;
+      opacity: 0.3;
+      border: 0;
+      padding: 0;
+      cursor: pointer;
+    }
+
+    .dot.active {
+      opacity: 1;
+    }
+
+    .carousel-prev,
+    .carousel-next {
+      width: 20px;
+      height: 20px;
+      background: transparent;
+      border: 0;
+      font-size: 16px;
+      cursor: pointer;
+      opacity: 0.5;
+      padding: 0;
+      color: inherit;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .carousel-prev:hover,
+    .carousel-next:hover {
+      opacity: 1;
+    }
+
+    .ad-slide.layout-text-only .ad-image {
+      display: none;
+    }
+
+    .ad-slide.layout-wide {
+      flex-direction: row;
+    }
+
+    .ad-slide.layout-wide .ad-image {
+      width: 40%;
+      max-height: 100%;
+      flex-shrink: 0;
+      margin-bottom: 0;
+      margin-right: 8px;
+    }
+
+    .ad-slide.layout-wide .ad-text {
+      width: 60%;
+      display: flex;
+      flex-direction: column;
     }
   `;
 }
@@ -1087,6 +1243,260 @@ export class PanelInjector {
       options?.showSourceBadge ?? true,
       options?.theme ?? "matched",
     );
+  }
+
+  renderAds(
+    decision: PlacementDecision,
+    ads: AdCreative[],
+    activeIndex: number,
+    options?: {
+      placements?: PanelPlacement[];
+      theme?: PanelTheme;
+      onNext?: () => void;
+      onPrev?: () => void;
+      onDotClick?: (index: number) => void;
+      onPause?: () => void;
+      onResume?: () => void;
+    },
+  ): void {
+    const placements = options?.placements ?? this.placementFromDecision(decision);
+
+    if (placements.length === 0 || ads.length === 0) {
+      this.clearPanels();
+      return;
+    }
+
+    const theme = options?.theme ?? "matched";
+    const pageBackground = resolvedPageBackgroundColor();
+    const pageTextColor = resolvedPageTextColor();
+    const backgroundColorCache = new WeakMap<Element, string | null>();
+    const activeIds = new Set<string>();
+
+    for (const placement of placements) {
+      const entry = this.ensurePanelHost(placement.id);
+      activeIds.add(placement.id);
+
+      const sampleKey = [
+        Math.round((placement.panelX - window.scrollX) / 10),
+        Math.round((placement.panelY - window.scrollY) / 10),
+        Math.round(placement.panelWidth / 12),
+        Math.round(placement.panelHeight / 12),
+      ].join(":");
+
+      let matchedBackground = entry.cachedSampleColor;
+      if (!matchedBackground || entry.cachedSampleKey !== sampleKey) {
+        matchedBackground = resolveMatchedPlacementBackground(
+          placement,
+          pageBackground,
+          pageTextColor,
+          backgroundColorCache,
+        );
+        entry.cachedSampleColor = matchedBackground;
+        entry.cachedSampleKey = sampleKey;
+      }
+
+      const tokens = resolveThemeTokens(
+        theme,
+        pageBackground,
+        pageTextColor,
+        matchedBackground,
+      );
+
+      const hostStyle = entry.host.style;
+      this.setInlineStyleValue(hostStyle, "display", "block");
+      this.setInlineStyleValue(hostStyle, "left", `${Math.round(placement.panelX)}px`);
+      this.setInlineStyleValue(hostStyle, "top", `${Math.round(placement.panelY)}px`);
+      this.setInlineStyleValue(hostStyle, "width", `${Math.round(placement.panelWidth)}px`);
+      this.setInlineStyleValue(hostStyle, "height", `${Math.round(placement.panelHeight)}px`);
+      this.setStyleValue(hostStyle, "--myspace-panel-bg", tokens.background);
+      this.setStyleValue(hostStyle, "--myspace-panel-border", tokens.border);
+      this.setStyleValue(hostStyle, "--myspace-panel-shadow", tokens.shadow);
+      this.setStyleValue(hostStyle, "--myspace-panel-title", tokens.titleColor);
+      this.setStyleValue(hostStyle, "--myspace-panel-text", tokens.textColor);
+
+      // Build ad carousel DOM
+      const shadow = entry.shadowRootNode;
+      shadow.textContent = "";
+
+      const styleNode = document.createElement("style");
+      styleNode.textContent = styles();
+      shadow.appendChild(styleNode);
+
+      const root = document.createElement("div");
+      root.className = PANEL_ROOT_CLASS;
+      shadow.appendChild(root);
+
+      const shell = document.createElement("section");
+      shell.className = "panel shell";
+      shell.setAttribute("role", "complementary");
+      shell.setAttribute("aria-label", "Ad carousel");
+      root.appendChild(shell);
+
+      const panelWidth = placement.panelWidth;
+      const panelHeight = placement.panelHeight;
+      const panelArea = panelWidth * panelHeight;
+      const isTextOnly = panelArea < AD_IMAGE_MIN_PANEL_AREA || panelWidth < 240;
+      const isWide = panelWidth > 2 * panelHeight;
+
+      const carousel = document.createElement("div");
+      carousel.className = "ad-carousel";
+      shell.appendChild(carousel);
+
+      if (options?.onPause) {
+        const pauseHandler = options.onPause;
+        carousel.addEventListener("mouseenter", () => {
+          pauseHandler();
+        });
+      }
+      if (options?.onResume) {
+        const resumeHandler = options.onResume;
+        carousel.addEventListener("mouseleave", () => {
+          resumeHandler();
+        });
+      }
+
+      for (let i = 0; i < ads.length; i++) {
+        const ad = ads[i];
+        const slide = document.createElement("div");
+        const layoutClasses = ["ad-slide"];
+        if (i === activeIndex) {
+          layoutClasses.push("active");
+        }
+        if (isTextOnly) {
+          layoutClasses.push("layout-text-only");
+        } else if (isWide) {
+          layoutClasses.push("layout-wide");
+        }
+        slide.className = layoutClasses.join(" ");
+
+        if (ad.imageUrl && !isTextOnly) {
+          const img = document.createElement("img");
+          img.className = "ad-image";
+          img.src = ad.imageUrl;
+          img.alt = ad.headline;
+          slide.appendChild(img);
+        }
+
+        const textContainer = isWide && !isTextOnly
+          ? document.createElement("div")
+          : slide;
+
+        if (isWide && !isTextOnly && textContainer !== slide) {
+          (textContainer as HTMLElement).className = "ad-text";
+          slide.appendChild(textContainer);
+        }
+
+        const headline = document.createElement("div");
+        headline.className = "ad-headline";
+        headline.textContent = ad.headline;
+        textContainer.appendChild(headline);
+
+        const body = document.createElement("div");
+        body.className = "ad-body";
+        body.textContent = ad.body;
+        textContainer.appendChild(body);
+
+        const attribution = document.createElement("div");
+        attribution.className = "ad-attribution";
+
+        const adLabel = document.createElement("span");
+        adLabel.textContent = `Ad \u00B7 ${ad.advertiser}`;
+        attribution.appendChild(adLabel);
+
+        const cta = document.createElement("a");
+        cta.className = "ad-cta";
+        cta.textContent = "Learn more";
+        cta.href = ad.clickUrl;
+        cta.target = "_blank";
+        cta.rel = "noopener noreferrer";
+        attribution.appendChild(cta);
+
+        textContainer.appendChild(attribution);
+
+        slide.addEventListener("click", (e) => {
+          if ((e.target as HTMLElement).closest(".ad-cta")) {
+            return;
+          }
+          window.open(ad.clickUrl, "_blank", "noopener,noreferrer");
+        });
+
+        if (ad.impressionTrackingUrl && i === activeIndex) {
+          const pixel = document.createElement("img");
+          pixel.src = ad.impressionTrackingUrl;
+          pixel.width = 1;
+          pixel.height = 1;
+          pixel.style.position = "absolute";
+          pixel.style.opacity = "0";
+          pixel.style.pointerEvents = "none";
+          pixel.alt = "";
+          slide.appendChild(pixel);
+        }
+
+        carousel.appendChild(slide);
+      }
+
+      // Carousel controls
+      const controls = document.createElement("div");
+      controls.className = "carousel-controls";
+
+      const prevBtn = document.createElement("button");
+      prevBtn.className = "carousel-prev";
+      prevBtn.type = "button";
+      prevBtn.setAttribute("aria-label", "Previous ad");
+      prevBtn.textContent = "\u2039";
+      if (options?.onPrev) {
+        const prevHandler = options.onPrev;
+        prevBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          prevHandler();
+        });
+      }
+      controls.appendChild(prevBtn);
+
+      const dots = document.createElement("div");
+      dots.className = "carousel-dots";
+      for (let i = 0; i < ads.length; i++) {
+        const dot = document.createElement("button");
+        dot.className = i === activeIndex ? "dot active" : "dot";
+        dot.type = "button";
+        dot.setAttribute("aria-label", `Go to ad ${i + 1}`);
+        if (options?.onDotClick) {
+          const dotHandler = options.onDotClick;
+          const dotIndex = i;
+          dot.addEventListener("click", (e) => {
+            e.stopPropagation();
+            dotHandler(dotIndex);
+          });
+        }
+        dots.appendChild(dot);
+      }
+      controls.appendChild(dots);
+
+      const nextBtn = document.createElement("button");
+      nextBtn.className = "carousel-next";
+      nextBtn.type = "button";
+      nextBtn.setAttribute("aria-label", "Next ad");
+      nextBtn.textContent = "\u203A";
+      if (options?.onNext) {
+        const nextHandler = options.onNext;
+        nextBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          nextHandler();
+        });
+      }
+      controls.appendChild(nextBtn);
+
+      carousel.appendChild(controls);
+
+      // Reset domRefs since we replaced the shadow DOM content
+      entry.domRefs = null;
+    }
+
+    for (const panelId of [...this.panelHosts.keys()]) {
+      if (!activeIds.has(panelId)) {
+        this.removePanelHost(panelId);
+      }
+    }
   }
 
   destroy(): void {

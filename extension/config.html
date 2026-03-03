@@ -512,6 +512,53 @@
         color: var(--success);
       }
 
+      .field-input {
+        width: 100%;
+        padding: 8px 10px;
+        border: 1px solid var(--line);
+        border-radius: var(--radius-sm);
+        font-size: 13px;
+        background: var(--surface);
+        color: inherit;
+        font: inherit;
+      }
+
+      .field-input:focus {
+        outline: none;
+        border-color: var(--brand);
+        box-shadow: 0 0 0 3px var(--brand-soft);
+      }
+
+      .field-select {
+        width: 100%;
+        padding: 8px 10px;
+        border: 1px solid var(--line);
+        border-radius: var(--radius-sm);
+        font-size: 13px;
+        background: var(--surface);
+        color: inherit;
+        font: inherit;
+        appearance: auto;
+      }
+
+      .field-select:focus {
+        outline: none;
+        border-color: var(--brand);
+        box-shadow: 0 0 0 3px var(--brand-soft);
+      }
+
+      .field-hint {
+        font-size: 11px;
+        color: var(--muted);
+        margin-top: 2px;
+      }
+
+      .field-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+
       @media (min-width: 700px) {
         html,
         body {
@@ -700,6 +747,42 @@
 
             <div class="hint">
               Rotation is automatic by time of day: weather in the morning, headline-heavy at midday, lighter content later.
+            </div>
+          </section>
+
+          <!-- Ad Settings Section -->
+          <section class="section" id="ad-settings-section" style="display:none;">
+            <h2 class="section-title">Ad Settings</h2>
+            <p class="section-note">Configure how ads are fetched and displayed in the panel.</p>
+
+            <div class="field">
+              <label class="label" for="ad-endpoint-input">Ad Endpoint URL</label>
+              <input
+                class="field-input"
+                id="ad-endpoint-input"
+                type="url"
+                placeholder="https://your-ad-server.com"
+                autocomplete="off"
+              />
+              <div class="field-hint">Leave empty to use built-in mock ads for preview.</div>
+            </div>
+
+            <div class="field">
+              <label class="label" for="carousel-interval-select">Carousel Interval</label>
+              <select id="carousel-interval-select" class="field-select">
+                <option value="5000">5 seconds</option>
+                <option value="8000">8 seconds</option>
+                <option value="10000" selected>10 seconds</option>
+                <option value="15000">15 seconds</option>
+                <option value="20000">20 seconds</option>
+              </select>
+              <div class="field-hint">How often ads rotate in the carousel.</div>
+            </div>
+
+            <div class="field field-row">
+              <label class="label" for="use-mock-ads-checkbox">Use Mock Ads</label>
+              <input class="check" id="use-mock-ads-checkbox" type="checkbox" checked />
+              <div class="field-hint" style="margin-left:8px;">Force built-in mock ads (overrides endpoint).</div>
             </div>
           </section>
 

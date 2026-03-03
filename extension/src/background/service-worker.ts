@@ -1,6 +1,8 @@
 import { contentApiServer } from "./content-api-server";
+import { fetchAds } from "./ad-server";
 import { getUserPreferences, STORAGE_KEYS } from "../shared/storage";
 import type { ContentRequestPayload } from "../shared/types";
+import type { AdRequestPayload } from "../shared/ad-types";
 
 const ENABLED_BADGE_COLOR = "#2f855a";
 const DISABLED_BADGE_COLOR = "#6b7280";
@@ -89,6 +91,17 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       ok: true,
     });
     return false;
+  }
+
+  if (message?.type === "MYSPACE_ASSIST_AD_REQUEST") {
+    const adPayload = message.payload as AdRequestPayload;
+    void fetchAds(adPayload)
+      .then((response) => sendResponse({ ok: true, response }))
+      .catch((error: unknown) => {
+        const messageText = error instanceof Error ? error.message : String(error ?? "UNKNOWN_ERROR");
+        sendResponse({ ok: false, error: messageText });
+      });
+    return true;
   }
 
   if (message?.type !== "MYSPACE_ASSIST_CONTENT_REQUEST") {

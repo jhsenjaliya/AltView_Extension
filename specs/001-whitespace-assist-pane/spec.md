@@ -181,6 +181,16 @@ As a user, I want a polished inline configuration surface that fits extension po
 - **FR-022**: System MUST support RTL page layouts by detecting document direction and adjusting candidate ranking so whitespace on the logical trailing side (typically left in RTL) is evaluated correctly.
 - **FR-023**: System MUST account for browser zoom levels between 80% and 150% when computing candidate geometry, adjusting bounding rectangles by the effective device pixel ratio.
 
+#### Ad Integration & Browser AI Context (Phase 7)
+
+- **FR-024**: System MUST render ad creatives (headline, body, optional image, click-through URL, advertiser attribution) from a configurable JSON endpoint within the panel Shadow DOM, using native rendering without iframes or injected ad scripts.
+- **FR-025**: System MUST extract page context for ad targeting using a 3-tier browser AI fallback chain: Chrome Prompt API (tier 1, confidence 0.9) → Chrome Summarizer API (tier 2, confidence 0.6) → heuristic context-extractor (tier 3, confidence 0.3). Only keywords (max 5) and a one-sentence topic summary leave the browser in ad requests.
+- **FR-026**: System MUST display multiple ads (1-5) in an auto-rotating carousel with configurable interval (5/8/10/15/20 seconds), left/right arrow navigation, dot indicators, and pause on hover/interaction with auto-resume after 15 seconds idle.
+- **FR-027**: System MUST support a configurable ad endpoint URL with built-in mock ads as fallback when the endpoint is empty, unreachable, or returns invalid data. Ad fetch timeout is 2500ms.
+- **FR-028**: System MUST adapt ad layout based on panel dimensions: tall panels (height > 2x width) stack image above text, wide panels (width > 2x height) show image left and text right, small panels (area < 40000px or width < 240px) hide image and show text only.
+- **FR-029**: System MUST fire impression tracking pixel URL (if provided) when an ad is rendered, and open the ad click URL in a new tab on user click.
+- **FR-030**: System MUST respect `prefers-reduced-motion` for carousel transitions, using instant slide switching instead of crossfade animation when the user preference indicates reduced motion.
+
 ### Key Entities *(include if feature involves data)*
 
 - **ViewportSnapshot**: Captures viewport size, scroll state, zoom estimate, and candidate empty rectangles at a point in time.
@@ -201,6 +211,9 @@ As a user, I want a polished inline configuration surface that fits extension po
 - **ConfigSurfaceState**: Runtime UI state for config rendering constraints and live sizing-preview metrics (viewport width class, scrollable sections, save status feedback, outside-padding readouts).
 - **DomainPlacementPreset**: Persisted per-host/path viewport-relative placement rectangle used to reuse known-safe layouts before running whitespace detection.
 - **PagePanelOverride**: Persisted per-page local size override used to restore a user-resized panel size on subsequent loads of the exact same page URL (excluding hash).
+- **AdCreative**: Ad unit with id, headline (max 90 chars), body (max 180 chars), optional image URL, click URL, advertiser name, ad size, and optional impression tracking URL.
+- **AdCarouselState**: Runtime carousel state tracking active ad index, pause state, and rotation interval.
+- **PageAdContext**: Browser AI-extracted page context containing keywords (max 5), topic summary, URL classification, confidence score, and extraction tier.
 
 ## Success Criteria *(mandatory)*
 

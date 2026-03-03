@@ -150,6 +150,20 @@
 
 ---
 
+## Phase 7: Ad Integration (AdSense + Browser AI + Carousel)
+
+- [x] T039 [P] Create ad type definitions in `extension/src/shared/ad-types.ts` (AdCreative, AdCarouselState, PageAdContext, AdRequestPayload, AdResponsePayload)
+- [x] T040 [P] Add ad carousel constants to `extension/src/shared/constants.ts` and ad preference fields to UserPreferences
+- [x] T041 [P] Implement mock ad creatives module in `extension/src/shared/mock-ads.ts` with tests
+- [x] T042 Implement browser AI context engine in `extension/src/shared/ai-context.ts` with 3-tier fallback (Prompt API → Summarizer → heuristic) and tests
+- [x] T043 Implement ad fetch client in `extension/src/background/ad-server.ts` with endpoint communication, 2500ms timeout, and mock fallback, with tests
+- [x] T044 Implement ad carousel controller in `extension/src/content/ad-carousel.ts` with auto-rotate, pause, manual navigation, and tests
+- [x] T045 Add ad carousel rendering (`renderAds()` method) to `extension/src/content/injector.ts` with adaptive layout, carousel controls, and impression tracking
+- [x] T046 Wire ad request flow into `extension/src/content/index.ts` (ensureAdContent, carousel integration) and `extension/src/background/service-worker.ts` (MYSPACE_ASSIST_AD_REQUEST handler)
+- [x] T047 Add ad settings to config UI (`extension/config.html`, `extension/src/settings/options.ts`) and storage validation (`extension/src/shared/storage.ts`)
+
+---
+
 ## Dependencies & Execution Order
 
 - Setup (Phase 1) must complete first.
@@ -172,3 +186,4 @@
 2. Add contextual cards and fallback resilience (Phase 4).
 3. Add trust and control features (Phase 5).
 4. Finish with performance/accessibility hardening (Phase 6).
+5. Add ad integration with browser AI context and carousel (Phase 7).
