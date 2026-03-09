@@ -17,6 +17,7 @@ async function buildAll() {
       content: path.join(root, "src/content/index.ts"),
       background: path.join(root, "src/background/service-worker.ts"),
       options: path.join(root, "src/settings/options.ts"),
+      "popup-reorganizer": path.join(root, "src/popup-reorganizer.ts"),
     },
     outdir: dist,
     bundle: true,
@@ -30,6 +31,7 @@ async function buildAll() {
   await cp(path.join(root, "manifest.json"), path.join(dist, "manifest.json"));
   await cp(path.join(root, "options.html"), path.join(dist, "options.html"));
   await cp(path.join(root, "config.html"), path.join(dist, "config.html"));
+  await cp(path.join(root, "popup-reorganizer.html"), path.join(dist, "popup-reorganizer.html"));
   await cp(path.join(root, "assets"), path.join(dist, "assets"), { recursive: true });
 }
 

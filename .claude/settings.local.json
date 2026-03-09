@@ -1,0 +1,16 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(bash:*)",
+      "Bash(du:*)",
+      "Bash(ls:*)",
+      "Bash(wc:*)",
+      "Bash(git commit:*)",
+      "Bash(git:*)",
+      "Bash(.specify/scripts/bash/check-prerequisites.sh:*)",
+      "Bash(npm install:*)",
+      "Bash(npm run:*)",
+      "Bash(npx vitest:*)"
+    ]
+  }
+}

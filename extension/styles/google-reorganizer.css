@@ -1,0 +1,56 @@
+/*
+ * Google Search Results Reorganizer - Supplementary Styles
+ *
+ * Primary panel styles are injected inline by google-side-panel.ts.
+ * This file provides styles for relocated content containers and
+ * visual indicators applied to the host page.
+ */
+
+/* Wrapper around each relocated section inside the side panel */
+.reorganizer-section-wrapper {
+  margin-bottom: 16px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.08);
+}
+
+.reorganizer-section-wrapper:last-child {
+  border-bottom: none;
+  margin-bottom: 0;
+  padding-bottom: 0;
+}
+
+/* Section type labels */
+.reorganizer-section-label {
+  font-size: 11px;
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  color: #70757a;
+  margin-bottom: 8px;
+  padding: 2px 0;
+}
+
+/* Ensure relocated content adapts to panel width */
+.reorganizer-section-wrapper img,
+.reorganizer-section-wrapper video,
+.reorganizer-section-wrapper iframe {
+  max-width: 100% !important;
+  height: auto !important;
+}
+
+/* Override any fixed widths on relocated content */
+.reorganizer-section-wrapper > * {
+  max-width: 100% !important;
+  overflow-x: hidden;
+}
+
+/* Dark mode overrides */
+@media (prefers-color-scheme: dark) {
+  .reorganizer-section-wrapper {
+    border-bottom-color: rgba(255, 255, 255, 0.08);
+  }
+
+  .reorganizer-section-label {
+    color: #9aa0a6;
+  }
+}

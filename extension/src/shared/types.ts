@@ -117,6 +117,39 @@ export interface PagePanelOverride {
   updatedAt: string;
 }
 
+export type HorizontalAnchor = "left" | "right";
+export type VerticalAnchor = "top" | "bottom";
+
+export interface PagePanelLayout {
+  pageKey: string;
+  width: number;
+  height: number;
+  panelXPercent: number;
+  panelYPercent: number;
+  horizontalAnchor: HorizontalAnchor;
+  verticalAnchor: VerticalAnchor;
+  floatEnabled: boolean;
+  updatedAt: string;
+}
+
+export interface DomainRememberedLayout {
+  hostname: string;
+  width: number;
+  height: number;
+  panelXPercent: number;
+  panelYPercent: number;
+  horizontalAnchor: HorizontalAnchor;
+  verticalAnchor: VerticalAnchor;
+  floatEnabled: boolean;
+  updatedAt: string;
+}
+
+export interface PageCloseSnooze {
+  pageKey: string;
+  hiddenUntil: string;
+  updatedAt: string;
+}
+
 export interface ContentRequestPayload {
   url: string;
   title: string;
@@ -183,4 +216,53 @@ export interface UserPreferences {
   adEndpoint: string;
   adCarouselIntervalMs: number;
   useMockAds: boolean;
+  reorganizerEnabled: boolean;
+  closeSnoozeMinutes: number;
+}
+
+// --- Google Search Results Reorganizer Types ---
+
+export type DetectionStrategyType =
+  | "attribute"
+  | "text"
+  | "pattern"
+  | "structural";
+
+export type ReorganizerSectionType = "ai-overview" | "people-also-ask";
+
+export interface DetectedSection {
+  element: HTMLElement;
+  sectionType: ReorganizerSectionType;
+  detectedBy: DetectionStrategyType[];
+  confidence: number;
+  parentContainer: HTMLElement;
+}
+
+export interface RelocationRecord {
+  id: string;
+  original: HTMLElement;
+  clone: HTMLElement;
+  originalParent: HTMLElement;
+  originalNextSibling: Node | null;
+  sectionType: ReorganizerSectionType;
+}
+
+export interface SidePanelState {
+  visible: boolean;
+  width: number;
+  relocations: RelocationRecord[];
+  scrollTop: number;
+}
+
+export interface ReorganizerState {
+  enabled: boolean;
+  itemsMovedTotal: number;
+  sessionCount: number;
+  lastActiveAt: string;
+}
+
+export interface DetectionResult_Reorg {
+  sections: DetectedSection[];
+  strategyResults: Map<DetectionStrategyType, HTMLElement[]>;
+  elapsedMs: number;
 }

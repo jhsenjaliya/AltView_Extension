@@ -5,10 +5,15 @@ export class DetectionObservers {
   private timer: number | null = null;
   private readonly callback: () => void;
   private readonly debounceMs: number;
+  private readonly onSpaNavigation?: () => void;
   private lastScrollX = 0;
   private lastScrollY = 0;
   private pendingHiddenRun = false;
   private pendingFollowupRun = false;
+
+  private originalPushState: History["pushState"] | null = null;
+  private originalReplaceState: History["replaceState"] | null = null;
+  private lastUrl = "";
 
   private readonly onResize = (): void => {
     this.schedule();
@@ -29,7 +34,7 @@ export class DetectionObservers {
     );
     const thresholdY = Math.max(
       SCROLL_REDETECT_STEP_PX,
-      Math.floor(window.innerHeight * 0.85),
+      Math.floor(window.innerHeight * 0.4),
     );
 
     if (deltaX < thresholdX && deltaY < thresholdY) {
@@ -41,9 +46,26 @@ export class DetectionObservers {
     this.schedule();
   };
 
-  constructor(callback: () => void, debounceMs = DETECTION_DEBOUNCE_MS) {
+  private readonly onPopState = (): void => {
+    this.checkUrlChange();
+  };
+
+  constructor(
+    callback: () => void,
+    debounceMs = DETECTION_DEBOUNCE_MS,
+    onSpaNavigation?: () => void,
+  ) {
     this.callback = callback;
     this.debounceMs = debounceMs;
+    this.onSpaNavigation = onSpaNavigation;
+  }
+
+  private checkUrlChange(): void {
+    const currentUrl = window.location.href;
+    if (currentUrl !== this.lastUrl) {
+      this.lastUrl = currentUrl;
+      this.onSpaNavigation?.();
+    }
   }
 
   private schedule(): void {
@@ -120,6 +142,7 @@ export class DetectionObservers {
 
     this.lastScrollX = window.scrollX;
     this.lastScrollY = window.scrollY;
+    this.lastUrl = window.location.href;
 
     this.mutationObserver = new MutationObserver((records) => {
       if (!this.hasMeaningfulMutation(records)) {
@@ -138,6 +161,24 @@ export class DetectionObservers {
     window.addEventListener("resize", this.onResize, { passive: true });
     window.addEventListener("scroll", this.onScroll, { passive: true });
     document.addEventListener("visibilitychange", this.onVisibilityChange);
+
+    // Patch History API for SPA navigation detection
+    if (this.onSpaNavigation) {
+      this.originalPushState = history.pushState.bind(history);
+      this.originalReplaceState = history.replaceState.bind(history);
+
+      const self = this;
+      history.pushState = function (...args: Parameters<History["pushState"]>) {
+        self.originalPushState!(...args);
+        self.checkUrlChange();
+      };
+      history.replaceState = function (...args: Parameters<History["replaceState"]>) {
+        self.originalReplaceState!(...args);
+        self.checkUrlChange();
+      };
+
+      window.addEventListener("popstate", this.onPopState);
+    }
   }
 
   stop(): void {
@@ -149,6 +190,19 @@ export class DetectionObservers {
     window.removeEventListener("resize", this.onResize);
     window.removeEventListener("scroll", this.onScroll);
     document.removeEventListener("visibilitychange", this.onVisibilityChange);
+
+    // Restore History API
+    if (this.originalPushState) {
+      history.pushState = this.originalPushState;
+      this.originalPushState = null;
+    }
+    if (this.originalReplaceState) {
+      history.replaceState = this.originalReplaceState;
+      this.originalReplaceState = null;
+    }
+    if (this.onSpaNavigation) {
+      window.removeEventListener("popstate", this.onPopState);
+    }
 
     if (this.timer !== null) {
       window.clearTimeout(this.timer);

@@ -663,6 +663,11 @@ async function loadOptions(): Promise<void> {
   uiState.adCarouselIntervalMs = prefs.adCarouselIntervalMs ?? 10000;
   uiState.useMockAds = prefs.useMockAds ?? true;
 
+  const closeSnoozeInput = document.getElementById("closeSnoozeMinutes") as HTMLInputElement | null;
+  if (closeSnoozeInput) {
+    closeSnoozeInput.value = String(prefs.closeSnoozeMinutes ?? 10);
+  }
+
   uiState.panelUsagePercent = clamp(
     Math.round(
       (prefs.panelUsageWidthPercent + prefs.panelUsageHeightPercent) / 2,
@@ -718,6 +723,7 @@ async function saveOptions(): Promise<void> {
     adEndpoint: (document.getElementById("ad-endpoint-input") as HTMLInputElement | null)?.value?.trim() ?? "",
     adCarouselIntervalMs: Number((document.getElementById("carousel-interval-select") as HTMLSelectElement | null)?.value ?? "10000"),
     useMockAds: (document.getElementById("use-mock-ads-checkbox") as HTMLInputElement | null)?.checked ?? true,
+    closeSnoozeMinutes: Number((document.getElementById("closeSnoozeMinutes") as HTMLInputElement | null)?.value ?? "10"),
     apiAccounts: readApiAccountInputs(),
     panelTheme: selectedTheme(),
     showSourceBadge: byId<HTMLInputElement>("showSourceBadge").checked,

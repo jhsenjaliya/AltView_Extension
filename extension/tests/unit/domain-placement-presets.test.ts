@@ -81,4 +81,45 @@ describe("domain placement presets", () => {
     expect(presets).toHaveLength(1);
     expect(presets[0]?.panelXPercent).toBe(55);
   });
+
+  it("resolves YouTube watch preset with path prefix", () => {
+    const result = resolveDomainPlacementPreset(
+      DEFAULT_PREFERENCES,
+      "www.youtube.com",
+      "/watch",
+    );
+    expect(result.source).toBe("system");
+    expect(result.preset).not.toBeNull();
+    expect(result.preset!.pathPrefix).toBe("/watch");
+  });
+
+  it("resolves GitHub repo preset without path prefix", () => {
+    const result = resolveDomainPlacementPreset(
+      DEFAULT_PREFERENCES,
+      "github.com",
+      "/anthropics/claude-code",
+    );
+    expect(result.source).toBe("system");
+    expect(result.preset).not.toBeNull();
+  });
+
+  it("does not resolve preset for unknown domain", () => {
+    const result = resolveDomainPlacementPreset(
+      DEFAULT_PREFERENCES,
+      "www.randomsite123.com",
+      "/page",
+    );
+    expect(result.source).toBe("none");
+    expect(result.preset).toBeNull();
+  });
+
+  it("resolves Wikipedia article preset", () => {
+    const result = resolveDomainPlacementPreset(
+      DEFAULT_PREFERENCES,
+      "en.wikipedia.org",
+      "/wiki/TypeScript",
+    );
+    expect(result.source).toBe("system");
+    expect(result.preset).not.toBeNull();
+  });
 });

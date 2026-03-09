@@ -2,12 +2,15 @@ import {
   AD_IMAGE_MIN_PANEL_AREA,
   FLEX_MIN_PANEL_HEIGHT,
   FLEX_MIN_PANEL_WIDTH,
+  MIN_VISIBLE_EDGE_PX,
   PANEL_HOST_ID,
   PANEL_ROOT_CLASS,
   SAFE_VIEWPORT_MARGIN,
 } from "../shared/constants";
 import type { AdCreative } from "../shared/ad-types";
 import { panelRectIsClear } from "./detector";
+import { PanelDragHandler } from "./panel-drag";
+import type { DragResult } from "./panel-drag";
 import type {
   AssistContentCard,
   PanelPlacement,
@@ -24,8 +27,9 @@ interface PanelDomRefs {
   body: HTMLElement | null;
   source: HTMLElement | null;
   compactLabel: HTMLElement | null;
-  resizeHandleTop: HTMLButtonElement | null;
-  resizeHandleBottom: HTMLButtonElement | null;
+  resizeGrip: HTMLButtonElement | null;
+  floatButton: HTMLButtonElement | null;
+  closeButton: HTMLButtonElement | null;
 }
 
 interface PanelHostEntry {
@@ -39,6 +43,13 @@ interface PanelHostEntry {
 interface ManualResizePayload {
   panelWidth: number;
   panelHeight: number;
+}
+
+export interface PanelInjectorCallbacks {
+  onManualResize?: (payload: ManualResizePayload) => void;
+  onDragEnd?: (result: DragResult) => void;
+  onClose?: () => void;
+  onFloatToggle?: (floatEnabled: boolean) => void;
 }
 
 interface ThemeTokens {
@@ -115,35 +126,100 @@ function styles(): string {
       white-space: nowrap;
     }
 
-    .panel-resize {
+    .panel-resize-grip {
       position: absolute;
-      width: 16px;
-      height: 16px;
+      right: 2px;
+      bottom: 2px;
+      width: 14px;
+      height: 14px;
       border: 0;
-      border-radius: 999px;
-      background: rgba(59, 130, 246, 0.72);
-      box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.65);
+      background: transparent;
       padding: 0;
-      opacity: 0.34;
-      transition: opacity 120ms ease;
-      right: 6px;
-    }
-
-    .panel:hover .panel-resize,
-    .panel:focus-within .panel-resize {
-      opacity: 0.86;
-    }
-
-    .panel-resize.resize-top {
-      top: 6px;
-      bottom: auto;
-      cursor: nesw-resize;
-    }
-
-    .panel-resize.resize-bottom {
-      top: auto;
-      bottom: 6px;
       cursor: nwse-resize;
+      opacity: 0.3;
+      transition: opacity 120ms ease;
+      border-radius: 0 0 8px 0;
+      overflow: hidden;
+    }
+
+    .panel-resize-grip::before {
+      content: "";
+      display: block;
+      width: 10px;
+      height: 10px;
+      margin: 2px 0 0 2px;
+      background:
+        linear-gradient(
+          135deg,
+          transparent 30%,
+          currentColor 30%, currentColor 33%,
+          transparent 33%, transparent 55%,
+          currentColor 55%, currentColor 58%,
+          transparent 58%, transparent 80%,
+          currentColor 80%, currentColor 83%,
+          transparent 83%
+        );
+    }
+
+    .panel:hover .panel-resize-grip,
+    .panel:focus-within .panel-resize-grip {
+      opacity: 0.7;
+    }
+
+    .panel-resize-grip:hover {
+      opacity: 1 !important;
+    }
+
+    .panel-resize-grip:focus-visible {
+      outline: 2px solid rgba(59, 130, 246, 0.6);
+      outline-offset: 1px;
+    }
+
+    .panel-header {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 2px;
+      position: absolute;
+      top: 4px;
+      right: 4px;
+      z-index: 2;
+    }
+
+    .panel-chrome-btn {
+      width: 24px;
+      height: 24px;
+      border: 0;
+      background: transparent;
+      padding: 0;
+      cursor: pointer;
+      opacity: 0.45;
+      transition: opacity 120ms ease;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: inherit;
+      border-radius: 4px;
+    }
+
+    .panel-chrome-btn:hover {
+      opacity: 1;
+      background: rgba(0, 0, 0, 0.06);
+    }
+
+    .panel-chrome-btn:focus-visible {
+      outline: 2px solid rgba(59, 130, 246, 0.6);
+      outline-offset: 1px;
+    }
+
+    .panel-chrome-btn svg {
+      width: 14px;
+      height: 14px;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 2;
+      stroke-linecap: round;
+      stroke-linejoin: round;
     }
 
     .panel:focus-visible {
@@ -157,11 +233,15 @@ function styles(): string {
     }
 
     @media (prefers-reduced-motion: reduce) {
-      .panel-resize {
+      .panel-resize-grip {
         transition: none;
       }
 
       .shell {
+        transition: none;
+      }
+
+      .panel-chrome-btn {
         transition: none;
       }
 
@@ -775,28 +855,35 @@ export class PanelInjector {
 
   private debugHost: HTMLDivElement | null = null;
   private debugShadowRootNode: ShadowRoot | null = null;
+  private dragHandler: PanelDragHandler | null = null;
+  private floatingEnabled = false;
+  private readonly callbacks: PanelInjectorCallbacks;
 
   constructor(
-    private readonly onManualResize?: (payload: ManualResizePayload) => void,
-  ) {}
-
-  private isRightAnchored(entry: PanelHostEntry): boolean {
-    const viewportLeft = entry.host.offsetLeft - window.scrollX;
-    return viewportLeft + entry.host.offsetWidth >= window.innerWidth - 64;
+    callbacksOrResize?: PanelInjectorCallbacks | ((payload: ManualResizePayload) => void),
+  ) {
+    if (typeof callbacksOrResize === "function") {
+      this.callbacks = { onManualResize: callbacksOrResize };
+    } else {
+      this.callbacks = callbacksOrResize ?? {};
+    }
   }
 
-  private attachResizeBehavior(
+  private get onManualResize(): ((payload: ManualResizePayload) => void) | undefined {
+    return this.callbacks.onManualResize;
+  }
+
+  private attachResizeGrip(
     entry: PanelHostEntry,
-    handle: HTMLButtonElement,
-    verticalAnchor: "top" | "bottom",
+    grip: HTMLButtonElement,
   ): void {
     if (!this.onManualResize) {
-      handle.hidden = true;
+      grip.hidden = true;
       return;
     }
 
-    handle.hidden = false;
-    handle.addEventListener("pointerdown", (event) => {
+    grip.hidden = false;
+    grip.addEventListener("pointerdown", (event) => {
       event.preventDefault();
       event.stopPropagation();
 
@@ -804,69 +891,38 @@ export class PanelInjector {
       const startY = event.clientY;
       const startWidth = Math.max(1, entry.host.offsetWidth);
       const startHeight = Math.max(1, entry.host.offsetHeight);
-      const startLeft = entry.host.offsetLeft;
-      const startTop = entry.host.offsetTop;
-      const startBottom = startTop + startHeight;
-      const anchorRight = this.isRightAnchored(entry);
+
+      document.documentElement.style.userSelect = "none";
+      grip.setPointerCapture(event.pointerId);
 
       const onPointerMove = (moveEvent: PointerEvent) => {
         const deltaX = moveEvent.clientX - startX;
         const deltaY = moveEvent.clientY - startY;
-        const rawWidth = anchorRight ? startWidth - deltaX : startWidth + deltaX;
+
         const width = Math.max(
           FLEX_MIN_PANEL_WIDTH,
           Math.min(
-            Math.round(rawWidth),
+            Math.round(startWidth + deltaX),
             window.innerWidth - SAFE_VIEWPORT_MARGIN * 2,
           ),
         );
         const height = Math.max(
           FLEX_MIN_PANEL_HEIGHT,
           Math.min(
-            Math.round(
-              verticalAnchor === "top"
-                ? startHeight - deltaY
-                : startHeight + deltaY,
-            ),
+            Math.round(startHeight + deltaY),
             window.innerHeight - SAFE_VIEWPORT_MARGIN * 2,
           ),
         );
 
-        let nextLeft = anchorRight ? startLeft + (startWidth - width) : startLeft;
-        const minLeft = window.scrollX + SAFE_VIEWPORT_MARGIN;
-        const maxLeft =
-          window.scrollX + window.innerWidth - width - SAFE_VIEWPORT_MARGIN;
-        nextLeft = Math.max(minLeft, Math.min(nextLeft, Math.max(minLeft, maxLeft)));
-
-        let nextTop =
-          verticalAnchor === "top"
-            ? startBottom - height
-            : startTop;
-        const minTop = window.scrollY + SAFE_VIEWPORT_MARGIN;
-        const maxTop =
-          window.scrollY + window.innerHeight - height - SAFE_VIEWPORT_MARGIN;
-        nextTop = Math.max(minTop, Math.min(nextTop, Math.max(minTop, maxTop)));
-
-        if (
-          !panelRectIsClear({
-            x: nextLeft - window.scrollX,
-            y: nextTop - window.scrollY,
-            width,
-            height,
-          })
-        ) {
-          return;
-        }
-
-        entry.host.style.left = `${Math.round(nextLeft)}px`;
-        entry.host.style.top = `${Math.round(nextTop)}px`;
-        entry.host.style.width = `${Math.round(width)}px`;
-        entry.host.style.height = `${Math.round(height)}px`;
+        entry.host.style.width = `${width}px`;
+        entry.host.style.height = `${height}px`;
       };
 
-      const onPointerUp = () => {
-        window.removeEventListener("pointermove", onPointerMove);
-        window.removeEventListener("pointerup", onPointerUp);
+      const onPointerUp = (upEvent: PointerEvent) => {
+        grip.removeEventListener("pointermove", onPointerMove);
+        grip.removeEventListener("pointerup", onPointerUp);
+        grip.releasePointerCapture(upEvent.pointerId);
+        document.documentElement.style.userSelect = "";
 
         this.onManualResize?.({
           panelWidth: entry.host.offsetWidth,
@@ -874,9 +930,49 @@ export class PanelInjector {
         });
       };
 
-      window.addEventListener("pointermove", onPointerMove);
-      window.addEventListener("pointerup", onPointerUp, { once: true });
+      grip.addEventListener("pointermove", onPointerMove);
+      grip.addEventListener("pointerup", onPointerUp);
     });
+  }
+
+  private attachDragHandler(entry: PanelHostEntry, titleElement: HTMLElement): void {
+    this.dragHandler?.destroy();
+
+    this.dragHandler = new PanelDragHandler({
+      getHostElement: () => entry.host,
+      isFloating: () => this.floatingEnabled,
+      onDragEnd: (result: DragResult) => {
+        this.callbacks.onDragEnd?.(result);
+      },
+    });
+
+    this.dragHandler.attach(titleElement);
+    titleElement.style.cursor = "grab";
+  }
+
+  setFloating(enabled: boolean): void {
+    this.floatingEnabled = enabled;
+    const primaryEntry = this.panelHosts.get("primary");
+    if (!primaryEntry) return;
+
+    const host = primaryEntry.host;
+    const rect = host.getBoundingClientRect();
+
+    if (enabled) {
+      // Convert from absolute (document) to fixed (viewport)
+      host.style.position = "fixed";
+      host.style.left = `${Math.round(rect.left)}px`;
+      host.style.top = `${Math.round(rect.top)}px`;
+    } else {
+      // Convert from fixed (viewport) to absolute (document)
+      host.style.position = "absolute";
+      host.style.left = `${Math.round(rect.left + window.scrollX)}px`;
+      host.style.top = `${Math.round(rect.top + window.scrollY)}px`;
+    }
+  }
+
+  isFloating(): boolean {
+    return this.floatingEnabled;
   }
 
   private ensurePanelHost(panelId: string): PanelHostEntry {
@@ -956,6 +1052,108 @@ export class PanelInjector {
       section.setAttribute("aria-label", "MySpace Assistant panel");
       section.tabIndex = 0;
 
+      // Keyboard-based panel movement: Arrow keys = 10px, Shift+Arrow = 1px
+      section.addEventListener("keydown", (e: KeyboardEvent) => {
+        const arrowKeys = ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"];
+        if (!arrowKeys.includes(e.key)) return;
+
+        e.preventDefault();
+        const step = e.shiftKey ? 1 : 10;
+        const host = entry.host;
+
+        const rect = host.getBoundingClientRect();
+        let newLeft = rect.left;
+        let newTop = rect.top;
+
+        switch (e.key) {
+          case "ArrowUp":
+            newTop -= step;
+            break;
+          case "ArrowDown":
+            newTop += step;
+            break;
+          case "ArrowLeft":
+            newLeft -= step;
+            break;
+          case "ArrowRight":
+            newLeft += step;
+            break;
+        }
+
+        // Clamp to keep MIN_VISIBLE_EDGE_PX visible
+        const vw = window.innerWidth;
+        const vh = window.innerHeight;
+        newLeft = Math.max(
+          MIN_VISIBLE_EDGE_PX - rect.width,
+          Math.min(vw - MIN_VISIBLE_EDGE_PX, newLeft),
+        );
+        newTop = Math.max(
+          MIN_VISIBLE_EDGE_PX - rect.height,
+          Math.min(vh - MIN_VISIBLE_EDGE_PX, newTop),
+        );
+
+        host.style.left = `${newLeft}px`;
+        host.style.top = `${newTop}px`;
+
+        // Emit drag-end-equivalent for persistence
+        const centerX = newLeft + rect.width / 2;
+        const centerY = newTop + rect.height / 2;
+        const horizontalAnchor = centerX >= vw / 2 ? "right" : "left";
+        const verticalAnchor = centerY >= vh / 2 ? "bottom" : "top";
+        const xPercent = horizontalAnchor === "right"
+          ? ((newLeft + rect.width) / vw) * 100
+          : (newLeft / vw) * 100;
+        const yPercent = verticalAnchor === "bottom"
+          ? ((newTop + rect.height) / vh) * 100
+          : (newTop / vh) * 100;
+        this.callbacks.onDragEnd?.({
+          xPercent,
+          yPercent,
+          horizontalAnchor,
+          verticalAnchor,
+          viewportX: newLeft,
+          viewportY: newTop,
+        });
+      });
+
+      // Panel header with float and close buttons
+      const header = document.createElement("div");
+      header.className = "panel-header";
+
+      const floatButton = document.createElement("button");
+      floatButton.className = "panel-chrome-btn";
+      floatButton.type = "button";
+      floatButton.setAttribute("role", "button");
+      floatButton.setAttribute("aria-label", this.floatingEnabled ? "Pin panel to page" : "Float panel");
+      floatButton.innerHTML = this.floatingEnabled
+        ? '<svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/><circle cx="12" cy="5" r="1" fill="currentColor" stroke="none"/></svg>'
+        : '<svg viewBox="0 0 24 24"><path d="M12 2L12 10"/><path d="M4.93 10.93L12 18L19.07 10.93"/><circle cx="12" cy="19" r="2" fill="currentColor" stroke="none"/></svg>';
+      floatButton.addEventListener("click", (e) => {
+        e.stopPropagation();
+        this.floatingEnabled = !this.floatingEnabled;
+        this.setFloating(this.floatingEnabled);
+        floatButton.innerHTML = this.floatingEnabled
+          ? '<svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/><circle cx="12" cy="5" r="1" fill="currentColor" stroke="none"/></svg>'
+          : '<svg viewBox="0 0 24 24"><path d="M12 2L12 10"/><path d="M4.93 10.93L12 18L19.07 10.93"/><circle cx="12" cy="19" r="2" fill="currentColor" stroke="none"/></svg>';
+        floatButton.setAttribute("aria-label", this.floatingEnabled ? "Pin panel to page" : "Float panel");
+        this.callbacks.onFloatToggle?.(this.floatingEnabled);
+      });
+      header.appendChild(floatButton);
+
+      const closeButton = document.createElement("button");
+      closeButton.className = "panel-chrome-btn";
+      closeButton.type = "button";
+      closeButton.setAttribute("role", "button");
+      closeButton.setAttribute("aria-label", "Close panel");
+      closeButton.innerHTML = '<svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>';
+      closeButton.addEventListener("click", (e) => {
+        e.stopPropagation();
+        this.callbacks.onClose?.();
+      });
+      header.appendChild(closeButton);
+
+      section.appendChild(header);
+
       const title = document.createElement("div");
       title.className = "title";
       section.appendChild(title);
@@ -968,21 +1166,17 @@ export class PanelInjector {
       source.className = "source";
       section.appendChild(source);
 
-      const resizeHandleTop = document.createElement("button");
-      resizeHandleTop.className = "panel-resize resize-top";
-      resizeHandleTop.type = "button";
-      resizeHandleTop.setAttribute("aria-label", "Resize MySpace Assistant panel from top");
-      section.appendChild(resizeHandleTop);
-      this.attachResizeBehavior(entry, resizeHandleTop, "top");
-
-      const resizeHandleBottom = document.createElement("button");
-      resizeHandleBottom.className = "panel-resize resize-bottom";
-      resizeHandleBottom.type = "button";
-      resizeHandleBottom.setAttribute("aria-label", "Resize MySpace Assistant panel from bottom");
-      section.appendChild(resizeHandleBottom);
-      this.attachResizeBehavior(entry, resizeHandleBottom, "bottom");
+      const resizeGrip = document.createElement("button");
+      resizeGrip.className = "panel-resize-grip";
+      resizeGrip.type = "button";
+      resizeGrip.setAttribute("aria-label", "Resize panel");
+      section.appendChild(resizeGrip);
+      this.attachResizeGrip(entry, resizeGrip);
 
       root.appendChild(section);
+
+      // Attach drag handler to the title area (drag handle)
+      this.attachDragHandler(entry, title);
 
       return {
         mode,
@@ -990,8 +1184,9 @@ export class PanelInjector {
         body,
         source,
         compactLabel: null,
-        resizeHandleTop,
-        resizeHandleBottom,
+        resizeGrip,
+        floatButton,
+        closeButton,
       };
     }
 
@@ -1010,8 +1205,9 @@ export class PanelInjector {
       body: null,
       source: null,
       compactLabel: label,
-      resizeHandleTop: null,
-      resizeHandleBottom: null,
+      resizeGrip: null,
+      floatButton: null,
+      closeButton: null,
     };
   }
 
@@ -1195,8 +1391,20 @@ export class PanelInjector {
 
       const hostStyle = entry.host.style;
       this.setInlineStyleValue(hostStyle, "display", "block");
-      this.setInlineStyleValue(hostStyle, "left", `${Math.round(placement.panelX)}px`);
-      this.setInlineStyleValue(hostStyle, "top", `${Math.round(placement.panelY)}px`);
+
+      if (this.floatingEnabled && placement.id === "primary") {
+        // Fixed positioning: use viewport coordinates
+        const viewportX = placement.panelX - window.scrollX;
+        const viewportY = placement.panelY - window.scrollY;
+        hostStyle.position = "fixed";
+        this.setInlineStyleValue(hostStyle, "left", `${Math.round(viewportX)}px`);
+        this.setInlineStyleValue(hostStyle, "top", `${Math.round(viewportY)}px`);
+      } else {
+        hostStyle.position = "absolute";
+        this.setInlineStyleValue(hostStyle, "left", `${Math.round(placement.panelX)}px`);
+        this.setInlineStyleValue(hostStyle, "top", `${Math.round(placement.panelY)}px`);
+      }
+
       this.setInlineStyleValue(hostStyle, "width", `${Math.round(placement.panelWidth)}px`);
       this.setInlineStyleValue(hostStyle, "height", `${Math.round(placement.panelHeight)}px`);
       this.setStyleValue(hostStyle, "--myspace-panel-bg", tokens.background);
@@ -1500,6 +1708,8 @@ export class PanelInjector {
   }
 
   destroy(): void {
+    this.dragHandler?.destroy();
+    this.dragHandler = null;
     this.clearPanels();
 
     if (this.debugHost && this.debugHost.parentElement) {

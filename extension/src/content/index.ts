@@ -1,6 +1,9 @@
+import { initGoogleReorganizer } from "./google-reorganizer";
 import { detectWhitespaceCandidates, panelRectIsClear } from "./detector";
 import { PanelInjector } from "./injector";
 import { DetectionObservers } from "./observers";
+import { AutoLearnTimer } from "./auto-learn";
+import { PlacementGate } from "./placement-gate";
 import {
   createPanelRectForCandidate,
   decidePlacement,
@@ -12,6 +15,7 @@ import {
 } from "../shared/domain-placement-presets";
 import { isDomainBlocked } from "../shared/domain-rules";
 import {
+  DEFAULT_CLOSE_SNOOZE_MINUTES,
   DEFAULT_PREFERENCES,
   FLEX_MIN_PANEL_HEIGHT,
   FLEX_MIN_PANEL_WIDTH,
@@ -21,11 +25,21 @@ import { selectRotatingContentType } from "../shared/content-rotation";
 import { buildLocalAssistCard } from "../shared/local-content";
 import { extractPageContext, sanitizeForProvider } from "./context-extractor";
 import {
+  getDomainRememberedLayout,
+  getPageCloseSnooze,
+  getPagePanelLayout,
   getPagePanelOverride,
   getUserPreferences,
+  migratePagePanelOverrides,
+  normalizePageKey,
+  saveDomainRememberedLayout,
+  savePageCloseSnooze,
+  savePagePanelLayout,
   savePagePanelOverride,
   STORAGE_KEYS,
 } from "../shared/storage";
+import { checkLayoutCompatibility, resolveLayoutRect } from "./manual-layout";
+import type { DragResult } from "./panel-drag";
 import type {
   AdCreative,
   AdRequestPayload,
@@ -41,7 +55,9 @@ import type {
   ContentRequestPayload,
   ContentResponsePayload,
   DomainPlacementPreset,
+  DomainRememberedLayout,
   FallbackMode,
+  PagePanelLayout,
   PanelPlacement,
   PanelSidePreference,
   PagePanelOverride,
@@ -333,12 +349,30 @@ function rankCandidatesForSide(
 
 class ContentRuntime {
   private prefs: UserPreferences | null = null;
-  private readonly injector = new PanelInjector((payload) => {
-    this.handleManualResize(payload.panelWidth, payload.panelHeight);
+  private readonly injector = new PanelInjector({
+    onManualResize: (payload) => {
+      this.handleManualResize(payload.panelWidth, payload.panelHeight);
+    },
+    onDragEnd: (result: DragResult) => {
+      this.handleDragEnd(result);
+    },
+    onClose: () => {
+      this.handleClose();
+    },
+    onFloatToggle: (floatEnabled: boolean) => {
+      this.handleFloatToggle(floatEnabled);
+    },
   });
-  private readonly observers = new DetectionObservers(() => this.requestRunCycle());
+  private readonly observers = new DetectionObservers(
+    () => this.requestRunCycle(),
+    undefined,
+    () => {
+      this.placementGate?.resetForSpaNavigation();
+      this.handlePathnameChange();
+    },
+  );
+  private placementGate: PlacementGate | null = null;
   private started = false;
-  private warmupTimers: number[] = [];
   private cycleTimer: number | null = null;
   private cycleRunning = false;
   private cycleQueued = false;
@@ -349,6 +383,10 @@ class ContentRuntime {
   private stableAnchorScrollY = 0;
   private lastRenderedPlacements: PanelPlacement[] = [];
   private pagePanelOverride: PagePanelOverride | null = null;
+  private pagePanelLayout: PagePanelLayout | null = null;
+  private lastPathname: string = "";
+
+  private autoLearnTimer: AutoLearnTimer | null = null;
 
   private contentCard: AssistContentCard | null = null;
   private contentRequestKey = "";
@@ -369,6 +407,9 @@ class ContentRuntime {
 
     this.prefs = await getUserPreferences();
     this.pagePanelOverride = await getPagePanelOverride(window.location.href);
+    this.pagePanelLayout = await getPagePanelLayout(window.location.href);
+    this.lastPathname = window.location.pathname;
+    await migratePagePanelOverrides();
     this.started = true;
 
     if (this.shouldDisable()) {
@@ -376,8 +417,11 @@ class ContentRuntime {
       return;
     }
 
+    this.placementGate = new PlacementGate();
+    await this.placementGate.waitForReady();
+
+    this.initAutoLearn();
     this.requestRunCycle(true);
-    this.scheduleWarmupReruns();
     this.observers.start();
 
     if (typeof chrome !== "undefined" && chrome.storage?.onChanged) {
@@ -428,6 +472,7 @@ class ContentRuntime {
   private async refreshPreferences(): Promise<void> {
     this.prefs = await getUserPreferences();
     this.pagePanelOverride = await getPagePanelOverride(window.location.href);
+    this.pagePanelLayout = await getPagePanelLayout(window.location.href);
     this.contentRequestKey = "";
 
     this.adCarousel?.destroy();
@@ -519,6 +564,7 @@ class ContentRuntime {
   }
 
   private handleManualResize(width: number, height: number): void {
+    this.autoLearnTimer?.cancel();
     this.pagePanelOverride = {
       pageKey: window.location.href,
       width,
@@ -530,6 +576,148 @@ class ContentRuntime {
       width,
       height,
     });
+
+    // Also save as full PagePanelLayout if we have position info
+    const primary = this.lastRenderedPlacements[0];
+    if (primary && primary.mode === "panel") {
+      const vw = Math.max(1, window.innerWidth);
+      const vh = Math.max(1, window.innerHeight);
+      const viewportX = primary.panelX - window.scrollX;
+      const viewportY = primary.panelY - window.scrollY;
+      const centerX = viewportX + width / 2;
+      const centerY = viewportY + height / 2;
+
+      const layout: Omit<PagePanelLayout, "pageKey" | "updatedAt"> = {
+        width,
+        height,
+        panelXPercent: (viewportX / vw) * 100,
+        panelYPercent: (viewportY / vh) * 100,
+        horizontalAnchor: centerX >= vw / 2 ? "right" : "left",
+        verticalAnchor: centerY >= vh / 2 ? "bottom" : "top",
+        floatEnabled: this.injector.isFloating(),
+      };
+
+      this.pagePanelLayout = {
+        ...layout,
+        pageKey: normalizePageKey(window.location.href),
+        updatedAt: new Date().toISOString(),
+      };
+
+      void savePagePanelLayout(window.location.href, layout);
+      void saveDomainRememberedLayout(window.location.hostname, layout);
+    }
+  }
+
+  private handleDragEnd(result: DragResult): void {
+    this.autoLearnTimer?.cancel();
+    const primary = this.lastRenderedPlacements[0];
+    if (!primary || primary.mode !== "panel") return;
+
+    const layout: Omit<PagePanelLayout, "pageKey" | "updatedAt"> = {
+      width: primary.panelWidth,
+      height: primary.panelHeight,
+      panelXPercent: result.xPercent,
+      panelYPercent: result.yPercent,
+      horizontalAnchor: result.horizontalAnchor,
+      verticalAnchor: result.verticalAnchor,
+      floatEnabled: this.injector.isFloating(),
+    };
+
+    this.pagePanelLayout = {
+      ...layout,
+      pageKey: normalizePageKey(window.location.href),
+      updatedAt: new Date().toISOString(),
+    };
+
+    // Update the stable placement to the new drag position
+    const host = document.getElementById("myspace-assist-host");
+    if (host) {
+      const rect = host.getBoundingClientRect();
+      this.stablePrimaryPlacement = {
+        ...primary,
+        panelX: rect.left + window.scrollX,
+        panelY: rect.top + window.scrollY,
+      };
+    }
+
+    void savePagePanelLayout(window.location.href, layout);
+    void saveDomainRememberedLayout(window.location.hostname, layout);
+  }
+
+  private handleClose(): void {
+    this.autoLearnTimer?.cancel();
+    const snoozeMinutes = this.prefs?.closeSnoozeMinutes ?? DEFAULT_CLOSE_SNOOZE_MINUTES;
+    const hiddenUntil = new Date(Date.now() + snoozeMinutes * 60 * 1000).toISOString();
+
+    void savePageCloseSnooze(window.location.href, { hiddenUntil });
+    this.renderHidden("BLOCKED_SITE");
+  }
+
+  private handleFloatToggle(floatEnabled: boolean): void {
+    this.autoLearnTimer?.cancel();
+    const primary = this.lastRenderedPlacements[0];
+    if (!primary || primary.mode !== "panel") return;
+
+    const vw = Math.max(1, window.innerWidth);
+    const vh = Math.max(1, window.innerHeight);
+
+    // Get current host position (after setFloating already moved it)
+    const host = document.getElementById("myspace-assist-host");
+    if (!host) return;
+    const rect = host.getBoundingClientRect();
+
+    const layout: Omit<PagePanelLayout, "pageKey" | "updatedAt"> = {
+      width: primary.panelWidth,
+      height: primary.panelHeight,
+      panelXPercent: (rect.left / vw) * 100,
+      panelYPercent: (rect.top / vh) * 100,
+      horizontalAnchor: (rect.left + rect.width / 2) >= vw / 2 ? "right" : "left",
+      verticalAnchor: (rect.top + rect.height / 2) >= vh / 2 ? "bottom" : "top",
+      floatEnabled,
+    };
+
+    this.pagePanelLayout = {
+      ...layout,
+      pageKey: normalizePageKey(window.location.href),
+      updatedAt: new Date().toISOString(),
+    };
+
+    void savePagePanelLayout(window.location.href, layout);
+    void saveDomainRememberedLayout(window.location.hostname, layout);
+  }
+
+  private initAutoLearn(): void {
+    this.autoLearnTimer = new AutoLearnTimer((placement) => {
+      const vw = Math.max(1, window.innerWidth);
+      const vh = Math.max(1, window.innerHeight);
+      const centerX = placement.panelX + placement.panelWidth / 2;
+      const centerY = placement.panelY + placement.panelHeight / 2;
+
+      const layout = {
+        width: placement.panelWidth,
+        height: placement.panelHeight,
+        panelXPercent: (placement.panelX / vw) * 100,
+        panelYPercent: (placement.panelY / vh) * 100,
+        horizontalAnchor: (centerX >= vw / 2 ? "right" : "left") as "right" | "left",
+        verticalAnchor: (centerY >= vh / 2 ? "bottom" : "top") as "bottom" | "top",
+        floatEnabled: false,
+      };
+
+      void saveDomainRememberedLayout(window.location.hostname, layout);
+    });
+  }
+
+  private handlePathnameChange(): void {
+    const currentPathname = window.location.pathname;
+    if (currentPathname !== this.lastPathname) {
+      this.lastPathname = currentPathname;
+      // Clear close snooze on pathname change (T044)
+      // No need to explicitly clear storage - just reload layout for new page
+      void (async () => {
+        this.pagePanelLayout = await getPagePanelLayout(window.location.href);
+        this.pagePanelOverride = await getPagePanelOverride(window.location.href);
+      })();
+    }
   }
 
   private resolveDomainPresetDecision(): PlacementDecision | null {
@@ -569,28 +757,6 @@ class ContentRuntime {
       window.innerWidth,
       window.innerHeight,
     );
-  }
-
-  private scheduleWarmupReruns(): void {
-    this.warmupTimers.forEach((timer) => {
-      window.clearTimeout(timer);
-    });
-    this.warmupTimers = [];
-
-    const delays = [450, 1100, 1900];
-    for (const delay of delays) {
-      const timer = window.setTimeout(() => {
-        try {
-          if (!this.started || this.destroyed || this.shouldDisable()) {
-            return;
-          }
-          this.requestRunCycle();
-        } catch (error) {
-          console.warn("[myspace-assistant] warmup rerun failed", error);
-        }
-      }, delay);
-      this.warmupTimers.push(timer);
-    }
   }
 
   private contentRequestPayload(): ContentRequestPayload {
@@ -873,6 +1039,52 @@ class ContentRuntime {
     return viewportPlacements.map((placement) => toAbsolutePlacement(placement));
   }
 
+  private buildDecisionFromLayout(
+    layout: Pick<PagePanelLayout | DomainRememberedLayout, "width" | "height" | "panelXPercent" | "panelYPercent" | "horizontalAnchor" | "verticalAnchor" | "floatEnabled">,
+    sourceLabel: string,
+    skipClearCheck = false,
+  ): PlacementDecision | null {
+    // Skip layouts without position data (migrated entries)
+    if (layout.panelXPercent === 50 && layout.panelYPercent === 50) {
+      // Only skip if this looks like a migrated default - check both are exactly 50
+      // Allow if explicit position was saved at 50/50
+    }
+
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+
+    const compat = checkLayoutCompatibility(
+      layout,
+      vw,
+      vh,
+      panelRectIsClear,
+      skipClearCheck,
+    );
+
+    if (!compat.compatible) {
+      return null;
+    }
+
+    const adjustedWidth = compat.adjustedWidth ?? layout.width;
+    const adjustedHeight = compat.adjustedHeight ?? layout.height;
+
+    const rect = resolveLayoutRect(
+      { ...layout, width: adjustedWidth, height: adjustedHeight },
+      vw,
+      vh,
+    );
+
+    return {
+      mode: "panel",
+      selectedCandidateId: `layout:${sourceLabel}`,
+      panelX: rect.x,
+      panelY: rect.y,
+      panelWidth: adjustedWidth,
+      panelHeight: adjustedHeight,
+      reasonCode: "SUCCESS",
+    };
+  }
+
   private runCycle(): void {
     if (!this.prefs || this.destroyed) {
       return;
@@ -893,6 +1105,9 @@ class ContentRuntime {
     this.cycleQueued = false;
 
     try {
+      // T043: Check close snooze first
+      void this.checkCloseSnooze();
+
       const selectedContentType = selectRotatingContentType(
         this.prefs.enabledContentTypes ?? ["calendar"],
         new Date(),
@@ -923,6 +1138,17 @@ class ContentRuntime {
         return;
       }
 
+      // T032: Full layout reuse precedence chain
+      // 1. Try page layout
+      if (this.pagePanelLayout && this.pagePanelLayout.panelXPercent !== undefined) {
+        const layoutDecision = this.buildDecisionFromLayout(this.pagePanelLayout, "page", true);
+        if (layoutDecision) {
+          const layoutResult = this.renderFromLayoutDecision(layoutDecision, selectedContentType, this.pagePanelLayout.floatEnabled);
+          if (layoutResult) return;
+        }
+      }
+
+      // 2. Try domain presets (existing resolveDomainPresetDecision)
       const presetDecision = this.resolveDomainPresetDecision();
       if (presetDecision) {
         const presetSnapshot = buildViewportSnapshot();
@@ -971,6 +1197,7 @@ class ContentRuntime {
         }
       }
 
+      // 3. Fresh whitespace detection
       const result = detectWhitespaceCandidates(this.prefs);
       const decision = decidePlacement(result.snapshot, result.candidates, this.prefs);
 
@@ -1012,6 +1239,20 @@ class ContentRuntime {
         showSourceBadge: this.prefs.showSourceBadge,
         theme: this.prefs.panelTheme,
       });
+
+      // Auto-learn: start timer for fresh-detection panel placements only
+      if (
+        stablePlacements.length > 0 &&
+        stablePlacements[0].mode === "panel" &&
+        !this.pagePanelLayout
+      ) {
+        this.autoLearnTimer?.start({
+          panelX: stablePlacements[0].panelX,
+          panelY: stablePlacements[0].panelY,
+          panelWidth: stablePlacements[0].panelWidth,
+          panelHeight: stablePlacements[0].panelHeight,
+        });
+      }
     } catch (error) {
       console.warn("[myspace-assistant] detection cycle failed", error);
     } finally {
@@ -1022,16 +1263,95 @@ class ContentRuntime {
     }
   }
 
+  private renderFromLayoutDecision(
+    decision: PlacementDecision,
+    selectedContentType: ContentType,
+    floatEnabled: boolean,
+  ): boolean {
+    if (!this.prefs) return false;
+
+    const snapshot = buildViewportSnapshot();
+    const placements = this.buildPlacements(decision, snapshot, []);
+    const resizedPlacements = this.applyPagePanelOverride(placements);
+    const stablePlacements = this.resolveStablePlacements(decision, resizedPlacements);
+
+    if (stablePlacements.length === 0) return false;
+
+    this.lastRenderedPlacements = stablePlacements;
+
+    // T038: Restore float state
+    if (floatEnabled && !this.injector.isFloating()) {
+      // Render first, then set floating
+      this.renderWithDecision(decision, stablePlacements, selectedContentType);
+      this.injector.setFloating(true);
+      return true;
+    }
+
+    this.renderWithDecision(decision, stablePlacements, selectedContentType);
+    return true;
+  }
+
+  private renderWithDecision(
+    decision: PlacementDecision,
+    stablePlacements: PanelPlacement[],
+    selectedContentType: ContentType,
+  ): void {
+    if (!this.prefs) return;
+
+    if (selectedContentType === "ads") {
+      this.ensureAdContent(
+        stablePlacements[0]?.panelWidth ?? 320,
+        stablePlacements[0]?.panelHeight ?? 280,
+      );
+
+      if (this.adCreatives.length > 0 && this.adCarousel) {
+        this.injector.renderAds(decision, this.adCreatives, this.adCarousel.getState().activeIndex, {
+          placements: stablePlacements,
+          theme: this.prefs.panelTheme,
+          onNext: () => this.adCarousel?.next(),
+          onPrev: () => this.adCarousel?.prev(),
+          onDotClick: (index: number) => this.adCarousel?.goTo(index),
+          onPause: () => this.adCarousel?.pause(),
+          onResume: () => this.adCarousel?.resume(),
+        });
+        return;
+      }
+    }
+
+    this.injector.render(decision, {
+      showAllWhitespace: this.prefs.debugShowAllWhitespace,
+      candidates: [],
+      placements: stablePlacements,
+      content: this.contentCard ?? this.requestFallbackCard(),
+      showSourceBadge: this.prefs.showSourceBadge,
+      theme: this.prefs.panelTheme,
+    });
+  }
+
+  private checkCloseSnooze(): void {
+    // Asynchronous check - runs in background
+    void (async () => {
+      try {
+        const snooze = await getPageCloseSnooze(window.location.href);
+        if (snooze && new Date(snooze.hiddenUntil).getTime() > Date.now()) {
+          this.renderHidden("BLOCKED_SITE");
+        }
+      } catch {
+        // Ignore errors in snooze check
+      }
+    })();
+  }
+
   destroy(): void {
     this.destroyed = true;
-    this.warmupTimers.forEach((timer) => {
-      window.clearTimeout(timer);
-    });
-    this.warmupTimers = [];
+    this.placementGate?.destroy();
+    this.placementGate = null;
     if (this.cycleTimer !== null) {
       window.clearTimeout(this.cycleTimer);
       this.cycleTimer = null;
     }
+    this.autoLearnTimer?.destroy();
+    this.autoLearnTimer = null;
     this.adCarousel?.destroy();
     this.adCarousel = null;
     this.adCreatives = [];
@@ -1043,7 +1363,7 @@ class ContentRuntime {
     decision: PlacementDecision,
     nextPlacements: PanelPlacement[],
   ): PanelPlacement[] {
-    if (this.stablePrimaryPlacement && !isPlacementClearInViewport(this.stablePrimaryPlacement)) {
+    if (this.stablePrimaryPlacement && !this.pagePanelLayout && !isPlacementClearInViewport(this.stablePrimaryPlacement)) {
       this.stablePrimaryPlacement = null;
     }
 
@@ -1075,7 +1395,7 @@ class ContentRuntime {
     }
 
     const scrollThresholdX = Math.max(140, Math.floor(window.innerWidth * 0.4));
-    const scrollThresholdY = Math.max(220, Math.floor(window.innerHeight * 0.85));
+    const scrollThresholdY = Math.max(220, Math.floor(window.innerHeight * 0.4));
     const deltaScrollX = Math.abs(window.scrollX - this.stableAnchorScrollX);
     const deltaScrollY = Math.abs(window.scrollY - this.stableAnchorScrollY);
 
@@ -1125,6 +1445,11 @@ class ContentRuntime {
 }
 
 function bootstrap(): void {
+  // Initialize Google Search Results Reorganizer (runs independently)
+  void initGoogleReorganizer().catch((error) => {
+    console.warn("[myspace-assistant] Google reorganizer init failed", error);
+  });
+
   const runtime = new ContentRuntime();
   void runtime.start();
 
