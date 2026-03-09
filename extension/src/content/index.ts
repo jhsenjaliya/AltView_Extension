@@ -1231,9 +1231,12 @@ class ContentRuntime {
             }
           }
 
+          const presetDebugCandidates = this.prefs.debugShowAllWhitespace
+            ? detectWhitespaceCandidates(this.prefs).candidates
+            : [];
           this.injector.render(presetDecision, {
             showAllWhitespace: this.prefs.debugShowAllWhitespace,
-            candidates: [],
+            candidates: presetDebugCandidates,
             placements: stablePlacements,
             content: this.contentCard ?? this.requestFallbackCard(),
             showSourceBadge: this.prefs.showSourceBadge,
@@ -1349,6 +1352,11 @@ class ContentRuntime {
   ): void {
     if (!this.prefs) return;
 
+    // In dev mode, always run detection to show all candidate overlays
+    const debugCandidates = this.prefs.debugShowAllWhitespace
+      ? detectWhitespaceCandidates(this.prefs).candidates
+      : [];
+
     if (selectedContentType === "ads") {
       this.ensureAdContent(
         stablePlacements[0]?.panelWidth ?? 320,
@@ -1371,7 +1379,7 @@ class ContentRuntime {
 
     this.injector.render(decision, {
       showAllWhitespace: this.prefs.debugShowAllWhitespace,
-      candidates: [],
+      candidates: debugCandidates,
       placements: stablePlacements,
       content: this.contentCard ?? this.requestFallbackCard(),
       showSourceBadge: this.prefs.showSourceBadge,

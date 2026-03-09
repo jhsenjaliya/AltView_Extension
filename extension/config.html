@@ -904,10 +904,15 @@
               <textarea id="blockedDomains" placeholder="example.com"></textarea>
             </div>
 
+          </section>
+
+          <section class="section">
+            <h2 class="section-title">Developer Mode</h2>
+
             <div class="field toggle-field">
               <div>
-                <label class="label" for="debugShowAllWhitespace">Dev: show all whitespace regions</label>
-                <div class="hint">Renders debug overlays for every detected candidate.</div>
+                <label class="label" for="debugShowAllWhitespace">Show whitespace detection overlay</label>
+                <div class="hint">Renders colored overlays on every detected whitespace region. Each overlay shows rank, dimensions, area, edge affinity, and score. Useful for debugging placement decisions.</div>
               </div>
               <input class="check" id="debugShowAllWhitespace" type="checkbox" />
             </div>

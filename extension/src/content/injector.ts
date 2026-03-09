@@ -406,6 +406,10 @@ function debugCandidateMarkup(candidates: WhitespaceCandidate[]): string {
   return candidates
     .map((candidate, index) => {
       const hue = (index * 31) % 360;
+      const rank = index + 1;
+      const areaK = (candidate.area / 1000).toFixed(0);
+      const score = candidate.finalScore.toFixed(0);
+      const edge = candidate.edgeAffinity === "right" ? "R" : candidate.edgeAffinity === "left" ? "L" : "C";
       return `
         <div
           class="debug-candidate"
@@ -415,10 +419,10 @@ function debugCandidateMarkup(candidates: WhitespaceCandidate[]): string {
             width:${Math.round(candidate.width)}px;
             height:${Math.round(candidate.height)}px;
             border-color:hsl(${hue} 80% 45% / 0.9);
-            background:hsl(${hue} 90% 65% / 0.12);
+            background:hsl(${hue} 90% 65% / 0.15);
           "
         >
-          <span class="debug-label">${Math.round(candidate.width)}x${Math.round(candidate.height)}</span>
+          <span class="debug-label">#${rank} ${Math.round(candidate.width)}x${Math.round(candidate.height)} ${areaK}k ${edge} s:${score}</span>
         </div>
       `;
     })
@@ -442,21 +446,22 @@ function debugStyles(): string {
       border-radius: 6px;
       pointer-events: none;
       z-index: 2147482500;
+      transition: opacity 0.15s;
     }
 
     .debug-label {
       position: absolute;
-      top: 0;
-      left: 0;
-      transform: translateY(-100%);
+      top: 2px;
+      left: 2px;
       font-family: Menlo, Consolas, Monaco, monospace;
-      font-size: 11px;
-      line-height: 1;
-      background: rgba(8, 21, 62, 0.85);
+      font-size: 10px;
+      line-height: 1.2;
+      background: rgba(8, 21, 62, 0.88);
       color: #fff;
-      padding: 3px 5px;
-      border-radius: 4px;
+      padding: 3px 6px;
+      border-radius: 3px;
       white-space: nowrap;
+      letter-spacing: 0.02em;
     }
   `;
 }
