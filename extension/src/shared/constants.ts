@@ -32,7 +32,7 @@ export const PRECONFIGURED_AD_PROVIDER_PROFILES = [
 ] as const;
 
 export const SYSTEM_DOMAIN_PLACEMENT_PRESETS: DomainPlacementPreset[] = [
-  // --- Search engines ---
+  // --- Search engines (float on scroll — consistent sidebar whitespace) ---
   {
     hostnamePattern: "www.google.com",
     pathPrefix: "/search",
@@ -41,6 +41,7 @@ export const SYSTEM_DOMAIN_PLACEMENT_PRESETS: DomainPlacementPreset[] = [
     panelWidthPercent: 24,
     panelHeightPercent: 60,
     enabled: true,
+    floatOnScroll: true,
   },
   {
     hostnamePattern: "www.bing.com",
@@ -50,6 +51,7 @@ export const SYSTEM_DOMAIN_PLACEMENT_PRESETS: DomainPlacementPreset[] = [
     panelWidthPercent: 22,
     panelHeightPercent: 55,
     enabled: true,
+    floatOnScroll: true,
   },
   {
     hostnamePattern: "duckduckgo.com",
@@ -58,41 +60,13 @@ export const SYSTEM_DOMAIN_PLACEMENT_PRESETS: DomainPlacementPreset[] = [
     panelWidthPercent: 22,
     panelHeightPercent: 50,
     enabled: true,
+    floatOnScroll: true,
   },
   // --- Social / Feed ---
-  {
-    hostnamePattern: "www.reddit.com",
-    panelXPercent: 78,
-    panelYPercent: 12,
-    panelWidthPercent: 20,
-    panelHeightPercent: 50,
-    enabled: true,
-  },
-  {
-    hostnamePattern: "x.com",
-    panelXPercent: 78,
-    panelYPercent: 10,
-    panelWidthPercent: 18,
-    panelHeightPercent: 40,
-    enabled: true,
-  },
-  {
-    hostnamePattern: "twitter.com",
-    panelXPercent: 78,
-    panelYPercent: 10,
-    panelWidthPercent: 18,
-    panelHeightPercent: 40,
-    enabled: true,
-  },
-  {
-    hostnamePattern: "www.linkedin.com",
-    pathPrefix: "/feed",
-    panelXPercent: 76,
-    panelYPercent: 14,
-    panelWidthPercent: 20,
-    panelHeightPercent: 45,
-    enabled: true,
-  },
+  // Reddit uses full-width layout with sidebar — no reliable whitespace preset
+  // Let fresh detection decide placement
+  // X/Twitter and LinkedIn use full-width layouts — no reliable whitespace preset
+  // Let fresh detection decide placement
   // --- Video ---
   {
     hostnamePattern: "www.youtube.com",

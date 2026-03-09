@@ -41,6 +41,7 @@ export function normalizeDomainPlacementPreset(
     panelWidthPercent: Math.max(8, normalizePercent(preset.panelWidthPercent ?? 20, 20)),
     panelHeightPercent: Math.max(8, normalizePercent(preset.panelHeightPercent ?? 42, 42)),
     enabled: preset.enabled !== false,
+    ...(preset.floatOnScroll != null ? { floatOnScroll: preset.floatOnScroll } : {}),
   };
 }
 

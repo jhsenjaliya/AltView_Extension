@@ -381,12 +381,14 @@ class ContentRuntime {
   private stablePrimaryPlacement: PanelPlacement | null = null;
   private stableAnchorScrollX = 0;
   private stableAnchorScrollY = 0;
+  private isHoldingStable = false;
   private lastRenderedPlacements: PanelPlacement[] = [];
   private pagePanelOverride: PagePanelOverride | null = null;
   private pagePanelLayout: PagePanelLayout | null = null;
   private lastPathname: string = "";
 
   private autoLearnTimer: AutoLearnTimer | null = null;
+  private closeSnoozedUntil = 0;
 
   private contentCard: AssistContentCard | null = null;
   private contentRequestKey = "";
@@ -421,6 +423,7 @@ class ContentRuntime {
     await this.placementGate.waitForReady();
 
     this.initAutoLearn();
+    this.loadCloseSnoozeFromStorage();
     this.requestRunCycle(true);
     this.observers.start();
 
@@ -470,6 +473,7 @@ class ContentRuntime {
   }
 
   private async refreshPreferences(): Promise<void> {
+    const wasDisabled = this.shouldDisable();
     this.prefs = await getUserPreferences();
     this.pagePanelOverride = await getPagePanelOverride(window.location.href);
     this.pagePanelLayout = await getPagePanelLayout(window.location.href);
@@ -479,6 +483,11 @@ class ContentRuntime {
     this.adCarousel = null;
     this.adCreatives = [];
     this.adContextCache = null;
+
+    // Reset snooze when extension is re-enabled
+    if (wasDisabled && !this.shouldDisable()) {
+      this.closeSnoozedUntil = 0;
+    }
 
     if (this.shouldDisable()) {
       this.renderHidden(this.getDisableReason());
@@ -646,8 +655,20 @@ class ContentRuntime {
 
   private handleClose(): void {
     this.autoLearnTimer?.cancel();
+
+    // Cancel any pending detection cycles to prevent flickering
+    this.cycleQueued = false;
+    if (this.cycleTimer !== null) {
+      window.clearTimeout(this.cycleTimer);
+      this.cycleTimer = null;
+    }
+
     const snoozeMinutes = this.prefs?.closeSnoozeMinutes ?? DEFAULT_CLOSE_SNOOZE_MINUTES;
-    const hiddenUntil = new Date(Date.now() + snoozeMinutes * 60 * 1000).toISOString();
+    const hiddenUntilMs = Date.now() + snoozeMinutes * 60 * 1000;
+    const hiddenUntil = new Date(hiddenUntilMs).toISOString();
+
+    // Set synchronous snooze flag so runCycle can check immediately
+    this.closeSnoozedUntil = hiddenUntilMs;
 
     void savePageCloseSnooze(window.location.href, { hiddenUntil });
     this.renderHidden("BLOCKED_SITE");
@@ -720,7 +741,7 @@ class ContentRuntime {
     }
   }
 
-  private resolveDomainPresetDecision(): PlacementDecision | null {
+  private resolveDomainPresetDecision(): { decision: PlacementDecision; floatOnScroll: boolean } | null {
     if (!this.prefs?.preferDomainPlacementPresets) {
       return null;
     }
@@ -735,7 +756,15 @@ class ContentRuntime {
       return null;
     }
 
-    return buildDecisionFromPreset(preset);
+    const decision = buildDecisionFromPreset(preset);
+    if (!decision) {
+      return null;
+    }
+
+    return {
+      decision,
+      floatOnScroll: preset.floatOnScroll ?? false,
+    };
   }
 
   private captureCurrentDomainPreset(): DomainPlacementPreset | null {
@@ -1105,8 +1134,11 @@ class ContentRuntime {
     this.cycleQueued = false;
 
     try {
-      // T043: Check close snooze first
-      void this.checkCloseSnooze();
+      // T043: Check close snooze first (synchronous for flicker-free close)
+      if (this.isCloseSnoozed()) {
+        this.renderHidden("BLOCKED_SITE");
+        return;
+      }
 
       const selectedContentType = selectRotatingContentType(
         this.prefs.enabledContentTypes ?? ["calendar"],
@@ -1138,6 +1170,15 @@ class ContentRuntime {
         return;
       }
 
+      // Short-circuit: if panel is floating with a saved layout, skip re-detection entirely
+      if (
+        this.injector.isFloating() &&
+        this.pagePanelLayout &&
+        this.lastRenderedPlacements.length > 0
+      ) {
+        return;
+      }
+
       // T032: Full layout reuse precedence chain
       // 1. Try page layout
       if (this.pagePanelLayout && this.pagePanelLayout.panelXPercent !== undefined) {
@@ -1149,8 +1190,9 @@ class ContentRuntime {
       }
 
       // 2. Try domain presets (existing resolveDomainPresetDecision)
-      const presetDecision = this.resolveDomainPresetDecision();
-      if (presetDecision) {
+      const presetResult = this.resolveDomainPresetDecision();
+      if (presetResult) {
+        const { decision: presetDecision, floatOnScroll } = presetResult;
         const presetSnapshot = buildViewportSnapshot();
         const presetPlacements = this.buildPlacements(
           presetDecision,
@@ -1181,6 +1223,10 @@ class ContentRuntime {
                 onPause: () => this.adCarousel?.pause(),
                 onResume: () => this.adCarousel?.resume(),
               });
+              // Auto-float for floatOnScroll presets
+              if (floatOnScroll && !this.injector.isFloating()) {
+                this.injector.setFloating(true);
+              }
               return;
             }
           }
@@ -1193,6 +1239,11 @@ class ContentRuntime {
             showSourceBadge: this.prefs.showSourceBadge,
             theme: this.prefs.panelTheme,
           });
+
+          // Auto-float for floatOnScroll presets
+          if (floatOnScroll && !this.injector.isFloating()) {
+            this.injector.setFloating(true);
+          }
           return;
         }
       }
@@ -1328,13 +1379,24 @@ class ContentRuntime {
     });
   }
 
-  private checkCloseSnooze(): void {
-    // Asynchronous check - runs in background
+  private isCloseSnoozed(): boolean {
+    if (this.closeSnoozedUntil > Date.now()) {
+      return true;
+    }
+    this.closeSnoozedUntil = 0;
+    return false;
+  }
+
+  private loadCloseSnoozeFromStorage(): void {
     void (async () => {
       try {
         const snooze = await getPageCloseSnooze(window.location.href);
-        if (snooze && new Date(snooze.hiddenUntil).getTime() > Date.now()) {
-          this.renderHidden("BLOCKED_SITE");
+        if (snooze) {
+          const until = new Date(snooze.hiddenUntil).getTime();
+          if (until > Date.now()) {
+            this.closeSnoozedUntil = until;
+            this.renderHidden("BLOCKED_SITE");
+          }
         }
       } catch {
         // Ignore errors in snooze check
@@ -1421,22 +1483,29 @@ class ContentRuntime {
 
     if (shouldTrackRail) {
       this.stablePrimaryPlacement = currentPrimary;
+      this.stableAnchorScrollX = window.scrollX;
+      this.stableAnchorScrollY = window.scrollY;
+      this.isHoldingStable = false;
       return nextPlacements;
     }
 
+    // Hysteresis: use lower threshold to start holding, higher to release
+    const holdThreshold = this.isHoldingStable ? 0.50 : 0.62;
     const shouldHold =
-      overlap >= 0.58 &&
+      overlap >= holdThreshold &&
       areaDelta <= 0.45 &&
       xDelta < 120 &&
       yDelta < 180;
 
     if (shouldHold) {
+      this.isHoldingStable = true;
       return [
         this.stablePrimaryPlacement,
         ...nextPlacements.slice(1),
       ];
     }
 
+    this.isHoldingStable = false;
     this.stablePrimaryPlacement = currentPrimary;
     this.stableAnchorScrollX = window.scrollX;
     this.stableAnchorScrollY = window.scrollY;

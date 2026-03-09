@@ -108,6 +108,7 @@ export interface DomainPlacementPreset {
   panelWidthPercent: number;
   panelHeightPercent: number;
   enabled: boolean;
+  floatOnScroll?: boolean;
 }
 
 export interface PagePanelOverride {
