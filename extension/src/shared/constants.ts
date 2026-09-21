@@ -33,15 +33,6 @@ export const PRECONFIGURED_AD_PROVIDER_PROFILES = [
 
 export const SYSTEM_DOMAIN_PLACEMENT_PRESETS: DomainPlacementPreset[] = [
   {
-    hostnamePattern: "www.google.com",
-    pathPrefix: "/search",
-    panelXPercent: 72,
-    panelYPercent: 18,
-    panelWidthPercent: 24,
-    panelHeightPercent: 60,
-    enabled: true,
-  },
-  {
     hostnamePattern: "www.reddit.com",
     panelXPercent: 82,
     panelYPercent: 72,
@@ -58,9 +49,8 @@ export const FLEX_MIN_PANEL_WIDTH = 180;
 export const FLEX_MIN_PANEL_HEIGHT = 160;
 export const SECOND_PANEL_WHITESPACE_RATIO_THRESHOLD = 0.7;
 
-export const DETECTION_DEBOUNCE_MS = 180;
+export const DETECTION_DEBOUNCE_MS = 100;
 export const SCROLL_REDETECT_STEP_PX = 64;
-export const MAX_ALLOWED_OVERLAP_RISK = 0.45;
 
 export const DEFAULT_PREFERENCES: UserPreferences = {
   enabled: true,
@@ -72,8 +62,7 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   panelHeightPx: 140,
   minWhitespaceWidthPx: 380,
   minWhitespaceHeightPx: 180,
-  panelUsageWidthPercent: 50,
-  panelUsageHeightPercent: 50,
+  panelOccupancyPercent: 50,
   whitespacePaddingPercent: 5,
   maxAssistBoxes: 1,
   panelSidePreference: "right",
@@ -93,6 +82,8 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   },
   panelTheme: "matched",
   providerRecommendationsEnabled: true,
-  showSourceBadge: true,
   debugShowAllWhitespace: false,
+  siteRestructuringEnabled: true,
+  disabledSiteAdapters: [],
 };
+

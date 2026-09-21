@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Dynamic overlap fixture</title>
+  <style>
+    :root { --rail: 550px; }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; min-height: 100%; background: rgb(243, 246, 249); font: 16px/1.5 system-ui, sans-serif; }
+    main { width: calc(100% - var(--rail)); min-height: 240vh; padding: 32px; background: white; }
+    .card { height: 220px; margin: 18px 0; padding: 20px; background: rgb(226, 232, 240); }
+    #dynamic-blocker { position: absolute; z-index: 2147483640; background: rgb(254, 226, 226); border: 2px solid rgb(220, 38, 38); }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Dynamic overlap layout</h1>
+    <button type="button">Host action</button>
+    <div class="card">Dynamic content region</div>
+    <div class="card">Additional content region</div>
+  </main>
+  <script>
+    const seed = Number(new URLSearchParams(location.search).get("seed") || 0);
+    document.documentElement.style.setProperty("--rail", `${520 + (seed % 10) * 5}px`);
+    window.addBlocker = (rect) => {
+      const blocker = document.createElement("button");
+      blocker.id = "dynamic-blocker";
+      blocker.type = "button";
+      blocker.textContent = "Dynamic host blocker";
+      blocker.style.left = `${rect.left + scrollX}px`;
+      blocker.style.top = `${rect.top + scrollY}px`;
+      blocker.style.width = `${rect.width}px`;
+      blocker.style.height = `${rect.height}px`;
+      document.body.appendChild(blocker);
+    };
+  </script>
+</body>
+</html>

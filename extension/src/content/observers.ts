@@ -1,16 +1,21 @@
-import { DETECTION_DEBOUNCE_MS, SCROLL_REDETECT_STEP_PX } from "../shared/constants";
+import { DETECTION_DEBOUNCE_MS } from "../shared/constants";
 
 export class DetectionObservers {
   private mutationObserver: MutationObserver | null = null;
   private timer: number | null = null;
   private readonly callback: () => void;
   private readonly debounceMs: number;
-  private lastScrollX = 0;
-  private lastScrollY = 0;
   private pendingHiddenRun = false;
   private pendingFollowupRun = false;
+  private lastUrl = typeof window !== "undefined" ? window.location.href : "";
+  private lastSectionScrollY = typeof window !== "undefined" ? window.scrollY : 0;
+  private originalPushState: typeof history.pushState | null = null;
+  private originalReplaceState: typeof history.replaceState | null = null;
 
   private readonly onResize = (): void => {
+    if (typeof window !== "undefined") {
+      this.lastSectionScrollY = window.scrollY;
+    }
     this.schedule();
   };
 
@@ -20,24 +25,31 @@ export class DetectionObservers {
     }
   };
 
-  private readonly onScroll = (): void => {
-    const deltaX = Math.abs(window.scrollX - this.lastScrollX);
-    const deltaY = Math.abs(window.scrollY - this.lastScrollY);
-    const thresholdX = Math.max(
-      SCROLL_REDETECT_STEP_PX,
-      Math.floor(window.innerWidth * 0.4),
-    );
-    const thresholdY = Math.max(
-      SCROLL_REDETECT_STEP_PX,
-      Math.floor(window.innerHeight * 0.85),
-    );
+  private triggerImmediate(): void {
+    if (this.timer !== null) {
+      window.clearTimeout(this.timer);
+      this.timer = null;
+    }
+    this.pendingFollowupRun = false;
+    this.pendingHiddenRun = false;
+    this.callback();
+  }
 
-    if (deltaX < thresholdX && deltaY < thresholdY) {
+  private readonly onUrlEvent = (): void => {
+    if (typeof window !== "undefined" && window.location.href !== this.lastUrl) {
+      this.lastUrl = window.location.href;
+      this.lastSectionScrollY = window.scrollY;
+      this.triggerImmediate();
+    }
+  };
+
+  private readonly onScroll = (): void => {
+    const deltaY = Math.abs(window.scrollY - this.lastSectionScrollY);
+    const threshold = Math.max(400, Math.floor(window.innerHeight * 1.25));
+    if (deltaY < threshold) {
       return;
     }
-
-    this.lastScrollX = window.scrollX;
-    this.lastScrollY = window.scrollY;
+    this.lastSectionScrollY = window.scrollY;
     this.schedule();
   };
 
@@ -82,6 +94,38 @@ export class DetectionObservers {
     );
   }
 
+  private hasUrgentMutation(records: MutationRecord[]): boolean {
+    for (const record of records) {
+      if (record.type === "childList") {
+        for (const node of Array.from(record.addedNodes)) {
+          if (!node || node.nodeType !== Node.ELEMENT_NODE) {
+            continue;
+          }
+          const el = node as Element;
+          if (
+            el.id === "Odp5De" ||
+            el.id === "search" ||
+            el.id === "rcnt" ||
+            el.id === "ai-overview-block" ||
+            el.classList?.contains("hdzaWe") ||
+            el.classList?.contains("M8OgIe") ||
+            el.classList?.contains("GcKpu") ||
+            el.classList?.contains("ai-overview-container") ||
+            el.getAttribute?.("data-attrid") === "AIOverview" ||
+            Boolean(
+              el.querySelector?.(
+                '#Odp5De, #ai-overview-block, .ai-overview-container, .hdzaWe, .M8OgIe, .GcKpu, [data-attrid="AIOverview"], [data-attnms], #search',
+              ),
+            )
+          ) {
+            return true;
+          }
+        }
+      }
+    }
+    return false;
+  }
+
   private hasMeaningfulMutation(records: MutationRecord[]): boolean {
     for (const record of records) {
       if (record.type === "childList") {
@@ -113,22 +157,33 @@ export class DetectionObservers {
   }
 
   start(): void {
-    const body = document.body;
-    if (!body) {
+    const root = document.documentElement || document.body;
+    if (!root) {
       return;
     }
 
-    this.lastScrollX = window.scrollX;
-    this.lastScrollY = window.scrollY;
+    if (typeof window !== "undefined") {
+      this.lastUrl = window.location.href;
+      this.lastSectionScrollY = window.scrollY;
+    }
 
     this.mutationObserver = new MutationObserver((records) => {
+      if (typeof window !== "undefined" && window.location.href !== this.lastUrl) {
+        this.lastUrl = window.location.href;
+        this.triggerImmediate();
+        return;
+      }
+      if (this.hasUrgentMutation(records)) {
+        this.triggerImmediate();
+        return;
+      }
       if (!this.hasMeaningfulMutation(records)) {
         return;
       }
       this.schedule();
     });
 
-    this.mutationObserver.observe(body, {
+    this.mutationObserver.observe(root, {
       childList: true,
       subtree: true,
       attributes: true,
@@ -138,6 +193,27 @@ export class DetectionObservers {
     window.addEventListener("resize", this.onResize, { passive: true });
     window.addEventListener("scroll", this.onScroll, { passive: true });
     document.addEventListener("visibilitychange", this.onVisibilityChange);
+    window.addEventListener("popstate", this.onUrlEvent);
+    window.addEventListener("hashchange", this.onUrlEvent);
+
+    try {
+      if (typeof history !== "undefined") {
+        this.originalPushState = history.pushState;
+        history.pushState = (...args) => {
+          const res = this.originalPushState!.apply(history, args);
+          this.onUrlEvent();
+          return res;
+        };
+        this.originalReplaceState = history.replaceState;
+        history.replaceState = (...args) => {
+          const res = this.originalReplaceState!.apply(history, args);
+          this.onUrlEvent();
+          return res;
+        };
+      }
+    } catch {
+      // Ignore if history cannot be wrapped
+    }
   }
 
   stop(): void {
@@ -149,6 +225,21 @@ export class DetectionObservers {
     window.removeEventListener("resize", this.onResize);
     window.removeEventListener("scroll", this.onScroll);
     document.removeEventListener("visibilitychange", this.onVisibilityChange);
+    window.removeEventListener("popstate", this.onUrlEvent);
+    window.removeEventListener("hashchange", this.onUrlEvent);
+
+    try {
+      if (this.originalPushState && typeof history !== "undefined") {
+        history.pushState = this.originalPushState;
+        this.originalPushState = null;
+      }
+      if (this.originalReplaceState && typeof history !== "undefined") {
+        history.replaceState = this.originalReplaceState;
+        this.originalReplaceState = null;
+      }
+    } catch {
+      // Ignore
+    }
 
     if (this.timer !== null) {
       window.clearTimeout(this.timer);

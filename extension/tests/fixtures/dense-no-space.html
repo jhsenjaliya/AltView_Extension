@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Dense no-space fixture</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; font: 14px/1.35 system-ui, sans-serif; }
+    #dense { position: fixed; inset: 0; display: grid; grid-template-columns: repeat(6, 1fr); grid-template-rows: repeat(5, 1fr); background: rgb(226, 232, 240); }
+    button { width: 100%; height: 100%; border: 1px solid rgb(148, 163, 184); background: rgb(248, 250, 252); }
+    canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; background: rgb(15, 23, 42); }
+  </style>
+</head>
+<body>
+  <div id="dense"></div>
+  <script>
+    const parameters = new URLSearchParams(location.search);
+    const seed = Number(parameters.get("seed") || 0);
+    const dense = document.getElementById("dense");
+    for (let index = 0; index < 30; index += 1) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = `Control ${seed}-${index}`;
+      dense.appendChild(button);
+    }
+    if (parameters.get("surface") === "canvas") {
+      const canvas = document.createElement("canvas");
+      canvas.setAttribute("aria-label", "Full viewport canvas surface");
+      document.body.appendChild(canvas);
+    }
+  </script>
+</body>
+</html>

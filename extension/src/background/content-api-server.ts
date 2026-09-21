@@ -1,19 +1,111 @@
 import { buildLocalAssistCard } from "../shared/local-content";
 import { PRECONFIGURED_AD_PROVIDER_PROFILES } from "../shared/constants";
+import { isValidRemoteEndpoint } from "../shared/storage";
 import type {
   AssistContentCard,
   ContentRequestPayload,
   ContentResponsePayload,
   ContentType,
+  ProviderCardRequest,
 } from "../shared/types";
 
-const REQUEST_TIMEOUT_MS = 2600;
+export const REQUEST_TIMEOUT_MS = 450;
 
 interface QueuedRequest {
   payload: ContentRequestPayload;
   resolve: (response: ContentResponsePayload) => void;
   reject: (error: unknown) => void;
 }
+
+export interface ProviderCardRequestWire {
+  request_id: string;
+  page_context: {
+    url_class: ContentRequestPayload["pageContext"]["urlClass"];
+    domain: string;
+    title_tokens: string[];
+    query_tokens: string[];
+    language: string;
+  };
+  placement: {
+    mode: ContentRequestPayload["placement"]["mode"];
+    width: number;
+    height: number;
+  };
+  user_preferences: {
+    provider_recommendations_enabled: boolean;
+    fallback_mode: ContentRequestPayload["preferences"]["fallbackMode"];
+    selected_content_type: ContentType;
+    enabled_content_types: ContentType[];
+    content_source: ContentRequestPayload["preferences"]["contentSource"];
+  };
+}
+
+interface RawProviderCardResponse {
+  cards?: unknown;
+}
+
+interface RawProviderCard {
+  id?: unknown;
+  type?: unknown;
+  source?: unknown;
+  title?: unknown;
+  body?: unknown;
+  source_label?: unknown;
+  action_label?: unknown;
+  action_url?: unknown;
+  priority?: unknown;
+  confidence?: unknown;
+  expires_at?: unknown;
+}
+
+const PROVIDER_RESPONSE_KEYS: Record<keyof RawProviderCardResponse, true> = {
+  cards: true,
+};
+const PROVIDER_CARD_KEYS: Record<keyof RawProviderCard, true> = {
+  id: true,
+  type: true,
+  source: true,
+  title: true,
+  body: true,
+  source_label: true,
+  action_label: true,
+  action_url: true,
+  priority: true,
+  confidence: true,
+  expires_at: true,
+};
+
+const RFC3339_DATE_TIME =
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
+
+interface RawConfiguredAdCard {
+  title?: unknown;
+  headline?: unknown;
+  body?: unknown;
+  description?: unknown;
+  copy?: unknown;
+  advertiser?: unknown;
+  brand?: unknown;
+}
+
+const CONTENT_TYPES: Record<ContentType, true> = {
+  calendar: true,
+  reminder: true,
+  image: true,
+  reddit: true,
+  google_news: true,
+  x_news: true,
+  weather: true,
+  latest_news: true,
+  joke: true,
+  quote: true,
+  photo_day: true,
+  market: true,
+  history: true,
+  ads: true,
+  remote: true,
+};
+
 
 function normalizeText(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
@@ -27,13 +119,15 @@ function truncate(value: string, limit: number): string {
 }
 
 function createCard(
+  type: ContentType,
   title: string,
   body: string,
   source: AssistContentCard["source"],
   sourceLabel?: string,
 ): AssistContentCard {
   return {
-    id: `${source}-${Date.now()}`,
+    id: `${source}-${type}-${Date.now()}`,
+    type,
     title: truncate(title, 90),
     body: truncate(body, 320),
     source,
@@ -42,42 +136,169 @@ function createCard(
   };
 }
 
-function normalizeRemoteCard(raw: unknown): AssistContentCard | null {
-  if (!raw || typeof raw !== "object") {
+export function toProviderCardRequest(payload: ContentRequestPayload): ProviderCardRequest {
+  return {
+    requestId: payload.requestId,
+    pageContext: payload.pageContext,
+    placement: payload.placement,
+    userPreferences: {
+      providerRecommendationsEnabled:
+        payload.preferences.providerRecommendationsEnabled,
+      fallbackMode: payload.preferences.fallbackMode,
+      selectedContentType: payload.preferences.selectedContentType,
+      enabledContentTypes: payload.preferences.enabledContentTypes,
+      contentSource: payload.preferences.contentSource,
+    },
+  };
+}
+
+export function serializeProviderCardRequest(
+  payload: ContentRequestPayload,
+): ProviderCardRequestWire {
+  const request = toProviderCardRequest(payload);
+  return {
+    request_id: request.requestId,
+    page_context: {
+      url_class: request.pageContext.urlClass,
+      domain: request.pageContext.domain,
+      title_tokens: request.pageContext.titleTokens,
+      query_tokens: request.pageContext.queryTokens,
+      language: request.pageContext.language,
+    },
+    placement: {
+      mode: request.placement.mode,
+      width: request.placement.width,
+      height: request.placement.height,
+    },
+    user_preferences: {
+      provider_recommendations_enabled:
+        request.userPreferences.providerRecommendationsEnabled,
+      fallback_mode: request.userPreferences.fallbackMode,
+      selected_content_type: request.userPreferences.selectedContentType,
+      enabled_content_types: request.userPreferences.enabledContentTypes,
+      content_source: request.userPreferences.contentSource,
+    },
+  };
+}
+
+export function normalizeProviderCardResponse(raw: unknown): AssistContentCard | null {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    return null;
+  }
+  if (
+    Object.keys(raw).some(
+      (key) =>
+        PROVIDER_RESPONSE_KEYS[key as keyof RawProviderCardResponse] !== true,
+    )
+  ) {
     return null;
   }
 
-  const title = normalizeText((raw as { title?: unknown }).title);
-  const body = normalizeText((raw as { body?: unknown }).body);
-
-  if (!title || !body) {
+  const cards = (raw as RawProviderCardResponse).cards;
+  if (!Array.isArray(cards)) {
     return null;
   }
 
-  return createCard(title, body, "remote", "remote");
+  let selected: AssistContentCard | null = null;
+  let selectedConfidence = -1;
+
+  for (const candidate of cards) {
+    if (
+      typeof candidate !== "object" ||
+      candidate === null ||
+      Array.isArray(candidate)
+    ) {
+      continue;
+    }
+    if (
+      Object.keys(candidate).some(
+        (key) => PROVIDER_CARD_KEYS[key as keyof RawProviderCard] !== true,
+      )
+    ) {
+      continue;
+    }
+
+    const card = candidate as RawProviderCard;
+    const id = normalizeText(card.id);
+    const type = normalizeText(card.type) as ContentType;
+    const source = normalizeText(card.source);
+    const title = normalizeText(card.title);
+    const body = normalizeText(card.body);
+    const confidence = card.confidence;
+    const optionalTextValues = [
+      card.source_label,
+      card.action_label,
+      card.action_url,
+      card.expires_at,
+    ];
+    if (
+      !id ||
+      CONTENT_TYPES[type] !== true ||
+      source !== "remote" ||
+      !title ||
+      !body ||
+      typeof confidence !== "number" ||
+      !Number.isFinite(confidence) ||
+      confidence < 0 ||
+      confidence > 1 ||
+      optionalTextValues.some(
+        (value) =>
+          value !== undefined &&
+          (typeof value !== "string" || value.trim().length === 0),
+      ) ||
+      (card.priority !== undefined &&
+        (typeof card.priority !== "number" || !Number.isFinite(card.priority)))
+    ) {
+      continue;
+    }
+
+    const actionUrl = normalizeText(card.action_url);
+    if (actionUrl && !isValidRemoteEndpoint(actionUrl)) {
+      continue;
+    }
+    const expiresAt = normalizeText(card.expires_at);
+    if (
+      expiresAt &&
+      (!RFC3339_DATE_TIME.test(expiresAt) ||
+        Number.isNaN(Date.parse(expiresAt)))
+    ) {
+      continue;
+    }
+
+    if (confidence > selectedConfidence) {
+      selectedConfidence = confidence;
+      selected = {
+        id,
+        type,
+        source: "remote",
+        title: truncate(title, 90),
+        body: truncate(body, 320),
+        sourceLabel: normalizeText(card.source_label) || undefined,
+        actionLabel: normalizeText(card.action_label) || undefined,
+        actionUrl: actionUrl || undefined,
+        priority: typeof card.priority === "number" ? card.priority : undefined,
+        confidence,
+        generatedAt: new Date().toISOString(),
+        expiresAt: expiresAt || undefined,
+      };
+    }
+  }
+
+  return selected;
 }
 
 function normalizeConfiguredAdCard(
   raw: unknown,
   providerLabel: string,
 ): AssistContentCard | null {
-  if (!raw || typeof raw !== "object") {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
     return null;
   }
 
-  const title = normalizeText(
-    (raw as { title?: unknown; headline?: unknown }).title ??
-      (raw as { headline?: unknown }).headline,
-  );
-  const body = normalizeText(
-    (raw as { body?: unknown; description?: unknown; copy?: unknown }).body ??
-      (raw as { description?: unknown; copy?: unknown }).description ??
-      (raw as { copy?: unknown }).copy,
-  );
-  const advertiser = normalizeText(
-    (raw as { advertiser?: unknown; brand?: unknown }).advertiser ??
-      (raw as { brand?: unknown }).brand,
-  );
+  const card = raw as RawConfiguredAdCard;
+  const title = normalizeText(card.title ?? card.headline);
+  const body = normalizeText(card.body ?? card.description ?? card.copy);
+  const advertiser = normalizeText(card.advertiser ?? card.brand);
 
   if (!title || !body) {
     return null;
@@ -85,6 +306,7 @@ function normalizeConfiguredAdCard(
 
   const prefix = advertiser ? `${advertiser} • ` : "";
   return createCard(
+    "ads",
     `Sponsored • ${title}`,
     `${prefix}${body}`,
     "api",
@@ -137,25 +359,28 @@ export class ContentApiServer {
   private readonly inflightByKey = new Map<string, Promise<ContentResponsePayload>>();
 
   private requestKey(payload: ContentRequestPayload): string {
-    return [
-      payload.url,
-      payload.title,
-      payload.hostname,
-      payload.query,
-      payload.preferences.selectedContentType,
-      payload.preferences.contentSource,
-      payload.preferences.remoteEndpoint.trim(),
-      payload.preferences.apiAccounts.weatherLocation,
-      payload.preferences.apiAccounts.newsCountryCode,
-      payload.preferences.apiAccounts.marketAssetId,
-      payload.preferences.apiAccounts.marketCurrency,
-    ].join("|");
+    return JSON.stringify({
+      pageContext: payload.pageContext,
+      placement: payload.placement,
+      fallbackMode: payload.preferences.fallbackMode,
+      selectedContentType: payload.preferences.selectedContentType,
+      enabledContentTypes: payload.preferences.enabledContentTypes,
+      contentSource: payload.preferences.contentSource,
+      remoteEndpoint: payload.preferences.remoteEndpoint.trim(),
+      providerRecommendationsEnabled:
+        payload.preferences.providerRecommendationsEnabled,
+      weatherLocation: payload.preferences.apiAccounts.weatherLocation,
+      newsCountryCode: payload.preferences.apiAccounts.newsCountryCode,
+      marketAssetId: payload.preferences.apiAccounts.marketAssetId,
+      marketCurrency: payload.preferences.apiAccounts.marketCurrency,
+    });
   }
 
   private buildLocalCard(payload: ContentRequestPayload): AssistContentCard {
     return buildLocalAssistCard({
-      pageTitle: payload.title,
-      query: payload.query,
+      pageTitle:
+        payload.pageContext.titleTokens.join(" ") || payload.pageContext.domain,
+      query: payload.pageContext.queryTokens.join(" "),
       fallbackMode: payload.preferences.fallbackMode,
     });
   }
@@ -169,12 +394,9 @@ export class ContentApiServer {
   }
 
   enqueue(payload: ContentRequestPayload): Promise<ContentResponsePayload> {
-    const selectedType = payload.preferences.selectedContentType;
     if (
-      payload.preferences.contentSource === "local" &&
-      !isApiBackedType(selectedType) &&
-      selectedType !== "ads" &&
-      selectedType !== "remote"
+      !payload.preferences.providerRecommendationsEnabled ||
+      payload.preferences.contentSource === "local"
     ) {
       return Promise.resolve(this.buildLocalResponse(payload));
     }
@@ -236,27 +458,27 @@ export class ContentApiServer {
 
   private async resolvePayload(payload: ContentRequestPayload): Promise<ContentResponsePayload> {
     const mode = payload.preferences.contentSource;
+    if (!payload.preferences.providerRecommendationsEnabled || mode === "local") {
+      return this.buildLocalResponse(payload);
+    }
 
-    if (mode === "remote") {
+    const selectedType = payload.preferences.selectedContentType;
+    const endpoint = payload.preferences.remoteEndpoint.trim();
+    const shouldTryRemote =
+      isValidRemoteEndpoint(endpoint) &&
+      Boolean(endpoint) &&
+      (mode === "remote" || selectedType === "remote" || mode === "hybrid");
+
+    if (shouldTryRemote) {
       const remoteCard = await this.fetchRemoteCard(payload);
-      if (remoteCard) {
-        return this.buildResponse(remoteCard, "remote");
-      }
+      return remoteCard
+        ? this.buildResponse(remoteCard, "remote")
+        : this.buildLocalResponse(payload);
     }
 
     const selectedCard = await this.fetchSelectedTypeCard(payload);
     if (selectedCard) {
-      return this.buildResponse(
-        selectedCard,
-        selectedCard.source === "api" ? "api" : selectedCard.source,
-      );
-    }
-
-    if (mode === "hybrid") {
-      const remoteCard = await this.fetchRemoteCard(payload);
-      if (remoteCard) {
-        return this.buildResponse(remoteCard, "remote");
-      }
+      return this.buildResponse(selectedCard, selectedCard.source);
     }
 
     return this.buildLocalResponse(payload);
@@ -332,6 +554,7 @@ export class ContentApiServer {
     const feelsText =
       typeof feelsLike === "number" ? ` Feels like ${Math.round(feelsLike)}C.` : "";
     return createCard(
+      "weather",
       `Weather in ${name}`,
       `${Math.round(temp)}C with ${description}.${feelsText}`,
       "api",
@@ -372,6 +595,7 @@ export class ContentApiServer {
     }
 
     return createCard(
+      "latest_news",
       "Top headline",
       `${title}${description ? ` ${description}` : ""}`,
       "api",
@@ -405,7 +629,7 @@ export class ContentApiServer {
       return this.buildLocalCard(payload);
     }
 
-    return createCard("Joke of the day", joke, "api", "API Ninjas");
+    return createCard("joke", "Joke of the day", joke, "api", "API Ninjas");
   }
 
   private async fetchQuoteCard(
@@ -422,6 +646,7 @@ export class ContentApiServer {
     }
 
     return createCard(
+      "quote",
       "Quote",
       `"${quote}"${author ? ` — ${author}` : ""}`,
       "api",
@@ -452,6 +677,7 @@ export class ContentApiServer {
     }
 
     return createCard(
+      "photo_day",
       date ? `NASA APOD • ${date}` : "NASA APOD",
       `${title}${explanation ? ` — ${explanation}` : ""}`,
       "api",
@@ -480,6 +706,7 @@ export class ContentApiServer {
     }
 
     return createCard(
+      "market",
       "Market price",
       `${assetId} is ${price} ${currency.toUpperCase()} right now.`,
       "api",
@@ -508,6 +735,7 @@ export class ContentApiServer {
     }
 
     return createCard(
+      "history",
       data?.date ? `On this day • ${data.date}` : "On this day",
       `${year ? `${year}: ` : ""}${text}`,
       "api",
@@ -519,6 +747,7 @@ export class ContentApiServer {
     for (const provider of PRECONFIGURED_AD_PROVIDER_PROFILES) {
       if (
         provider.feedUrl.startsWith("YOUR_") ||
+        !isValidRemoteEndpoint(provider.feedUrl) ||
         provider.publisherKey.startsWith("YOUR_")
       ) {
         continue;
@@ -536,10 +765,11 @@ export class ContentApiServer {
         return card;
       }
 
-      const remoteCard = normalizeRemoteCard(data);
-      if (remoteCard) {
+      const providerCard = normalizeProviderCardResponse(data);
+      if (providerCard) {
         return {
-          ...remoteCard,
+          ...providerCard,
+          type: "ads",
           source: "api",
           sourceLabel: provider.label,
         };
@@ -547,6 +777,7 @@ export class ContentApiServer {
     }
 
     return createCard(
+      "ads",
       "Sponsored",
       "Configure one of the built-in ad provider feeds in extension constants to enable live sponsored content. Profiles are ready for Google Ad Manager, Media.net, and Carbon Ads.",
       "local",
@@ -554,10 +785,12 @@ export class ContentApiServer {
     );
   }
 
-  private async fetchRemoteCard(payload: ContentRequestPayload): Promise<AssistContentCard | null> {
+  private async fetchRemoteCard(
+    payload: ContentRequestPayload,
+  ): Promise<AssistContentCard | null> {
     const endpoint = payload.preferences.remoteEndpoint.trim();
 
-    if (!endpoint) {
+    if (!endpoint || !isValidRemoteEndpoint(endpoint)) {
       return null;
     }
 
@@ -566,16 +799,10 @@ export class ContentApiServer {
       headers: {
         "content-type": "application/json",
       },
-      body: JSON.stringify({
-        url: payload.url,
-        title: payload.title,
-        hostname: payload.hostname,
-        query: payload.query,
-        selectedContentType: payload.preferences.selectedContentType,
-      }),
+      body: JSON.stringify(serializeProviderCardRequest(payload)),
     });
 
-    return normalizeRemoteCard(data);
+    return normalizeProviderCardResponse(data);
   }
 }
 

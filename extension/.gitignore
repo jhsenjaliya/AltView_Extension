@@ -1,3 +1,11 @@
 node_modules/
 dist/
 coverage/
+test-results/
+playwright-report/
+content.js
+content.js.map
+background.js
+background.js.map
+options.js
+options.js.map

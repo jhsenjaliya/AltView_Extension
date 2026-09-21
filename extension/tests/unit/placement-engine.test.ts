@@ -45,7 +45,7 @@ describe("decidePlacement", () => {
     expect(result.selectedCandidateId).toBe(candidate.id);
   });
 
-  it("falls back to compact mode when candidate width is too small for full panel", () => {
+  it("returns hidden when no verified compact rectangle can fit", () => {
     const candidate = makeCandidate({
       width: 150,
       height: 360,
@@ -55,9 +55,8 @@ describe("decidePlacement", () => {
 
     const result = decidePlacement(snapshot, [candidate], DEFAULT_PREFERENCES);
 
-    expect(result.mode).toBe("compact");
-    expect(result.panelWidth).toBe(240);
-    expect(result.panelHeight).toBe(76);
+    expect(result.mode).toBe("hidden");
+    expect(result.reasonCode).toBe("NO_SPACE");
   });
 
   it("uses flexible panel mode for medium whitespace when strict minimum is too high", () => {
@@ -95,13 +94,13 @@ describe("decidePlacement", () => {
     expect(result.reasonCode).toBe("PERMISSION_DISABLED");
   });
 
-  it("avoids unsafe panel placement when overlap risk is high", () => {
+  it("uses final rectangle clearance instead of a heuristic risk cutoff", () => {
     const risky = makeCandidate({ overlapRiskScore: 0.95 });
     const snapshot = makeSnapshot([risky]);
 
     const result = decidePlacement(snapshot, [risky], DEFAULT_PREFERENCES);
 
-    expect(result.mode).toBe("compact");
+    expect(result.mode).toBe("panel");
   });
 
   it("picks the largest usable whitespace candidate for panel mode", () => {
@@ -138,8 +137,7 @@ describe("decidePlacement", () => {
 
     const result = decidePlacement(snapshot, [candidate], {
       ...DEFAULT_PREFERENCES,
-      panelUsageWidthPercent: 50,
-      panelUsageHeightPercent: 50,
+      panelOccupancyPercent: 50,
       whitespacePaddingPercent: 5,
     });
 
@@ -148,7 +146,7 @@ describe("decidePlacement", () => {
     expect((result.panelHeight ?? 0) >= 300).toBe(true);
   });
 
-  it("reduces panel size when outside padding percent is increased", () => {
+  it("treats padding as clearance without reducing the occupancy target", () => {
     const candidate = makeCandidate({
       width: 500,
       height: 700,
@@ -167,8 +165,9 @@ describe("decidePlacement", () => {
 
     expect(lowPadding.mode).toBe("panel");
     expect(highPadding.mode).toBe("panel");
-    expect((highPadding.panelWidth ?? 0) < (lowPadding.panelWidth ?? 0)).toBe(true);
-    expect((highPadding.panelHeight ?? 0) < (lowPadding.panelHeight ?? 0)).toBe(true);
+    const lowArea = (lowPadding.panelWidth ?? 0) * (lowPadding.panelHeight ?? 0);
+    const highArea = (highPadding.panelWidth ?? 0) * (highPadding.panelHeight ?? 0);
+    expect(Math.abs(highArea - lowArea) / lowArea).toBeLessThan(0.02);
   });
 
   it("expands fragmented vertical whitespace into a larger stable panel region", () => {
@@ -212,8 +211,7 @@ describe("decidePlacement", () => {
 
     const result = decidePlacement(snapshot, [rail], {
       ...DEFAULT_PREFERENCES,
-      panelUsageWidthPercent: 50,
-      panelUsageHeightPercent: 50,
+      panelOccupancyPercent: 50,
     });
 
     expect(result.mode).toBe("panel");
@@ -228,5 +226,28 @@ describe("decidePlacement", () => {
 
     expect(result.mode).toBe("hidden");
     expect(result.reasonCode).toBe("NO_SPACE");
+  });
+
+  it("snaps to dominant card dimensions when whitespace permits", () => {
+    const candidate = makeCandidate({
+      x: 900,
+      y: 40,
+      width: 500,
+      height: 600,
+    });
+    const snapshot: ViewportSnapshot = {
+      ...makeSnapshot([candidate]),
+      dominantCard: {
+        width: 360,
+        height: 202,
+        count: 6,
+        aspectRatio: 360 / 202,
+      },
+    };
+
+    const result = decidePlacement(snapshot, [candidate], DEFAULT_PREFERENCES);
+    expect(result.mode).toBe("panel");
+    expect(result.panelWidth).toBe(360);
+    expect(result.panelHeight).toBe(202);
   });
 });

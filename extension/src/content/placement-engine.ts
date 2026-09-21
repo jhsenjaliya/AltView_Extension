@@ -5,7 +5,6 @@ import {
   CONTENT_SIDE_BREATHING_SPACE_PX,
   FLEX_MIN_PANEL_HEIGHT,
   FLEX_MIN_PANEL_WIDTH,
-  MAX_ALLOWED_OVERLAP_RISK,
   PANEL_INNER_MARGIN,
   PANEL_PADDING_MAX_PERCENT,
   PANEL_PADDING_MIN_PERCENT,
@@ -15,6 +14,7 @@ import {
 } from "../shared/constants";
 import { panelRectIsClear } from "./detector";
 import type {
+  DominantCardSize,
   PanelSidePreference,
   PlacementDecision,
   UserPreferences,
@@ -160,6 +160,7 @@ function expandCandidate(
 function chooseBestPanelDecision(
   snapshot: ViewportSnapshot,
   candidates: WhitespaceCandidate[],
+  expansionCandidates: WhitespaceCandidate[],
   prefs: UserPreferences,
   minPanelWidth: number,
   minPanelHeight: number,
@@ -173,7 +174,7 @@ function chooseBestPanelDecision(
     right: [],
   };
 
-  for (const candidate of ranked) {
+  for (const candidate of rankCandidatesByPreference(expansionCandidates, prefs.panelSidePreference)) {
     const pool = poolByAffinity[candidate.edgeAffinity];
     if (pool.length < MAX_EXPANSION_POOL_PER_SIDE) {
       pool.push(candidate);
@@ -198,18 +199,26 @@ function chooseBestPanelDecision(
       minPanelWidth,
       minPanelHeight,
       sizingModel,
+      snapshot.dominantCard,
     );
     if (!rect) {
       continue;
     }
 
     const panelArea = rect.panelWidth * rect.panelHeight;
+    const isDominantMatch = Boolean(
+      snapshot.dominantCard &&
+        rect.panelWidth === snapshot.dominantCard.width &&
+        rect.panelHeight === snapshot.dominantCard.height,
+    );
+    const dominantBonus = isDominantMatch ? 50_000_000 : 0;
     const overlapPenalty = expandedCandidate.overlapRiskScore * panelArea * 2.4;
     const stabilityBonus = expandedCandidate.stabilityScore * panelArea * 0.3;
     const confidenceBonus = expandedCandidate.finalScore * 50_000;
     const sideScore = sidePriority(candidate, prefs.panelSidePreference) * 1_000_000_000;
     const score =
       sideScore +
+      dominantBonus +
       panelArea +
       stabilityBonus +
       confidenceBonus -
@@ -249,7 +258,7 @@ export function deriveSizingModel(prefs: UserPreferences): PlacementSizingModel 
   const paddingRatio = paddingPercent / 100;
 
   const usagePercent = clamp(
-    Math.round((prefs.panelUsageWidthPercent + prefs.panelUsageHeightPercent) / 2),
+    Math.round(prefs.panelOccupancyPercent),
     PANEL_USAGE_MIN_PERCENT,
     PANEL_USAGE_MAX_PERCENT,
   );
@@ -269,6 +278,7 @@ export function createPanelRectForCandidate(
   minPanelWidth: number,
   minPanelHeight: number,
   sizingModel: PlacementSizingModel,
+  dominantCard?: DominantCardSize | null,
 ): CandidatePanelRect | null {
   const availableWidth = Math.max(0, candidate.width - PANEL_INNER_MARGIN * 2);
   const availableHeight = Math.max(0, candidate.height - PANEL_INNER_MARGIN * 2);
@@ -322,6 +332,57 @@ export function createPanelRectForCandidate(
     return null;
   }
 
+  const baseX = candidate.x + PANEL_INNER_MARGIN;
+  const baseY = candidate.y + PANEL_INNER_MARGIN;
+
+  // Prefer dominant card size if detected on the page and it fits cleanly
+  const cardToFit = dominantCard ?? snapshot.dominantCard;
+  const dominantFits = Boolean(
+    cardToFit &&
+      (usableWidth >= cardToFit.width ||
+        availableWidth >= cardToFit.width + 16) &&
+      (usableHeight >= cardToFit.height ||
+        availableHeight >= cardToFit.height + 16),
+  );
+  if (cardToFit && dominantFits) {
+    const targetWidth = cardToFit.width;
+    const targetHeight = cardToFit.height;
+
+    let dominantX = baseX + leftPadding;
+    if (candidate.edgeAffinity === "right") {
+      dominantX = baseX + Math.max(8, availableWidth - Math.max(8, rightPadding) - targetWidth);
+    } else if (candidate.edgeAffinity === "left") {
+      dominantX = baseX + Math.max(8, leftPadding);
+    } else if (candidate.edgeAffinity === "center") {
+      dominantX = baseX + Math.floor((availableWidth - targetWidth) / 2);
+    }
+
+    const dominantY = baseY + topPadding;
+    const dominantRect = {
+      panelX: Math.max(
+        SAFE_VIEWPORT_MARGIN,
+        Math.min(dominantX, snapshot.viewportWidth - targetWidth - SAFE_VIEWPORT_MARGIN),
+      ),
+      panelY: Math.max(
+        SAFE_VIEWPORT_MARGIN,
+        Math.min(dominantY, snapshot.viewportHeight - targetHeight - SAFE_VIEWPORT_MARGIN),
+      ),
+      panelWidth: targetWidth,
+      panelHeight: targetHeight,
+    };
+
+    if (
+      panelRectIsClear({
+        x: dominantRect.panelX,
+        y: dominantRect.panelY,
+        width: dominantRect.panelWidth,
+        height: dominantRect.panelHeight,
+      })
+    ) {
+      return dominantRect;
+    }
+  }
+
   // Config uses one occupancy percentage of the chosen whitespace candidate.
   // Padding reserves clearance around surrounding content and does not directly
   // redefine the occupancy target.
@@ -350,12 +411,7 @@ export function createPanelRectForCandidate(
     desiredAspect = clamp(candidateAspect, 0.8, 1.35);
   }
 
-  if (candidate.overlapRiskScore > MAX_ALLOWED_OVERLAP_RISK) {
-    return null;
-  }
 
-  const baseX = candidate.x + PANEL_INNER_MARGIN;
-  const baseY = candidate.y + PANEL_INNER_MARGIN;
   const anchorBiases =
     isSideRail
       ? [0.02, 0.08, 0.18, 0.34]
@@ -535,6 +591,7 @@ export function decidePlacement(
     const decision = chooseBestPanelDecision(
       snapshot,
       strictPanelCandidate,
+      candidates,
       prefs,
       FLEX_MIN_PANEL_WIDTH,
       FLEX_MIN_PANEL_HEIGHT,
@@ -574,6 +631,7 @@ export function decidePlacement(
     const decision = chooseBestPanelDecision(
       snapshot,
       flexiblePanelCandidate,
+      candidates,
       prefs,
       FLEX_MIN_PANEL_WIDTH,
       flexibleMinHeight,

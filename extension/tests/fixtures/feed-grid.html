@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Feed Grid Fixture</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: #f1f5f9;
+      font-family: system-ui, sans-serif;
+      min-height: 300vh;
+    }
+    header {
+      height: 60px;
+      background: #ffffff;
+      border-bottom: 1px solid #e2e8f0;
+      padding: 16px 24px;
+      font-weight: bold;
+    }
+    .container {
+      max-width: 1440px;
+      margin: 0 auto;
+      padding: 24px;
+      display: flex;
+      gap: 24px;
+    }
+    .feed-column {
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+    .card {
+      width: 360px;
+      height: 200px;
+      background: #ffffff;
+      border-radius: 12px;
+      border: 1px solid #e2e8f0;
+      padding: 16px;
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+    }
+    .rail {
+      width: 440px;
+      min-height: 250vh;
+    }
+  </style>
+</head>
+<body>
+  <header>Feed Header</header>
+  <div class="container">
+    <div class="feed-column">
+      <div class="card">Video / Post 1</div>
+      <div class="card">Video / Post 2</div>
+      <div class="card">Video / Post 3</div>
+      <div class="card">Video / Post 4</div>
+      <div class="card">Video / Post 5</div>
+      <div class="card">Video / Post 6</div>
+      <div class="card">Video / Post 7</div>
+      <div class="card">Video / Post 8</div>
+    </div>
+    <div class="feed-column">
+      <div class="card">Video / Post 9</div>
+      <div class="card">Video / Post 10</div>
+      <div class="card">Video / Post 11</div>
+      <div class="card">Video / Post 12</div>
+      <div class="card">Video / Post 13</div>
+      <div class="card">Video / Post 14</div>
+      <div class="card">Video / Post 15</div>
+      <div class="card">Video / Post 16</div>
+    </div>
+    <div class="rail" id="whitespace-rail">
+      <!-- Empty space in rail for assist box to place and snap -->
+    </div>
+  </div>
+</body>
+</html>

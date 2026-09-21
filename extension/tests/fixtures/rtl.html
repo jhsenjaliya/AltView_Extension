@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>RTL rail fixture</title>
+  <style>
+    :root { --rail: 450px; }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; min-height: 100%; background: rgb(241, 245, 249); font: 16px/1.6 system-ui, sans-serif; }
+    main { width: calc(100% - var(--rail)); min-height: 260vh; margin-left: auto; padding: 32px; background: white; }
+    .item { height: 190px; margin: 20px 0; background: rgb(226, 232, 240); }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>RTL layout</h1>
+    <button type="button">إجراء</button>
+    <div class="item"></div>
+    <div class="item"></div>
+    <div class="item"></div>
+  </main>
+  <script>
+    const seed = Number(new URLSearchParams(location.search).get("seed") || 0);
+    document.documentElement.style.setProperty("--rail", `${425 + (seed % 10) * 5}px`);
+  </script>
+</body>
+</html>

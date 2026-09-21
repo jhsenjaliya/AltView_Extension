@@ -43,17 +43,26 @@ export interface WhitespaceCandidate extends Rect {
   finalScore: number;
 }
 
+export interface DominantCardSize {
+  width: number;
+  height: number;
+  count: number;
+  aspectRatio: number;
+}
+
 export interface ViewportSnapshot {
   timestamp: string;
   viewportWidth: number;
   viewportHeight: number;
   whitespaceRatio: number;
   candidateRects: WhitespaceCandidate[];
+  dominantCard?: DominantCardSize | null;
 }
 
 export interface DetectionResult {
   snapshot: ViewportSnapshot;
   candidates: WhitespaceCandidate[];
+  dominantCard?: DominantCardSize | null;
 }
 
 export interface PlacementDecision {
@@ -80,13 +89,33 @@ export interface PanelPlacement {
   panelHeight: number;
 }
 
+export interface PageContext {
+  urlClass: "search" | "shopping" | "docs" | "news" | "social" | "other";
+  domain: string;
+  titleTokens: string[];
+  queryTokens: string[];
+  language: string;
+}
+
+export interface PlacementEnvelope {
+  mode: Exclude<PanelMode, "hidden">;
+  width: number;
+  height: number;
+}
+
 export interface AssistContentCard {
   id: string;
+  type: ContentType;
+  source: "local" | "remote" | "api";
   title: string;
   body: string;
-  source: "local" | "remote" | "api";
   sourceLabel?: string;
+  actionLabel?: string;
+  actionUrl?: string;
+  priority?: number;
+  confidence?: number;
   generatedAt: string;
+  expiresAt?: string;
 }
 
 export interface ApiAccountSettings {
@@ -117,18 +146,54 @@ export interface PagePanelOverride {
   updatedAt: string;
 }
 
+export interface ContentRequestPreferences {
+  fallbackMode: FallbackMode;
+  selectedContentType: ContentType;
+  enabledContentTypes: ContentType[];
+  contentSource: ContentSourceMode;
+  remoteEndpoint: string;
+  apiAccounts: ApiAccountSettings;
+  providerRecommendationsEnabled: boolean;
+}
+
 export interface ContentRequestPayload {
-  url: string;
+  requestId: string;
+  pageContext: PageContext;
+  placement: PlacementEnvelope;
+  preferences: ContentRequestPreferences;
+}
+
+export interface ProviderUserPreferences {
+  providerRecommendationsEnabled: boolean;
+  fallbackMode: FallbackMode;
+  selectedContentType: ContentType;
+  enabledContentTypes: ContentType[];
+  contentSource: ContentSourceMode;
+}
+
+export interface ProviderCard {
+  id: string;
+  type: ContentType;
+  source: "remote";
   title: string;
-  hostname: string;
-  query: string;
-  preferences: {
-    fallbackMode: FallbackMode;
-    selectedContentType: ContentType;
-    contentSource: ContentSourceMode;
-    remoteEndpoint: string;
-    apiAccounts: ApiAccountSettings;
-  };
+  body: string;
+  sourceLabel?: string;
+  actionLabel?: string;
+  actionUrl?: string;
+  priority?: number;
+  confidence: number;
+  expiresAt?: string;
+}
+
+export interface ProviderCardRequest {
+  requestId: string;
+  pageContext: PageContext;
+  placement: PlacementEnvelope;
+  userPreferences: ProviderUserPreferences;
+}
+
+export interface ProviderCardResponse {
+  cards: ProviderCard[];
 }
 
 export interface ContentResponsePayload {
@@ -164,8 +229,7 @@ export interface UserPreferences {
   panelHeightPx: number;
   minWhitespaceWidthPx: number;
   minWhitespaceHeightPx: number;
-  panelUsageWidthPercent: number;
-  panelUsageHeightPercent: number;
+  panelOccupancyPercent: number;
   whitespacePaddingPercent: number;
   maxAssistBoxes: 1 | 2 | 3 | 4 | 5;
   panelSidePreference: PanelSidePreference;
@@ -176,6 +240,37 @@ export interface UserPreferences {
   apiAccounts: ApiAccountSettings;
   panelTheme: PanelTheme;
   providerRecommendationsEnabled: boolean;
-  showSourceBadge: boolean;
   debugShowAllWhitespace: boolean;
+  siteRestructuringEnabled: boolean;
+  disabledSiteAdapters: string[];
 }
+
+export type AdapterDecisionReason =
+  | "transformed"
+  | "disabled"
+  | "route-mismatch"
+  | "target-missing"
+  | "target-ambiguous"
+  | "destination-unsafe"
+  | "target-invalidated"
+  | "restored"
+  | "apply-failed";
+
+export type AdapterProbeStatus = "eligible" | "ineligible" | "ambiguous";
+
+export interface AdapterProbeResult {
+  status: AdapterProbeStatus;
+  reason: AdapterDecisionReason;
+  target?: HTMLElement;
+}
+
+export interface SiteAdapter {
+  id: string;
+  version: number;
+  matches(url: URL): boolean;
+  probe(doc: Document): AdapterProbeResult;
+  apply(doc: Document, probeResult: AdapterProbeResult): boolean;
+  restore(): void;
+  isTransformed(): boolean;
+}
+

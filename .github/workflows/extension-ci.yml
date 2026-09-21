@@ -1,0 +1,44 @@
+name: Extension CI
+
+on:
+  push:
+    paths:
+      - "extension/**"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+      - "specs/001-whitespace-assist-pane/contracts/**"
+      - ".github/workflows/extension-ci.yml"
+  pull_request:
+    paths:
+      - "extension/**"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+      - "specs/001-whitespace-assist-pane/contracts/**"
+      - ".github/workflows/extension-ci.yml"
+
+jobs:
+  verify-extension:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12
+      - name: Use Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - name: Install locked dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Type-check extension
+        run: pnpm run typecheck
+      - name: Run unit, integration, and OpenAPI contract suites
+        run: pnpm test
+
+

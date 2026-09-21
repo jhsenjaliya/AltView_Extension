@@ -10,6 +10,7 @@ import {
 } from "../shared/constants";
 import type {
   DetectionResult,
+  DominantCardSize,
   Rect,
   UserPreferences,
   WhitespaceCandidate,
@@ -558,6 +559,130 @@ function dedupeAndSort(candidates: WhitespaceCandidate[]): WhitespaceCandidate[]
   return filtered;
 }
 
+export function detectDominantCardSize(
+  doc: Document = document,
+  viewportWidth = window.innerWidth,
+  viewportHeight = window.innerHeight,
+): DominantCardSize | null {
+  if (!doc || !doc.body) {
+    return null;
+  }
+
+  const cardSelector = [
+    "article",
+    "[role='article']",
+    "[role='listitem']",
+    "ytd-rich-item-renderer",
+    "ytd-video-renderer",
+    "ytd-compact-video-renderer",
+    ".card",
+    "[class*='-card']",
+    "[class*='_card']",
+    "[class*='card-']",
+    "[data-testid*='post']",
+    "[data-testid*='tweet']",
+    "[data-testid*='cell']",
+  ].join(", ");
+
+  let elements: Element[] = [];
+  try {
+    elements = Array.from(doc.querySelectorAll(cardSelector));
+  } catch {
+    elements = [];
+  }
+
+  if (elements.length < 3) {
+    const containers = doc.querySelectorAll(
+      "main, [role='main'], #content, .grid, [class*='grid'], [class*='feed']",
+    );
+    for (const container of containers) {
+      if (elements.length >= 60) break;
+      for (const child of container.children) {
+        if (child.tagName !== "SCRIPT" && child.tagName !== "STYLE") {
+          elements.push(child);
+        }
+      }
+    }
+  }
+
+  const minCardWidth = Math.floor(FLEX_MIN_PANEL_WIDTH * 0.9);
+  const maxCardWidth = Math.floor(viewportWidth * 0.85);
+  const minCardHeight = 100;
+  const maxCardHeight = Math.floor(viewportHeight * 0.85);
+
+  interface SizeBucket {
+    totalWidth: number;
+    totalHeight: number;
+    count: number;
+  }
+  const buckets = new Map<string, SizeBucket>();
+
+  for (const element of elements) {
+    if (isPanelElement(element)) {
+      continue;
+    }
+
+    const html = element as HTMLElement;
+    if (typeof html.getBoundingClientRect !== "function") {
+      continue;
+    }
+
+    const rect = html.getBoundingClientRect();
+    if (
+      rect.width < minCardWidth ||
+      rect.width > maxCardWidth ||
+      rect.height < minCardHeight ||
+      rect.height > maxCardHeight
+    ) {
+      continue;
+    }
+
+    const computed = window.getComputedStyle(html);
+    if (
+      computed.display === "none" ||
+      computed.visibility === "hidden" ||
+      Number.parseFloat(computed.opacity || "1") === 0
+    ) {
+      continue;
+    }
+
+    const bucketW = Math.round(rect.width / 12) * 12;
+    const bucketH = Math.round(rect.height / 12) * 12;
+    const key = `${bucketW}x${bucketH}`;
+
+    let bucket = buckets.get(key);
+    if (!bucket) {
+      bucket = { totalWidth: 0, totalHeight: 0, count: 0 };
+      buckets.set(key, bucket);
+    }
+    bucket.totalWidth += rect.width;
+    bucket.totalHeight += rect.height;
+    bucket.count += 1;
+  }
+
+  let dominant: SizeBucket | null = null;
+  for (const bucket of buckets.values()) {
+    if (bucket.count >= 3) {
+      if (!dominant || bucket.count > dominant.count) {
+        dominant = bucket;
+      }
+    }
+  }
+
+  if (!dominant) {
+    return null;
+  }
+
+  const width = Math.round(dominant.totalWidth / dominant.count);
+  const height = Math.round(dominant.totalHeight / dominant.count);
+  return {
+    width,
+    height,
+    count: dominant.count,
+    aspectRatio: height / Math.max(1, width),
+  };
+}
+
 export function detectWhitespaceCandidates(
   preferences: UserPreferences,
 ): DetectionResult {
@@ -576,10 +701,7 @@ export function detectWhitespaceCandidates(
       PANEL_USAGE_MIN_PERCENT,
       Math.min(
         PANEL_USAGE_MAX_PERCENT,
-        Math.round(
-          (preferences.panelUsageWidthPercent + preferences.panelUsageHeightPercent) /
-            2,
-        ),
+        Math.round(preferences.panelOccupancyPercent),
       ),
     ) / 100;
   const baseDimensionRatio = Math.sqrt(occupancyRatio);
@@ -611,6 +733,8 @@ export function detectWhitespaceCandidates(
     ),
   );
 
+  const dominantCard = detectDominantCardSize(document, viewportWidth, viewportHeight);
+
   return {
     snapshot: {
       timestamp: new Date().toISOString(),
@@ -618,8 +742,10 @@ export function detectWhitespaceCandidates(
       viewportHeight,
       whitespaceRatio,
       candidateRects: candidates,
+      dominantCard,
     },
     candidates,
+    dominantCard,
   };
 }
 
@@ -642,58 +768,66 @@ export function panelRectIsClear(rect: Rect): boolean {
     return true;
   }
 
+  const viewportWidth = window.innerWidth;
+  const viewportHeight = window.innerHeight;
+
+  // If the rect is completely outside the visible viewport, it cannot collide with viewport elements
+  if (
+    rect.x + rect.width <= 0 ||
+    rect.x >= viewportWidth ||
+    rect.y + rect.height <= 0 ||
+    rect.y >= viewportHeight
+  ) {
+    return true;
+  }
+
   const insetX = Math.max(6, Math.min(18, Math.floor(rect.width * 0.08)));
   const insetY = Math.max(6, Math.min(18, Math.floor(rect.height * 0.08)));
   const sampleCols = rect.width >= 360 ? 5 : rect.width >= 220 ? 4 : 3;
   const sampleRows = rect.height >= 280 ? 5 : rect.height >= 180 ? 4 : 3;
 
-  const samplePoints: Array<{ px: number; py: number }> = [];
+  const rawSamplePoints: Array<{ px: number; py: number }> = [];
 
   for (let row = 0; row < sampleRows; row += 1) {
     for (let col = 0; col < sampleCols; col += 1) {
-      samplePoints.push({
-        px: Math.max(
-          0,
-          Math.min(
-            window.innerWidth - 1,
-            Math.round(
-              rect.x +
-                insetX +
-                ((rect.width - insetX * 2) * (col + 0.5)) / sampleCols,
-            ),
-          ),
+      rawSamplePoints.push({
+        px: Math.round(
+          rect.x +
+            insetX +
+            ((rect.width - insetX * 2) * (col + 0.5)) / sampleCols,
         ),
-        py: Math.max(
-          0,
-          Math.min(
-            window.innerHeight - 1,
-            Math.round(
-              rect.y +
-                insetY +
-                ((rect.height - insetY * 2) * (row + 0.5)) / sampleRows,
-            ),
-          ),
+        py: Math.round(
+          rect.y +
+            insetY +
+            ((rect.height - insetY * 2) * (row + 0.5)) / sampleRows,
         ),
       });
     }
   }
 
-  samplePoints.push(
-    { px: rect.x + insetX, py: rect.y + insetY },
-    { px: rect.x + rect.width - insetX, py: rect.y + insetY },
-    { px: rect.x + insetX, py: rect.y + rect.height - insetY },
-    { px: rect.x + rect.width - insetX, py: rect.y + rect.height - insetY },
+  rawSamplePoints.push(
+    { px: Math.round(rect.x + insetX), py: Math.round(rect.y + insetY) },
+    { px: Math.round(rect.x + rect.width - insetX), py: Math.round(rect.y + insetY) },
+    { px: Math.round(rect.x + insetX), py: Math.round(rect.y + rect.height - insetY) },
+    { px: Math.round(rect.x + rect.width - insetX), py: Math.round(rect.y + rect.height - insetY) },
   );
 
-  for (const sample of samplePoints) {
-    const px = Math.max(0, Math.min(window.innerWidth - 1, Math.round(sample.px)));
-    const py = Math.max(0, Math.min(window.innerHeight - 1, Math.round(sample.py)));
+  for (const sample of rawSamplePoints) {
+    // Only sample points that actually fall within the visible viewport bounds
+    if (
+      sample.px < 0 ||
+      sample.px >= viewportWidth ||
+      sample.py < 0 ||
+      sample.py >= viewportHeight
+    ) {
+      continue;
+    }
 
     const elements =
       typeof doc.elementsFromPoint === "function"
-        ? doc.elementsFromPoint(px, py)
+        ? doc.elementsFromPoint(sample.px, sample.py)
         : (() => {
-            const fallback = doc.elementFromPoint?.(px, py);
+            const fallback = doc.elementFromPoint?.(sample.px, sample.py);
             return fallback ? [fallback] : [];
           })();
 

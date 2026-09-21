@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Right rail fixture</title>
+  <style>
+    :root { --rail: 540px; --surface: rgb(242, 246, 250); }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; min-height: 100%; background: var(--surface); font: 16px/1.5 system-ui, sans-serif; }
+    main { width: calc(100% - var(--rail)); min-height: 260vh; padding: 32px; background: white; box-shadow: 1px 0 0 rgba(15, 23, 42, 0.08); }
+    article { max-width: 760px; }
+    button, a { display: inline-block; margin: 8px 12px 8px 0; padding: 10px 14px; }
+    .block { height: 180px; margin: 24px 0; background: rgb(226, 232, 240); }
+  </style>
+</head>
+<body>
+  <main id="content">
+    <article>
+      <h1>Right rail layout</h1>
+      <p>This fixture reserves a stable clear rail on the right without reflowing host content.</p>
+      <button type="button">Primary action</button>
+      <a href="#details">Details</a>
+      <div class="block"></div>
+      <div class="block"></div>
+      <div class="block"></div>
+    </article>
+  </main>
+  <script>
+    const seed = Number(new URLSearchParams(location.search).get("seed") || 0);
+    document.documentElement.style.setProperty("--rail", `${520 + (seed % 10) * 5}px`);
+    document.documentElement.style.setProperty("--surface", `rgb(${242 + (seed % 3)}, ${246 + (seed % 2)}, 250)`);
+  </script>
+</body>
+</html>

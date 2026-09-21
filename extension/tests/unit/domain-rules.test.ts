@@ -24,4 +24,16 @@ describe("isDomainBlocked", () => {
     expect(isDomainBlocked("docs.allowed.com", prefs)).toBe(false);
     expect(isDomainBlocked("denied.com", prefs)).toBe(true);
   });
+
+  it("gives blocklist matches precedence over allowlist matches", () => {
+    const prefs = {
+      ...DEFAULT_PREFERENCES,
+      blockedDomains: ["example.com"],
+      allowedDomains: ["example.com", "allowed.com"],
+    };
+
+    expect(isDomainBlocked("example.com", prefs)).toBe(true);
+    expect(isDomainBlocked("shop.example.com", prefs)).toBe(true);
+    expect(isDomainBlocked("allowed.com", prefs)).toBe(false);
+  });
 });

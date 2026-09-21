@@ -4,7 +4,11 @@ import {
   resolveDomainPlacementPreset,
   upsertDomainPreset,
 } from "../shared/domain-placement-presets";
-import { getUserPreferences, saveUserPreferences } from "../shared/storage";
+import {
+  getUserPreferences,
+  isValidRemoteEndpoint,
+  saveUserPreferences,
+} from "../shared/storage";
 import type {
   ContentSourceMode,
   ContentType,
@@ -12,6 +16,41 @@ import type {
   PanelSidePreference,
   PanelTheme,
 } from "../shared/types";
+
+function applyRequestedWidth(): void {
+  if (typeof window === "undefined" || !window.location) {
+    return;
+  }
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const widthParam = params.get("width") || params.get("acceptance");
+    if (widthParam) {
+      const width = parseInt(widthParam, 10);
+      if (!isNaN(width) && width >= 320 && width <= 800) {
+        const px = `${width}px`;
+        document.documentElement.style.width = px;
+        document.documentElement.style.minWidth = px;
+        document.documentElement.style.maxWidth = px;
+        const applyToBody = () => {
+          if (document.body) {
+            document.body.style.width = px;
+            document.body.style.minWidth = px;
+            document.body.style.maxWidth = px;
+          }
+        };
+        if (document.body) {
+          applyToBody();
+        } else {
+          document.addEventListener("DOMContentLoaded", applyToBody);
+        }
+      }
+    }
+  } catch {
+    // ignore
+  }
+}
+
+applyRequestedWidth();
 
 const PANEL_USE_MIN_PERCENT = 40;
 const PANEL_USE_MAX_PERCENT = 88;
@@ -88,7 +127,7 @@ interface ActiveTabContext {
 }
 
 const uiState: UiState = {
-  panelUsagePercent: DEFAULT_PREFERENCES.panelUsageWidthPercent,
+  panelUsagePercent: DEFAULT_PREFERENCES.panelOccupancyPercent,
   whitespacePaddingPercent: DEFAULT_PREFERENCES.whitespacePaddingPercent,
   maxAssistBoxes: DEFAULT_PREFERENCES.maxAssistBoxes,
   enabledContentTypes: new Set(DEFAULT_PREFERENCES.enabledContentTypes),
@@ -345,11 +384,16 @@ function renderSizePreview(): void {
   byId<HTMLSpanElement>("paddingPercentReadout").textContent =
     `${Math.round(uiState.whitespacePaddingPercent)}%`;
 
-  byId<HTMLInputElement>("panelUsageWidthPercent").value = String(
+  byId<HTMLInputElement>("panelOccupancyPercent").value = String(
     Math.round(uiState.panelUsagePercent),
   );
-  byId<HTMLInputElement>("panelUsageHeightPercent").value = String(
-    Math.round(uiState.panelUsagePercent),
+  byId<HTMLButtonElement>("panelCornerHandle").setAttribute(
+    "aria-valuenow",
+    String(Math.round(uiState.panelUsagePercent)),
+  );
+  byId<HTMLButtonElement>("whitespaceCornerHandle").setAttribute(
+    "aria-valuenow",
+    String(Math.round(whitespaceScale * 100)),
   );
   byId<HTMLInputElement>("whitespacePaddingPercent").value = String(
     Math.round(uiState.whitespacePaddingPercent),
@@ -395,6 +439,32 @@ function attachPanelCornerDragHandle(): void {
     window.addEventListener("pointermove", onPointerMove);
     window.addEventListener("pointerup", onPointerUp);
   });
+
+  handle.setAttribute("role", "slider");
+  handle.setAttribute("aria-valuemin", String(PANEL_USE_MIN_PERCENT));
+  handle.setAttribute("aria-valuemax", String(PANEL_USE_MAX_PERCENT));
+  handle.addEventListener("keydown", (event) => {
+    const isIncrease = event.key === "ArrowUp" || event.key === "ArrowRight";
+    const isDecrease = event.key === "ArrowDown" || event.key === "ArrowLeft";
+    if (
+      !isIncrease &&
+      !isDecrease &&
+      event.key !== "Home" &&
+      event.key !== "End"
+    ) {
+      return;
+    }
+
+    event.preventDefault();
+    const step = event.shiftKey ? 5 : 1;
+    const nextPercent =
+      event.key === "Home"
+        ? PANEL_USE_MIN_PERCENT
+        : event.key === "End"
+          ? PANEL_USE_MAX_PERCENT
+          : uiState.panelUsagePercent + (isIncrease ? step : -step);
+    setPanelUsagePercent(nextPercent);
+  });
 }
 
 function attachWhitespaceCornerDragHandle(): void {
@@ -431,6 +501,32 @@ function attachWhitespaceCornerDragHandle(): void {
 
     window.addEventListener("pointermove", onPointerMove);
     window.addEventListener("pointerup", onPointerUp);
+  });
+
+  handle.setAttribute("role", "slider");
+  handle.setAttribute("aria-valuemin", String(100 - PANEL_PADDING_MAX_PERCENT * 2));
+  handle.setAttribute("aria-valuemax", "100");
+  handle.addEventListener("keydown", (event) => {
+    const isIncrease = event.key === "ArrowUp" || event.key === "ArrowRight";
+    const isDecrease = event.key === "ArrowDown" || event.key === "ArrowLeft";
+    if (
+      !isIncrease &&
+      !isDecrease &&
+      event.key !== "Home" &&
+      event.key !== "End"
+    ) {
+      return;
+    }
+
+    event.preventDefault();
+    const step = event.shiftKey ? 5 : 1;
+    const nextPadding =
+      event.key === "Home"
+        ? PANEL_PADDING_MAX_PERCENT
+        : event.key === "End"
+          ? PANEL_PADDING_MIN_PERCENT
+          : uiState.whitespacePaddingPercent + (isIncrease ? -step / 2 : step / 2);
+    setWhitespacePaddingPercent(nextPadding);
   });
 }
 
@@ -615,11 +711,15 @@ async function loadOptions(): Promise<void> {
   const prefs = await getUserPreferences();
 
   byId<HTMLInputElement>("enabled").checked = prefs.enabled;
+  byId<HTMLInputElement>("siteRestructuringEnabled").checked =
+    prefs.siteRestructuringEnabled;
   byId<HTMLInputElement>("preferDomainPlacementPresets").checked =
     prefs.preferDomainPlacementPresets;
   byId<HTMLTextAreaElement>("blockedDomains").value = prefs.blockedDomains.join("\n");
+  byId<HTMLTextAreaElement>("allowedDomains").value = prefs.allowedDomains.join("\n");
+  byId<HTMLInputElement>("providerRecommendationsEnabled").checked =
+    prefs.providerRecommendationsEnabled;
   byId<HTMLInputElement>("remoteEndpoint").value = prefs.remoteEndpoint;
-  byId<HTMLInputElement>("showSourceBadge").checked = prefs.showSourceBadge;
   byId<HTMLInputElement>("debugShowAllWhitespace").checked =
     prefs.debugShowAllWhitespace;
   byId<HTMLInputElement>("weatherLocation").value = prefs.apiAccounts.weatherLocation;
@@ -632,9 +732,7 @@ async function loadOptions(): Promise<void> {
   byId<HTMLInputElement>("marketCurrency").value = prefs.apiAccounts.marketCurrency;
 
   uiState.panelUsagePercent = clamp(
-    Math.round(
-      (prefs.panelUsageWidthPercent + prefs.panelUsageHeightPercent) / 2,
-    ),
+    Math.round(prefs.panelOccupancyPercent),
     PANEL_USE_MIN_PERCENT,
     PANEL_USE_MAX_PERCENT,
   );
@@ -670,23 +768,36 @@ async function saveOptions(): Promise<void> {
     uiState.enabledContentTypes.has(type),
   );
 
+  const remoteEndpointInput = byId<HTMLInputElement>("remoteEndpoint");
+  const remoteEndpoint = remoteEndpointInput.value.trim();
+  if (!isValidRemoteEndpoint(remoteEndpoint)) {
+    remoteEndpointInput.setCustomValidity("Use a blank or HTTPS remote endpoint.");
+    remoteEndpointInput.reportValidity();
+    setStatus("Remote endpoint must use HTTPS");
+    return;
+  }
+  remoteEndpointInput.setCustomValidity("");
+
   await saveUserPreferences({
     enabled,
     preferDomainPlacementPresets: byId<HTMLInputElement>("preferDomainPlacementPresets").checked,
-    panelUsageWidthPercent: Math.round(uiState.panelUsagePercent),
-    panelUsageHeightPercent: Math.round(uiState.panelUsagePercent),
+    panelOccupancyPercent: Math.round(uiState.panelUsagePercent),
     whitespacePaddingPercent: Math.round(uiState.whitespacePaddingPercent),
     maxAssistBoxes: uiState.maxAssistBoxes,
     panelSidePreference: uiState.panelSidePreference,
     enabledContentTypes: contentTypes,
     blockedDomains: parseDomainLines(byId<HTMLTextAreaElement>("blockedDomains").value),
+    allowedDomains: parseDomainLines(byId<HTMLTextAreaElement>("allowedDomains").value),
     fallbackMode: derivedFallbackMode(),
     contentSource: derivedContentSource(),
-    remoteEndpoint: byId<HTMLInputElement>("remoteEndpoint").value.trim(),
+    remoteEndpoint,
     apiAccounts: readApiAccountInputs(),
     panelTheme: selectedTheme(),
-    showSourceBadge: byId<HTMLInputElement>("showSourceBadge").checked,
+    providerRecommendationsEnabled: byId<HTMLInputElement>(
+      "providerRecommendationsEnabled",
+    ).checked,
     debugShowAllWhitespace: byId<HTMLInputElement>("debugShowAllWhitespace").checked,
+    siteRestructuringEnabled: byId<HTMLInputElement>("siteRestructuringEnabled").checked,
   });
 
   setStatus("Saved");
@@ -719,18 +830,8 @@ async function saveDomainPresetPreferenceImmediately(): Promise<void> {
   }
 }
 
-function maybeNotifyPopupReady(): void {
-  if (!window.location.pathname.endsWith("/config.html")) {
-    return;
-  }
-
-  void chrome.runtime.sendMessage({
-    type: "MYSPACE_ASSIST_CONFIG_POPUP_READY",
-  });
-}
 
 function bootstrap(): void {
-  maybeNotifyPopupReady();
   loadApiAccountInputs();
 
   attachPanelCornerDragHandle();
@@ -739,6 +840,13 @@ function bootstrap(): void {
   setupBoxCountTiles();
   setupContentTypeTiles();
   setupSidePreferenceTiles();
+
+  byId<HTMLInputElement>("remoteEndpoint").addEventListener("input", (event) => {
+    const input = event.currentTarget as HTMLInputElement;
+    input.setCustomValidity(
+      isValidRemoteEndpoint(input.value) ? "" : "Use a blank or HTTPS remote endpoint.",
+    );
+  });
 
   byId<HTMLInputElement>("enabled").addEventListener("change", () => {
     void saveEnabledImmediately();

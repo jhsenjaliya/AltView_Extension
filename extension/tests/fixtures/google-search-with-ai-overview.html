@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Google Search Fixture with AI Overview</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    body {
+      font-family: Arial, sans-serif;
+      background-color: #fff;
+      color: #202124;
+      padding: 20px;
+    }
+    header {
+      padding-bottom: 20px;
+      border-bottom: 1px solid #ebebeb;
+      margin-bottom: 24px;
+    }
+    .search-input {
+      padding: 10px 16px;
+      width: 600px;
+      border: 1px solid #dfe1e5;
+      border-radius: 24px;
+      font-size: 16px;
+    }
+    #rcnt {
+      display: flex;
+      flex-direction: row;
+      align-items: flex-start;
+      max-width: 1200px;
+      gap: 30px;
+    }
+    #center_col {
+      width: 652px;
+      flex-shrink: 0;
+    }
+    #rhs {
+      width: 360px;
+      flex-shrink: 0;
+    }
+    /* AI Overview Component */
+    .ai-overview-container {
+      background: #f0f4f9;
+      border: 1px solid #d3e3fd;
+      border-radius: 16px;
+      padding: 18px;
+      margin-bottom: 24px;
+    }
+    .ai-overview-header {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+    .ai-overview-header h2 {
+      font-size: 18px;
+      font-weight: 600;
+      color: #1a73e8;
+    }
+    .ai-overview-body {
+      font-size: 14px;
+      line-height: 1.6;
+      color: #3c4043;
+      margin-bottom: 14px;
+    }
+    .ai-sources {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 14px;
+      overflow-x: auto;
+    }
+    .source-card {
+      background: #fff;
+      border: 1px solid #dadce0;
+      border-radius: 8px;
+      padding: 8px 12px;
+      font-size: 12px;
+      text-decoration: none;
+      color: #1a0dab;
+      white-space: nowrap;
+    }
+    .show-more-btn {
+      background: transparent;
+      border: 1px solid #dadce0;
+      border-radius: 18px;
+      padding: 6px 16px;
+      font-size: 13px;
+      cursor: pointer;
+      color: #1a73e8;
+      font-weight: 500;
+    }
+    .show-more-btn:hover {
+      background: #e8f0fe;
+    }
+    .expanded-content {
+      display: none;
+      margin-top: 14px;
+      padding-top: 12px;
+      border-top: 1px solid #d3e3fd;
+      font-size: 14px;
+    }
+    .expanded-content.is-open {
+      display: block;
+    }
+    /* Organic Search Results */
+    #search {
+      margin-top: 8px;
+    }
+    .g {
+      margin-bottom: 28px;
+    }
+    .g h3 {
+      font-size: 20px;
+      color: #1a0dab;
+      margin-bottom: 4px;
+      cursor: pointer;
+    }
+    .g .url {
+      font-size: 12px;
+      color: #202124;
+      margin-bottom: 4px;
+    }
+    .g p {
+      font-size: 14px;
+      line-height: 1.5;
+      color: #4d5156;
+    }
+    /* Right Hand Side (RHS) Initial Divs */
+    .knowledge-panel {
+      background: #ffffff;
+      border: 1px solid #dadce0;
+      border-radius: 8px;
+      padding: 16px;
+      margin-bottom: 16px;
+    }
+    .knowledge-panel h4 {
+      font-size: 16px;
+      margin-bottom: 8px;
+    }
+    .ad-card {
+      background: #f8f9fa;
+      border: 1px solid #e8eaed;
+      border-radius: 8px;
+      padding: 12px;
+      font-size: 13px;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <input type="text" class="search-input" value="how does photosynthesis work" aria-label="Search">
+  </header>
+
+  <div id="rcnt">
+    <!-- Center Column -->
+    <div id="center_col">
+      <!-- Google AI Overview Component -->
+      <div id="ai-overview-block" class="ai-overview-container">
+        <div class="ai-overview-header">
+          <span style="font-size: 20px;">✨</span>
+          <h2>AI Overview</h2>
+        </div>
+        <div class="ai-overview-body">
+          Photosynthesis is the biological process by which green plants, algae, and certain bacteria convert light energy into chemical energy stored in glucose.
+        </div>
+        <div class="ai-sources">
+          <a href="#source1" class="source-card">Britannica: Photosynthesis</a>
+          <a href="#source2" class="source-card">Khan Academy: Cellular Respiration</a>
+          <a href="#source3" class="source-card">National Geographic: Biology</a>
+        </div>
+        <button type="button" class="show-more-btn" id="show-more-button" aria-expanded="false">
+          Show more
+        </button>
+        <div class="expanded-content" id="expanded-details">
+          <p>Light reactions take place in the thylakoid membranes of chloroplasts where chlorophyll absorbs sunlight to produce ATP and NADPH. The Calvin cycle then fixes carbon dioxide into sugar.</p>
+        </div>
+      </div>
+
+      <!-- Organic Search Results Stream -->
+      <div id="search">
+        <div id="rso">
+          <div class="g" id="result-1">
+            <div class="url">https://en.wikipedia.org/wiki/Photosynthesis</div>
+            <h3>Photosynthesis - Wikipedia</h3>
+            <p>Photosynthesis is a system of biological processes used by photosynthetic organisms to synthesize organic compounds.</p>
+          </div>
+          <div class="g" id="result-2">
+            <div class="url">https://www.britannica.com/science/photosynthesis</div>
+            <h3>photosynthesis | Definition, Formula, Process, Diagram</h3>
+            <p>Photosynthesis, the process by which green plants and certain other organisms transform light energy into chemical energy.</p>
+          </div>
+          <div class="g" id="result-3">
+            <div class="url">https://www.khanacademy.org/science/biology/photosynthesis-in-plants</div>
+            <h3>Intro to photosynthesis (article) | Khan Academy</h3>
+            <p>Learn how plants produce their own food using light energy, carbon dioxide, and water.</p>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Right Hand Side Column -->
+    <div id="rhs">
+      <div class="knowledge-panel" id="rhs-knowledge-panel">
+        <h4>Photosynthesis in Plants</h4>
+        <p style="font-size: 13px; color: #5f6368;">Biochemical pathway discovered in 1779 by Jan Ingenhousz.</p>
+      </div>
+      <div class="ad-card" id="rhs-ad-box">
+        <strong>Sponsored Books on Botany</strong>
+        <p>Buy top biology and plant science textbooks online.</p>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const btn = document.getElementById("show-more-button");
+    const details = document.getElementById("expanded-details");
+    btn.addEventListener("click", () => {
+      const isExpanded = btn.getAttribute("aria-expanded") === "true";
+      btn.setAttribute("aria-expanded", String(!isExpanded));
+      btn.textContent = isExpanded ? "Show more" : "Show less";
+      if (!isExpanded) {
+        details.classList.add("is-open");
+      } else {
+        details.classList.remove("is-open");
+      }
+    });
+  </script>
+</body>
+</html>

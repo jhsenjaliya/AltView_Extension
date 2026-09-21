@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>asd - Google Search</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    body {
+      font-family: Arial, sans-serif;
+      background-color: #fff;
+      color: #202124;
+      padding: 20px;
+    }
+    header {
+      padding-bottom: 20px;
+      border-bottom: 1px solid #ebebeb;
+      margin-bottom: 24px;
+    }
+    .search-input {
+      padding: 10px 16px;
+      width: 600px;
+      border: 1px solid #dfe1e5;
+      border-radius: 24px;
+      font-size: 16px;
+    }
+    #rcnt {
+      display: block;
+      max-width: 1200px;
+    }
+    #center_col {
+      width: 652px;
+      float: left;
+    }
+    #rhs {
+      display: none;
+    }
+    #search {
+      margin-top: 8px;
+    }
+    .g {
+      margin-bottom: 28px;
+    }
+    .g h3 {
+      font-size: 20px;
+      color: #1a0dab;
+      margin-bottom: 4px;
+      cursor: pointer;
+    }
+    .g .url {
+      font-size: 12px;
+      color: #202124;
+      margin-bottom: 4px;
+    }
+    .g p {
+      font-size: 14px;
+      line-height: 1.5;
+      color: #4d5156;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <input type="text" class="search-input" value="asd" aria-label="Search">
+  </header>
+
+  <div id="rcnt">
+    <!-- Center Column without AI Overview -->
+    <div id="center_col">
+      <div id="search">
+        <div id="rso">
+          <div class="g" id="result-1">
+            <div class="url">https://en.wikipedia.org › wiki › ASD</div>
+            <h3>ASD - Wikipedia</h3>
+            <p>ASD may refer to: Autism spectrum disorder; Atrial septal defect; Acute stress disorder; Adaptive software development...</p>
+          </div>
+          <div class="g" id="result-2">
+            <div class="url">https://www.autismspeaks.org › what-autism</div>
+            <h3>What Is Autism Spectrum Disorder? | Autism Speaks</h3>
+            <p>Autism, or autism spectrum disorder (ASD), refers to a broad range of conditions characterized by challenges with social skills...</p>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Right-Hand Side (hidden / unpopulated on standard query) -->
+    <div id="rhs"></div>
+  </div>
+</body>
+</html>

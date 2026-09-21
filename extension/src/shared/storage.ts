@@ -1,35 +1,68 @@
 import { DEFAULT_PREFERENCES } from "./constants";
 import { normalizeDomainPlacementPreset } from "./domain-placement-presets";
-import type { PagePanelOverride, UserPreferences } from "./types";
+import type {
+  ContentSourceMode,
+  ContentType,
+  FallbackMode,
+  PagePanelOverride,
+  PanelSidePreference,
+  PanelTheme,
+  UserPreferences,
+} from "./types";
 
 const STORAGE_KEY = "myspace_user_preferences";
 const LOCAL_PAGE_PANEL_OVERRIDES_KEY = "myspace_page_panel_overrides";
-const ALLOWED_THEMES = new Set([
-  "matched",
-  "integrated",
-  "mist",
-  "warm",
-  "sage",
-  "cloud",
-]);
-const ALLOWED_CONTENT_TYPES = new Set([
-  "calendar",
-  "reminder",
-  "image",
-  "reddit",
-  "google_news",
-  "x_news",
-  "weather",
-  "latest_news",
-  "joke",
-  "quote",
-  "photo_day",
-  "market",
-  "history",
-  "ads",
-  "remote",
-]);
-const ALLOWED_SIDE_PREFERENCES = new Set(["right", "left"]);
+const ALLOWED_THEMES: Record<PanelTheme, true> = {
+  matched: true,
+  integrated: true,
+  mist: true,
+  warm: true,
+  sage: true,
+  cloud: true,
+};
+const ALLOWED_CONTENT_TYPES: Record<ContentType, true> = {
+  calendar: true,
+  reminder: true,
+  image: true,
+  reddit: true,
+  google_news: true,
+  x_news: true,
+  weather: true,
+  latest_news: true,
+  joke: true,
+  quote: true,
+  photo_day: true,
+  market: true,
+  history: true,
+  ads: true,
+  remote: true,
+};
+const ALLOWED_FALLBACK_MODES: Record<FallbackMode, true> = {
+  calendar: true,
+  reminder: true,
+  image: true,
+  reddit: true,
+  google_news: true,
+  x_news: true,
+  weather: true,
+  latest_news: true,
+  joke: true,
+  quote: true,
+  photo_day: true,
+  market: true,
+  history: true,
+  ads: true,
+  none: true,
+};
+const ALLOWED_CONTENT_SOURCES: Record<ContentSourceMode, true> = {
+  local: true,
+  remote: true,
+  hybrid: true,
+};
+const ALLOWED_SIDE_PREFERENCES: Record<PanelSidePreference, true> = {
+  right: true,
+  left: true,
+};
 const PANEL_WIDTH_MIN = 220;
 const PANEL_WIDTH_MAX = 560;
 const PANEL_HEIGHT_MIN = 96;
@@ -41,6 +74,24 @@ const PANEL_USAGE_MIN_PERCENT = 40;
 const PANEL_USAGE_MAX_PERCENT = 88;
 const PANEL_PADDING_MIN_PERCENT = 0;
 const PANEL_PADDING_MAX_PERCENT = 20;
+
+type StoredUserPreferences = Partial<UserPreferences> & {
+  panelUsageWidthPercent?: unknown;
+  panelUsageHeightPercent?: unknown;
+};
+
+export function isValidRemoteEndpoint(value: string): boolean {
+  const normalized = value.trim();
+  if (!normalized) {
+    return true;
+  }
+
+  try {
+    return new URL(normalized).protocol === "https:";
+  } catch {
+    return false;
+  }
+}
 
 function clampBoxCount(value: unknown): 1 | 2 | 3 | 4 | 5 {
   const n = typeof value === "number" ? value : Number.NaN;
@@ -150,103 +201,53 @@ function sanitizePagePanelOverride(
   input: Partial<PagePanelOverride> | null | undefined,
 ): PagePanelOverride | null {
   const normalizedKey = normalizePageKey(pageKey);
-  if (!normalizedKey) {
+  if (!normalizedKey || !input) {
+    return null;
+  }
+
+  if (typeof input.width !== "number" && typeof input.height !== "number") {
     return null;
   }
 
   return {
     pageKey: normalizedKey,
-    width: clampPageOverrideDimension(input?.width, DEFAULT_PREFERENCES.panelWidthPx),
-    height: clampPageOverrideDimension(input?.height, DEFAULT_PREFERENCES.panelHeightPx),
+    width: clampPageOverrideDimension(input.width, DEFAULT_PREFERENCES.panelWidthPx),
+    height: clampPageOverrideDimension(input.height, DEFAULT_PREFERENCES.panelHeightPx),
     updatedAt:
-      typeof input?.updatedAt === "string" && input.updatedAt.trim()
+      typeof input.updatedAt === "string" && input.updatedAt.trim()
         ? input.updatedAt
         : new Date().toISOString(),
   };
 }
 
-function sanitizePreferences(input: Partial<UserPreferences>): UserPreferences {
-  const legacyFallbackMode =
-    input.fallbackMode === "calendar" ||
-    input.fallbackMode === "reminder" ||
-    input.fallbackMode === "image" ||
-    input.fallbackMode === "reddit" ||
-    input.fallbackMode === "google_news" ||
-    input.fallbackMode === "x_news"
-      ? input.fallbackMode
-      : null;
+function sanitizePreferences(input: StoredUserPreferences): UserPreferences {
+  const fallbackMode =
+    typeof input.fallbackMode === "string" &&
+    ALLOWED_FALLBACK_MODES[input.fallbackMode as FallbackMode] === true
+      ? (input.fallbackMode as FallbackMode)
+      : DEFAULT_PREFERENCES.fallbackMode;
   const legacyHasRemote =
     input.contentSource === "remote" || input.contentSource === "hybrid";
 
-  const contentTypes: (
-    | "calendar"
-    | "reminder"
-    | "image"
-    | "reddit"
-    | "google_news"
-    | "x_news"
-    | "weather"
-    | "latest_news"
-    | "joke"
-    | "quote"
-    | "photo_day"
-    | "market"
-    | "history"
-    | "ads"
-    | "remote"
-  )[] =
-    Array.isArray(input.enabledContentTypes)
+  const contentTypes: ContentType[] = Array.isArray(input.enabledContentTypes)
     ? input.enabledContentTypes.filter(
-        (
-          value,
-        ): value is
-          | "calendar"
-          | "reminder"
-          | "image"
-          | "reddit"
-          | "google_news"
-          | "x_news"
-          | "weather"
-          | "latest_news"
-          | "joke"
-          | "quote"
-          | "photo_day"
-          | "market"
-          | "history"
-          | "ads"
-          | "remote" =>
-          typeof value === "string" && ALLOWED_CONTENT_TYPES.has(value),
+        (value): value is ContentType =>
+          typeof value === "string" &&
+          ALLOWED_CONTENT_TYPES[value as ContentType] === true,
       )
     : [
-        ...(legacyFallbackMode
-          ? [legacyFallbackMode]
-          : DEFAULT_PREFERENCES.enabledContentTypes),
+        fallbackMode === "none" ? "calendar" : fallbackMode,
         ...(legacyHasRemote ? (["remote"] as const) : []),
       ];
 
-  const normalizedContentTypes: (
-    | "calendar"
-    | "reminder"
-    | "image"
-    | "reddit"
-    | "google_news"
-    | "x_news"
-    | "weather"
-    | "latest_news"
-    | "joke"
-    | "quote"
-    | "photo_day"
-    | "market"
-    | "history"
-    | "ads"
-    | "remote"
-  )[] =
+  const normalizedContentTypes: ContentType[] =
     contentTypes.length > 0 ? Array.from(new Set(contentTypes)) : ["calendar"];
 
   const domainPlacementPresets = Array.isArray(input.domainPlacementPresets)
     ? input.domainPlacementPresets
         .map((preset) => normalizeDomainPlacementPreset(preset))
         .filter((preset): preset is NonNullable<typeof preset> => Boolean(preset))
+        .filter((preset) => !preset.hostnamePattern.includes("google."))
         .slice(0, 24)
     : DEFAULT_PREFERENCES.domainPlacementPresets;
 
@@ -275,68 +276,94 @@ function sanitizePreferences(input: Partial<UserPreferences>): UserPreferences {
     WHITESPACE_HEIGHT_MAX,
   );
 
-  const legacyUsageWidth =
-    minWhitespaceWidthPx > 0
-      ? Math.round((panelWidthPx / minWhitespaceWidthPx) * 100)
-      : DEFAULT_PREFERENCES.panelUsageWidthPercent;
-  const legacyUsageHeight =
-    minWhitespaceHeightPx > 0
-      ? Math.round((panelHeightPx / minWhitespaceHeightPx) * 100)
-      : DEFAULT_PREFERENCES.panelUsageHeightPercent;
+  const legacyUsageValues = [
+    input.panelUsageWidthPercent,
+    input.panelUsageHeightPercent,
+  ].filter(
+    (value): value is number => typeof value === "number" && Number.isFinite(value),
+  );
+  const legacyOccupancy =
+    legacyUsageValues.length > 0
+      ? Math.round(
+          legacyUsageValues.reduce((sum, value) => sum + value, 0) /
+            legacyUsageValues.length,
+        )
+      : DEFAULT_PREFERENCES.panelOccupancyPercent;
+  const panelOccupancyPercent = clampPercent(
+    input.panelOccupancyPercent,
+    clampPercent(
+      legacyOccupancy,
+      DEFAULT_PREFERENCES.panelOccupancyPercent,
+      PANEL_USAGE_MIN_PERCENT,
+      PANEL_USAGE_MAX_PERCENT,
+    ),
+    PANEL_USAGE_MIN_PERCENT,
+    PANEL_USAGE_MAX_PERCENT,
+  );
   const legacyPadding =
     minWhitespaceWidthPx > 0
       ? Math.round(
           ((minWhitespaceWidthPx - panelWidthPx) / 2 / minWhitespaceWidthPx) * 100,
         )
       : DEFAULT_PREFERENCES.whitespacePaddingPercent;
-
   const whitespacePaddingPercent = clampPercent(
     input.whitespacePaddingPercent,
     legacyPadding,
     PANEL_PADDING_MIN_PERCENT,
     PANEL_PADDING_MAX_PERCENT,
   );
-  const panelUsageWidthPercent = clampPercent(
-    input.panelUsageWidthPercent,
-    legacyUsageWidth,
-    PANEL_USAGE_MIN_PERCENT,
-    PANEL_USAGE_MAX_PERCENT,
-  );
-  const panelUsageHeightPercent = clampPercent(
-    input.panelUsageHeightPercent,
-    legacyUsageHeight,
-    PANEL_USAGE_MIN_PERCENT,
-    PANEL_USAGE_MAX_PERCENT,
-  );
+  const remoteEndpointInput =
+    typeof input.remoteEndpoint === "string"
+      ? input.remoteEndpoint.trim()
+      : DEFAULT_PREFERENCES.remoteEndpoint;
+  const remoteEndpoint = isValidRemoteEndpoint(remoteEndpointInput)
+    ? remoteEndpointInput
+    : DEFAULT_PREFERENCES.remoteEndpoint;
 
   return {
-    ...DEFAULT_PREFERENCES,
-    ...input,
+    enabled:
+      typeof input.enabled === "boolean"
+        ? input.enabled
+        : DEFAULT_PREFERENCES.enabled,
+    blockedDomains: Array.isArray(input.blockedDomains)
+      ? input.blockedDomains.filter(
+          (value): value is string => typeof value === "string" && Boolean(value.trim()),
+        )
+      : DEFAULT_PREFERENCES.blockedDomains,
+    allowedDomains: Array.isArray(input.allowedDomains)
+      ? input.allowedDomains.filter(
+          (value): value is string => typeof value === "string" && Boolean(value.trim()),
+        )
+      : DEFAULT_PREFERENCES.allowedDomains,
     preferDomainPlacementPresets: input.preferDomainPlacementPresets !== false,
     domainPlacementPresets,
     panelWidthPx,
     panelHeightPx,
     minWhitespaceWidthPx,
     minWhitespaceHeightPx,
-    panelUsageWidthPercent,
-    panelUsageHeightPercent,
+    panelOccupancyPercent,
     whitespacePaddingPercent,
-    blockedDomains: Array.isArray(input.blockedDomains)
-      ? input.blockedDomains.filter(Boolean)
-      : DEFAULT_PREFERENCES.blockedDomains,
-    allowedDomains: Array.isArray(input.allowedDomains)
-      ? input.allowedDomains.filter(Boolean)
-      : DEFAULT_PREFERENCES.allowedDomains,
-    remoteEndpoint:
-      typeof input.remoteEndpoint === "string"
-        ? input.remoteEndpoint.trim()
-        : DEFAULT_PREFERENCES.remoteEndpoint,
+    maxAssistBoxes: clampBoxCount(input.maxAssistBoxes),
+    panelSidePreference:
+      typeof input.panelSidePreference === "string" &&
+      ALLOWED_SIDE_PREFERENCES[input.panelSidePreference as PanelSidePreference] === true
+        ? (input.panelSidePreference as PanelSidePreference)
+        : DEFAULT_PREFERENCES.panelSidePreference,
+    enabledContentTypes: normalizedContentTypes,
+    fallbackMode,
+    contentSource:
+      typeof input.contentSource === "string" &&
+      ALLOWED_CONTENT_SOURCES[input.contentSource as ContentSourceMode] === true
+        ? (input.contentSource as ContentSourceMode)
+        : DEFAULT_PREFERENCES.contentSource,
+    remoteEndpoint,
     apiAccounts: {
       ...DEFAULT_PREFERENCES.apiAccounts,
       ...(input.apiAccounts ?? {}),
       weatherLocation:
         typeof input.apiAccounts?.weatherLocation === "string"
-          ? input.apiAccounts.weatherLocation.trim() || DEFAULT_PREFERENCES.apiAccounts.weatherLocation
+          ? input.apiAccounts.weatherLocation.trim() ||
+            DEFAULT_PREFERENCES.apiAccounts.weatherLocation
           : DEFAULT_PREFERENCES.apiAccounts.weatherLocation,
       openWeatherApiKey:
         typeof input.apiAccounts?.openWeatherApiKey === "string"
@@ -348,7 +375,8 @@ function sanitizePreferences(input: Partial<UserPreferences>): UserPreferences {
           : DEFAULT_PREFERENCES.apiAccounts.newsApiKey,
       newsCountryCode:
         typeof input.apiAccounts?.newsCountryCode === "string"
-          ? input.apiAccounts.newsCountryCode.trim().toLowerCase() || DEFAULT_PREFERENCES.apiAccounts.newsCountryCode
+          ? input.apiAccounts.newsCountryCode.trim().toLowerCase() ||
+            DEFAULT_PREFERENCES.apiAccounts.newsCountryCode
           : DEFAULT_PREFERENCES.apiAccounts.newsCountryCode,
       apiNinjasApiKey:
         typeof input.apiAccounts?.apiNinjasApiKey === "string"
@@ -356,29 +384,42 @@ function sanitizePreferences(input: Partial<UserPreferences>): UserPreferences {
           : DEFAULT_PREFERENCES.apiAccounts.apiNinjasApiKey,
       nasaApiKey:
         typeof input.apiAccounts?.nasaApiKey === "string"
-          ? input.apiAccounts.nasaApiKey.trim() || DEFAULT_PREFERENCES.apiAccounts.nasaApiKey
+          ? input.apiAccounts.nasaApiKey.trim() ||
+            DEFAULT_PREFERENCES.apiAccounts.nasaApiKey
           : DEFAULT_PREFERENCES.apiAccounts.nasaApiKey,
       marketAssetId:
         typeof input.apiAccounts?.marketAssetId === "string"
-          ? input.apiAccounts.marketAssetId.trim().toLowerCase() || DEFAULT_PREFERENCES.apiAccounts.marketAssetId
+          ? input.apiAccounts.marketAssetId.trim().toLowerCase() ||
+            DEFAULT_PREFERENCES.apiAccounts.marketAssetId
           : DEFAULT_PREFERENCES.apiAccounts.marketAssetId,
       marketCurrency:
         typeof input.apiAccounts?.marketCurrency === "string"
-          ? input.apiAccounts.marketCurrency.trim().toLowerCase() || DEFAULT_PREFERENCES.apiAccounts.marketCurrency
+          ? input.apiAccounts.marketCurrency.trim().toLowerCase() ||
+            DEFAULT_PREFERENCES.apiAccounts.marketCurrency
           : DEFAULT_PREFERENCES.apiAccounts.marketCurrency,
     },
-    maxAssistBoxes: clampBoxCount(input.maxAssistBoxes),
-    panelSidePreference:
-      typeof input.panelSidePreference === "string" &&
-      ALLOWED_SIDE_PREFERENCES.has(input.panelSidePreference)
-        ? input.panelSidePreference
-        : DEFAULT_PREFERENCES.panelSidePreference,
-    enabledContentTypes: normalizedContentTypes,
     panelTheme:
       typeof input.panelTheme === "string" &&
-      ALLOWED_THEMES.has(input.panelTheme)
-        ? input.panelTheme
+      ALLOWED_THEMES[input.panelTheme as PanelTheme] === true
+        ? (input.panelTheme as PanelTheme)
         : DEFAULT_PREFERENCES.panelTheme,
+    providerRecommendationsEnabled:
+      typeof input.providerRecommendationsEnabled === "boolean"
+        ? input.providerRecommendationsEnabled
+        : DEFAULT_PREFERENCES.providerRecommendationsEnabled,
+    debugShowAllWhitespace:
+      typeof input.debugShowAllWhitespace === "boolean"
+        ? input.debugShowAllWhitespace
+        : DEFAULT_PREFERENCES.debugShowAllWhitespace,
+    siteRestructuringEnabled:
+      typeof input.siteRestructuringEnabled === "boolean"
+        ? input.siteRestructuringEnabled
+        : DEFAULT_PREFERENCES.siteRestructuringEnabled,
+    disabledSiteAdapters: Array.isArray(input.disabledSiteAdapters)
+      ? input.disabledSiteAdapters.filter(
+          (value): value is string => typeof value === "string" && Boolean(value.trim()),
+        )
+      : DEFAULT_PREFERENCES.disabledSiteAdapters,
   };
 }
 
@@ -388,7 +429,7 @@ export async function getUserPreferences(): Promise<UserPreferences> {
   }
 
   const result = await storageGet(chrome.storage.sync, STORAGE_KEY);
-  const raw = result[STORAGE_KEY] as Partial<UserPreferences> | undefined;
+  const raw = result[STORAGE_KEY] as StoredUserPreferences | undefined;
   return sanitizePreferences(raw ?? {});
 }
 

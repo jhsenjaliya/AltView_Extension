@@ -16,6 +16,7 @@
   },
   "action": {
     "default_title": "MySpace Assistant",
+    "default_popup": "config.html",
     "default_icon": {
       "16": "assets/icons/assist-orb/16.png",
       "32": "assets/icons/assist-orb/32.png",
@@ -27,7 +28,7 @@
     {
       "matches": ["http://*/*", "https://*/*"],
       "js": ["content.js"],
-      "run_at": "document_idle"
+      "run_at": "document_start"
     }
   ]
 }

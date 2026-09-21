@@ -126,4 +126,17 @@ describe("detectWhitespaceCandidates", () => {
     const panelSized = result.candidates.filter((candidate) => candidate.width >= 340);
     expect(panelSized.length).toBe(0);
   });
+
+  it("detects dominant card dimensions from repeating elements on the page", () => {
+    addMockElement("article", 40, 40, 360, 202, true);
+    addMockElement("article", 420, 40, 360, 202, true);
+    addMockElement("article", 40, 260, 360, 202, true);
+    addMockElement("article", 420, 260, 360, 202, true);
+
+    const result = detectWhitespaceCandidates(DEFAULT_PREFERENCES);
+    expect(result.snapshot.dominantCard).toBeDefined();
+    expect(result.snapshot.dominantCard?.width).toBe(360);
+    expect(result.snapshot.dominantCard?.height).toBe(202);
+    expect(result.snapshot.dominantCard?.count).toBe(4);
+  });
 });

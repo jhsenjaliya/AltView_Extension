@@ -1,14 +1,16 @@
 openapi: 3.0.3
 info:
   title: MySpace Assistant Provider API
-  version: 0.1.0
-  description: Remote-provider contract for contextual cards rendered in whitespace assistant panel.
-servers:
-  - url: https://api.myspace.example
+  version: 1.0.0
+  description: |
+    Remote-provider contract for contextual cards rendered in the whitespace
+    assistant panel. The extension aborts provider resolution after 450ms and
+    resolves exactly one local fallback for empty, invalid, failed, aborted, or
+    timed-out responses without another remote request.
 paths:
   /v1/assistant/cards:
     post:
-      summary: Generate ranked assist cards for active page context
+      summary: Generate ranked assist cards for bounded page context
       operationId: generateAssistCards
       requestBody:
         required: true
@@ -18,7 +20,7 @@ paths:
               $ref: '#/components/schemas/CardRequest'
       responses:
         '200':
-          description: Ranked cards response
+          description: Ranked remote cards response
           content:
             application/json:
               schema:
@@ -28,39 +30,21 @@ paths:
         '429':
           description: Rate limited
         '500':
-          description: Server error
-  /v1/assistant/fallback/next-calendar:
-    get:
-      summary: Fetch next calendar invite for local fallback display
-      operationId: getNextCalendarInvite
-      parameters:
-        - in: query
-          name: user_tz
-          schema:
-            type: string
-          required: true
-      responses:
-        '200':
-          description: Next calendar event
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/CalendarFallbackResponse'
-        '204':
-          description: No upcoming event
-        '401':
-          description: Not authorized
+          description: Provider error
 components:
   schemas:
     CardRequest:
       type: object
+      additionalProperties: false
       required:
         - request_id
         - page_context
         - placement
+        - user_preferences
       properties:
         request_id:
           type: string
+          minLength: 1
         page_context:
           $ref: '#/components/schemas/PageContext'
         placement:
@@ -69,27 +53,40 @@ components:
           $ref: '#/components/schemas/UserPreferenceEnvelope'
     PageContext:
       type: object
+      additionalProperties: false
       required:
         - url_class
         - domain
+        - title_tokens
+        - query_tokens
+        - language
       properties:
         url_class:
           type: string
           enum: [search, shopping, docs, news, social, other]
         domain:
           type: string
+          minLength: 1
         title_tokens:
           type: array
+          maxItems: 12
           items:
             type: string
+            minLength: 1
+            maxLength: 64
         query_tokens:
           type: array
+          maxItems: 12
           items:
             type: string
+            minLength: 1
+            maxLength: 64
         language:
           type: string
+          minLength: 1
     PlacementEnvelope:
       type: object
+      additionalProperties: false
       required:
         - mode
         - width
@@ -100,10 +97,19 @@ components:
           enum: [panel, compact]
         width:
           type: integer
+          minimum: 1
         height:
           type: integer
+          minimum: 1
     UserPreferenceEnvelope:
       type: object
+      additionalProperties: false
+      required:
+        - provider_recommendations_enabled
+        - fallback_mode
+        - selected_content_type
+        - enabled_content_types
+        - content_source
       properties:
         provider_recommendations_enabled:
           type: boolean
@@ -117,6 +123,8 @@ components:
             [calendar, reminder, image, reddit, google_news, x_news, weather, latest_news, joke, quote, photo_day, market, history, ads, remote]
         enabled_content_types:
           type: array
+          minItems: 1
+          uniqueItems: true
           items:
             type: string
             enum:
@@ -126,42 +134,54 @@ components:
           enum: [local, remote, hybrid]
     CardResponse:
       type: object
+      additionalProperties: false
       required:
         - cards
       properties:
         cards:
           type: array
+          minItems: 1
           items:
             $ref: '#/components/schemas/AssistCard'
     AssistCard:
       type: object
+      additionalProperties: false
       required:
         - id
         - type
         - source
         - title
+        - body
         - confidence
       properties:
         id:
           type: string
+          minLength: 1
         type:
           type: string
           enum:
             [calendar, reminder, image, reddit, google_news, x_news, weather, latest_news, joke, quote, photo_day, market, history, ads, remote]
         source:
           type: string
-          enum: [provider, local, api]
+          enum: [remote]
         title:
           type: string
-        subtitle:
+          minLength: 1
+        body:
           type: string
+          minLength: 1
         source_label:
           type: string
+          minLength: 1
         action_label:
           type: string
+          minLength: 1
         action_url:
           type: string
           format: uri
+          pattern: '^https://'
+        priority:
+          type: number
         confidence:
           type: number
           minimum: 0
@@ -169,17 +189,3 @@ components:
         expires_at:
           type: string
           format: date-time
-    CalendarFallbackResponse:
-      type: object
-      required:
-        - event_title
-        - start_time
-      properties:
-        event_title:
-          type: string
-        start_time:
-          type: string
-          format: date-time
-        meeting_url:
-          type: string
-          format: uri

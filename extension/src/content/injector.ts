@@ -22,11 +22,12 @@ interface PanelDomRefs {
   body: HTMLElement | null;
   source: HTMLElement | null;
   compactLabel: HTMLElement | null;
-  resizeHandleTop: HTMLButtonElement | null;
+  closeButton: HTMLButtonElement | null;
   resizeHandleBottom: HTMLButtonElement | null;
 }
 
 interface PanelHostEntry {
+  panelId: string;
   host: HTMLDivElement;
   shadowRootNode: ShadowRoot;
   domRefs: PanelDomRefs | null;
@@ -86,6 +87,7 @@ function styles(): string {
       font-weight: 700;
       color: var(--myspace-panel-title, #111827);
       text-align: center;
+      padding: 0 18px;
     }
 
     .body {
@@ -113,35 +115,93 @@ function styles(): string {
       white-space: nowrap;
     }
 
+    .panel-close {
+      position: absolute;
+      top: 6px;
+      right: 6px;
+      width: 20px;
+      height: 20px;
+      padding: 0;
+      margin: 0;
+      border: 0;
+      border-radius: 4px;
+      background: transparent;
+      color: var(--myspace-panel-text, #1f2937);
+      opacity: 0.35;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: opacity 120ms ease, background-color 120ms ease;
+      z-index: 10;
+    }
+
+    .panel:hover .panel-close,
+    .panel:focus-within .panel-close {
+      opacity: 0.75;
+    }
+
+    .panel-close:hover,
+    .panel-close:focus {
+      opacity: 1;
+      background: rgba(0, 0, 0, 0.07);
+      outline: none;
+    }
+
+    .panel-close svg {
+      width: 10px;
+      height: 10px;
+      stroke: currentColor;
+      stroke-width: 1.8;
+      stroke-linecap: round;
+      fill: none;
+      pointer-events: none;
+    }
+
     .panel-resize {
       position: absolute;
+      bottom: 2px;
+      right: 2px;
       width: 16px;
       height: 16px;
       border: 0;
-      border-radius: 999px;
-      background: rgba(59, 130, 246, 0.72);
-      box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.65);
+      background: transparent;
       padding: 0;
-      opacity: 0.34;
+      margin: 0;
+      color: var(--myspace-panel-text, #1f2937);
+      opacity: 0.3;
+      cursor: nwse-resize;
       transition: opacity 120ms ease;
-      right: 6px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: 0 0 8px 0;
+      z-index: 10;
     }
 
     .panel:hover .panel-resize,
     .panel:focus-within .panel-resize {
-      opacity: 0.86;
+      opacity: 0.8;
     }
 
-    .panel-resize.resize-top {
-      top: 6px;
-      bottom: auto;
-      cursor: nesw-resize;
+    .panel-resize:hover,
+    .panel-resize:focus {
+      opacity: 1;
+      outline: none;
     }
 
-    .panel-resize.resize-bottom {
-      top: auto;
-      bottom: 6px;
-      cursor: nwse-resize;
+    .panel-resize svg {
+      width: 10px;
+      height: 10px;
+      pointer-events: none;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation: none !important;
+        transition: none !important;
+        scroll-behavior: auto !important;
+      }
     }
   `;
 }
@@ -602,6 +662,7 @@ export class PanelInjector {
 
   constructor(
     private readonly onManualResize?: (payload: ManualResizePayload) => void,
+    private readonly onClose?: (panelId: string) => void,
   ) {}
 
   private isRightAnchored(entry: PanelHostEntry): boolean {
@@ -612,7 +673,6 @@ export class PanelInjector {
   private attachResizeBehavior(
     entry: PanelHostEntry,
     handle: HTMLButtonElement,
-    verticalAnchor: "top" | "bottom",
   ): void {
     if (!this.onManualResize) {
       handle.hidden = true;
@@ -630,46 +690,38 @@ export class PanelInjector {
       const startHeight = Math.max(1, entry.host.offsetHeight);
       const startLeft = entry.host.offsetLeft;
       const startTop = entry.host.offsetTop;
-      const startBottom = startTop + startHeight;
-      const anchorRight = this.isRightAnchored(entry);
 
       const onPointerMove = (moveEvent: PointerEvent) => {
         const deltaX = moveEvent.clientX - startX;
         const deltaY = moveEvent.clientY - startY;
-        const rawWidth = anchorRight ? startWidth - deltaX : startWidth + deltaX;
+
+        const maxWidth = window.innerWidth - SAFE_VIEWPORT_MARGIN * 2;
+        const maxHeight = window.innerHeight - SAFE_VIEWPORT_MARGIN * 2;
+
         const width = Math.max(
           FLEX_MIN_PANEL_WIDTH,
-          Math.min(
-            Math.round(rawWidth),
-            window.innerWidth - SAFE_VIEWPORT_MARGIN * 2,
-          ),
+          Math.min(Math.round(startWidth + deltaX), maxWidth),
         );
         const height = Math.max(
           FLEX_MIN_PANEL_HEIGHT,
-          Math.min(
-            Math.round(
-              verticalAnchor === "top"
-                ? startHeight - deltaY
-                : startHeight + deltaY,
-            ),
-            window.innerHeight - SAFE_VIEWPORT_MARGIN * 2,
-          ),
+          Math.min(Math.round(startHeight + deltaY), maxHeight),
         );
 
-        let nextLeft = anchorRight ? startLeft + (startWidth - width) : startLeft;
+        const maxRight = window.scrollX + window.innerWidth - SAFE_VIEWPORT_MARGIN;
         const minLeft = window.scrollX + SAFE_VIEWPORT_MARGIN;
-        const maxLeft =
-          window.scrollX + window.innerWidth - width - SAFE_VIEWPORT_MARGIN;
-        nextLeft = Math.max(minLeft, Math.min(nextLeft, Math.max(minLeft, maxLeft)));
+        let nextLeft = startLeft;
+        if (nextLeft + width > maxRight) {
+          nextLeft = maxRight - width;
+        }
+        nextLeft = Math.max(minLeft, nextLeft);
 
-        let nextTop =
-          verticalAnchor === "top"
-            ? startBottom - height
-            : startTop;
         const minTop = window.scrollY + SAFE_VIEWPORT_MARGIN;
-        const maxTop =
-          window.scrollY + window.innerHeight - height - SAFE_VIEWPORT_MARGIN;
-        nextTop = Math.max(minTop, Math.min(nextTop, Math.max(minTop, maxTop)));
+        const maxBottom = window.scrollY + window.innerHeight - SAFE_VIEWPORT_MARGIN;
+        let nextTop = startTop;
+        if (nextTop + height > maxBottom) {
+          nextTop = maxBottom - height;
+        }
+        nextTop = Math.max(minTop, nextTop);
 
         if (
           !panelRectIsClear({
@@ -686,6 +738,7 @@ export class PanelInjector {
         entry.host.style.top = `${Math.round(nextTop)}px`;
         entry.host.style.width = `${Math.round(width)}px`;
         entry.host.style.height = `${Math.round(height)}px`;
+        handle.setAttribute("aria-valuenow", String(Math.round(height)));
       };
 
       const onPointerUp = () => {
@@ -700,6 +753,101 @@ export class PanelInjector {
 
       window.addEventListener("pointermove", onPointerMove);
       window.addEventListener("pointerup", onPointerUp, { once: true });
+    });
+
+    handle.setAttribute("role", "slider");
+    handle.setAttribute("aria-orientation", "vertical");
+    handle.setAttribute("aria-valuemin", String(FLEX_MIN_PANEL_HEIGHT));
+    handle.setAttribute(
+      "aria-valuemax",
+      String(Math.max(FLEX_MIN_PANEL_HEIGHT, window.innerHeight - SAFE_VIEWPORT_MARGIN * 2)),
+    );
+    handle.setAttribute(
+      "aria-valuenow",
+      String(Math.max(FLEX_MIN_PANEL_HEIGHT, entry.host.offsetHeight)),
+    );
+    handle.addEventListener("keydown", (event) => {
+      const isWidthIncrease = event.key === "ArrowRight";
+      const isWidthDecrease = event.key === "ArrowLeft";
+      const isHeightIncrease = event.key === "ArrowDown";
+      const isHeightDecrease = event.key === "ArrowUp";
+
+      if (
+        !isWidthIncrease &&
+        !isWidthDecrease &&
+        !isHeightIncrease &&
+        !isHeightDecrease &&
+        event.key !== "Home" &&
+        event.key !== "End"
+      ) {
+        return;
+      }
+
+      event.preventDefault();
+      event.stopPropagation();
+
+      const currentWidth = Math.max(FLEX_MIN_PANEL_WIDTH, entry.host.offsetWidth);
+      const currentHeight = Math.max(FLEX_MIN_PANEL_HEIGHT, entry.host.offsetHeight);
+      const currentLeft = entry.host.offsetLeft;
+      const currentTop = entry.host.offsetTop;
+
+      const maxWidth = window.innerWidth - SAFE_VIEWPORT_MARGIN * 2;
+      const maxHeight = window.innerHeight - SAFE_VIEWPORT_MARGIN * 2;
+      handle.setAttribute("aria-valuemax", String(Math.round(maxHeight)));
+
+      const step = event.shiftKey ? 5 : 1;
+
+      let nextWidth = currentWidth;
+      let nextHeight = currentHeight;
+
+      if (event.key === "Home") {
+        nextWidth = FLEX_MIN_PANEL_WIDTH;
+        nextHeight = FLEX_MIN_PANEL_HEIGHT;
+      } else if (event.key === "End") {
+        nextHeight = maxHeight;
+      } else {
+        if (isWidthIncrease) nextWidth = Math.min(maxWidth, currentWidth + step);
+        if (isWidthDecrease) nextWidth = Math.max(FLEX_MIN_PANEL_WIDTH, currentWidth - step);
+        if (isHeightIncrease) nextHeight = Math.min(maxHeight, currentHeight + step);
+        if (isHeightDecrease) nextHeight = Math.max(FLEX_MIN_PANEL_HEIGHT, currentHeight - step);
+      }
+
+      const maxRight = window.scrollX + window.innerWidth - SAFE_VIEWPORT_MARGIN;
+      const minLeft = window.scrollX + SAFE_VIEWPORT_MARGIN;
+      let nextLeft = currentLeft;
+      if (nextLeft + nextWidth > maxRight) {
+        nextLeft = maxRight - nextWidth;
+      }
+      nextLeft = Math.max(minLeft, nextLeft);
+
+      const minTop = window.scrollY + SAFE_VIEWPORT_MARGIN;
+      const maxBottom = window.scrollY + window.innerHeight - SAFE_VIEWPORT_MARGIN;
+      let nextTop = currentTop;
+      if (nextTop + nextHeight > maxBottom) {
+        nextTop = maxBottom - nextHeight;
+      }
+      nextTop = Math.max(minTop, nextTop);
+
+      if (
+        !panelRectIsClear({
+          x: nextLeft - window.scrollX,
+          y: nextTop - window.scrollY,
+          width: nextWidth,
+          height: nextHeight,
+        })
+      ) {
+        return;
+      }
+
+      entry.host.style.left = `${Math.round(nextLeft)}px`;
+      entry.host.style.top = `${Math.round(nextTop)}px`;
+      entry.host.style.width = `${Math.round(nextWidth)}px`;
+      entry.host.style.height = `${Math.round(nextHeight)}px`;
+      handle.setAttribute("aria-valuenow", String(Math.round(nextHeight)));
+      this.onManualResize?.({
+        panelWidth: nextWidth,
+        panelHeight: nextHeight,
+      });
     });
   }
 
@@ -728,18 +876,29 @@ export class PanelInjector {
       document.documentElement.appendChild(host);
     }
 
-    const shadowRootNode = host.shadowRoot ?? host.attachShadow({ mode: "open" });
+    try {
+      const shadowRootNode =
+        host.shadowRoot ?? host.attachShadow({ mode: "open" });
+      const created: PanelHostEntry = {
+        panelId,
+        host,
+        shadowRootNode,
+        domRefs: null,
+        cachedSampleKey: "",
+        cachedSampleColor: "",
+      };
 
-    const created: PanelHostEntry = {
-      host,
-      shadowRootNode,
-      domRefs: null,
-      cachedSampleKey: "",
-      cachedSampleColor: "",
-    };
-
-    this.panelHosts.set(panelId, created);
-    return created;
+      this.panelHosts.set(panelId, created);
+      return created;
+    } catch (error) {
+      if (
+        host.getAttribute("data-myspace-assistant") === "true" &&
+        host.parentElement
+      ) {
+        host.parentElement.removeChild(host);
+      }
+      throw error;
+    }
   }
 
   private setStyleValue(style: CSSStyleDeclaration, property: string, value: string): void {
@@ -779,6 +938,23 @@ export class PanelInjector {
       section.setAttribute("role", "complementary");
       section.setAttribute("aria-label", "MySpace Assistant panel");
 
+      const closeButton = document.createElement("button");
+      closeButton.className = "panel-close";
+      closeButton.type = "button";
+      closeButton.setAttribute("aria-label", "Close MySpace Assistant");
+      closeButton.innerHTML = `
+        <svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+          <line x1="2.5" y1="2.5" x2="9.5" y2="9.5"></line>
+          <line x1="9.5" y1="2.5" x2="2.5" y2="9.5"></line>
+        </svg>
+      `;
+      closeButton.addEventListener("click", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        this.onClose?.(entry.panelId);
+      });
+      section.appendChild(closeButton);
+
       const title = document.createElement("div");
       title.className = "title";
       section.appendChild(title);
@@ -791,19 +967,19 @@ export class PanelInjector {
       source.className = "source";
       section.appendChild(source);
 
-      const resizeHandleTop = document.createElement("button");
-      resizeHandleTop.className = "panel-resize resize-top";
-      resizeHandleTop.type = "button";
-      resizeHandleTop.setAttribute("aria-label", "Resize MySpace Assistant panel from top");
-      section.appendChild(resizeHandleTop);
-      this.attachResizeBehavior(entry, resizeHandleTop, "top");
-
       const resizeHandleBottom = document.createElement("button");
       resizeHandleBottom.className = "panel-resize resize-bottom";
       resizeHandleBottom.type = "button";
-      resizeHandleBottom.setAttribute("aria-label", "Resize MySpace Assistant panel from bottom");
+      resizeHandleBottom.setAttribute("aria-label", "Resize MySpace Assistant panel");
+      resizeHandleBottom.innerHTML = `
+        <svg viewBox="0 0 10 10" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+          <line x1="8.5" y1="2.5" x2="2.5" y2="8.5"></line>
+          <line x1="8.5" y1="5.5" x2="5.5" y2="8.5"></line>
+          <line x1="8.5" y1="8.5" x2="8.5" y2="8.5" stroke-width="2"></line>
+        </svg>
+      `;
       section.appendChild(resizeHandleBottom);
-      this.attachResizeBehavior(entry, resizeHandleBottom, "bottom");
+      this.attachResizeBehavior(entry, resizeHandleBottom);
 
       root.appendChild(section);
 
@@ -813,7 +989,7 @@ export class PanelInjector {
         body,
         source,
         compactLabel: null,
-        resizeHandleTop,
+        closeButton,
         resizeHandleBottom,
       };
     }
@@ -833,7 +1009,7 @@ export class PanelInjector {
       body: null,
       source: null,
       compactLabel: label,
-      resizeHandleTop: null,
+      closeButton: null,
       resizeHandleBottom: null,
     };
   }
@@ -854,7 +1030,6 @@ export class PanelInjector {
     domRefs: PanelDomRefs,
     mode: PanelPlacement["mode"],
     content: AssistContentCard | null,
-    showSourceBadge: boolean,
   ): void {
     if (mode === "compact") {
       if (domRefs.compactLabel && domRefs.compactLabel.textContent !== "MySpace Assist") {
@@ -866,7 +1041,7 @@ export class PanelInjector {
     const title = content?.title ?? "MySpace Assistant";
     const body = content?.body ?? "Whitespace reserved for assistive content.";
     const source =
-      showSourceBadge && content
+      content && (content.source === "remote" || content.source === "api")
         ? `Source: ${content.sourceLabel ?? content.source}`
         : "";
 
@@ -978,7 +1153,6 @@ export class PanelInjector {
   private renderPanels(
     placements: PanelPlacement[],
     content: AssistContentCard | null,
-    showSourceBadge: boolean,
     theme: PanelTheme,
   ): void {
     const activeIds = new Set<string>();
@@ -1029,7 +1203,7 @@ export class PanelInjector {
       this.setStyleValue(hostStyle, "--myspace-panel-text", tokens.textColor);
 
       const domRefs = this.ensurePanelDom(entry, placement.mode);
-      this.renderPanelContent(domRefs, placement.mode, content, showSourceBadge);
+      this.renderPanelContent(domRefs, placement.mode, content);
     }
 
     for (const panelId of [...this.panelHosts.keys()]) {
@@ -1046,7 +1220,6 @@ export class PanelInjector {
       candidates?: WhitespaceCandidate[];
       placements?: PanelPlacement[];
       content?: AssistContentCard | null;
-      showSourceBadge?: boolean;
       theme?: PanelTheme;
     },
   ): void {
@@ -1063,7 +1236,6 @@ export class PanelInjector {
     this.renderPanels(
       placements,
       options?.content ?? null,
-      options?.showSourceBadge ?? true,
       options?.theme ?? "matched",
     );
   }

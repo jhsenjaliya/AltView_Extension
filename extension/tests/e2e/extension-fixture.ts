@@ -1,0 +1,41 @@
+import path from "node:path";
+import {
+  chromium,
+  expect,
+  test as base,
+  type BrowserContext,
+} from "@playwright/test";
+
+const EXTENSION_PATH = path.resolve(process.cwd(), "dist");
+
+export const test = base.extend<{
+  context: BrowserContext;
+  extensionId: string;
+}>({
+  context: async ({}, use) => {
+    const context = await chromium.launchPersistentContext("", {
+      channel: "chromium",
+      headless: true,
+      args: [
+        `--disable-extensions-except=${path.resolve(EXTENSION_PATH)}`,
+        `--load-extension=${path.resolve(EXTENSION_PATH)}`,
+      ],
+    });
+
+    await use(context);
+    await context.close();
+  },
+  extensionId: async ({ context }, use) => {
+    let [serviceWorker] = context.serviceWorkers();
+    if (!serviceWorker) {
+      serviceWorker = await context.waitForEvent("serviceworker");
+    }
+    const extensionId = serviceWorker.url().split("/")[2];
+    if (!extensionId) {
+      throw new Error(`Unable to resolve extension id from ${serviceWorker.url()}`);
+    }
+    await use(extensionId);
+  },
+});
+
+export { expect };

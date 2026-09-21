@@ -20,6 +20,11 @@ async function buildAll() {
     },
     outdir: dist,
     bundle: true,
+    define: {
+      __MYSPACE_ACCEPTANCE__: JSON.stringify(
+        process.env.MYSPACE_ACCEPTANCE === "1",
+      ),
+    },
     format: "iife",
     target: ["chrome120"],
     sourcemap: true,
@@ -31,6 +36,17 @@ async function buildAll() {
   await cp(path.join(root, "options.html"), path.join(dist, "options.html"));
   await cp(path.join(root, "config.html"), path.join(dist, "config.html"));
   await cp(path.join(root, "assets"), path.join(dist, "assets"), { recursive: true });
+
+  for (const file of [
+    "content.js",
+    "content.js.map",
+    "background.js",
+    "background.js.map",
+    "options.js",
+    "options.js.map",
+  ]) {
+    await cp(path.join(dist, file), path.join(root, file));
+  }
 }
 
 buildAll().catch((err) => {

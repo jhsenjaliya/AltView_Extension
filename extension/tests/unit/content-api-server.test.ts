@@ -6,13 +6,23 @@ function makePayload(
   overrides?: Partial<ContentRequestPayload["preferences"]>,
 ): ContentRequestPayload {
   return {
-    url: "https://example.com/search?q=desk",
-    title: "Desk search",
-    hostname: "example.com",
-    query: "desk",
+    requestId: "request-1",
+    pageContext: {
+      urlClass: "search",
+      domain: "example.com",
+      titleTokens: ["desk", "search"],
+      queryTokens: ["desk"],
+      language: "en",
+    },
+    placement: {
+      mode: "panel",
+      width: 320,
+      height: 180,
+    },
     preferences: {
       fallbackMode: "calendar",
       selectedContentType: "calendar",
+      enabledContentTypes: ["calendar"],
       contentSource: "local",
       remoteEndpoint: "",
       apiAccounts: {
@@ -25,6 +35,7 @@ function makePayload(
         marketAssetId: "bitcoin",
         marketCurrency: "usd",
       },
+      providerRecommendationsEnabled: true,
       ...overrides,
     },
   };
@@ -54,8 +65,16 @@ describe("ContentApiServer", () => {
       vi.fn().mockResolvedValue({
         ok: true,
         json: async () => ({
-          title: "Remote recommendation",
-          body: "Try the top-rated ergonomic desk option.",
+          cards: [
+            {
+              id: "remote-1",
+              type: "remote",
+              source: "remote",
+              title: "Remote recommendation",
+              body: "Try the top-rated ergonomic desk option.",
+              confidence: 0.9,
+            },
+          ],
         }),
       }),
     );
@@ -100,8 +119,16 @@ describe("ContentApiServer", () => {
     const fetchSpy = vi.fn().mockResolvedValue({
       ok: true,
       json: async () => ({
-        title: "Remote recommendation",
-        body: "Single remote fetch for duplicate requests.",
+        cards: [
+          {
+            id: "remote-2",
+            type: "remote",
+            source: "remote",
+            title: "Remote recommendation",
+            body: "Single remote fetch for duplicate requests.",
+            confidence: 0.8,
+          },
+        ],
       }),
     });
     vi.stubGlobal("fetch", fetchSpy);
@@ -143,7 +170,7 @@ describe("ContentApiServer", () => {
     const response = await server.enqueue(
       makePayload({
         selectedContentType: "weather",
-        contentSource: "local",
+        contentSource: "hybrid",
         apiAccounts: {
           weatherLocation: "London",
           openWeatherApiKey: "real-key",
@@ -162,16 +189,35 @@ describe("ContentApiServer", () => {
     expect(response.card.title).toContain("Weather");
   });
 
+  it("never calls fetch when external recommendations are disabled", async () => {
+    const fetchSpy = vi.fn();
+    vi.stubGlobal("fetch", fetchSpy);
+
+    const response = await new ContentApiServer().enqueue(
+      makePayload({
+        selectedContentType: "remote",
+        contentSource: "remote",
+        remoteEndpoint: "https://provider.example/cards",
+        providerRecommendationsEnabled: false,
+      }),
+    );
+
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(response.sourceUsed).toBe("local");
+    expect(response.card.source).toBe("local");
+  });
+
   it("returns a built-in sponsored placeholder when ads are enabled without provider feeds", async () => {
     const server = new ContentApiServer();
     const response = await server.enqueue(
       makePayload({
         selectedContentType: "ads",
+        fallbackMode: "ads",
         contentSource: "local",
       }),
     );
 
     expect(response.sourceUsed).toBe("local");
-    expect(response.card.title).toContain("Sponsored");
+    expect(response.card.title).toContain("Ad slot");
   });
 });

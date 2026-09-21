@@ -4,6 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>MySpace Assistant Config</title>
+    <script src="options.js"></script>
     <style>
       :root {
         color-scheme: light;
@@ -31,9 +32,11 @@
       body {
         margin: 0;
         width: 540px;
-        min-width: 540px;
-        height: 700px;
-        min-height: 700px;
+        min-width: 480px;
+        max-width: 560px;
+        height: 600px;
+        min-height: 600px;
+        max-height: 600px;
       }
 
       body {
@@ -69,6 +72,7 @@
         padding-right: 96px;
         border-bottom: 1px solid var(--line);
         background: linear-gradient(180deg, #ffffff, #f6f9ff);
+        flex-shrink: 0;
       }
 
       .header-right {
@@ -158,6 +162,7 @@
         min-height: 0;
         flex: 1 1 auto;
         overflow-y: auto;
+        overflow-x: hidden;
         display: grid;
         gap: 12px;
       }
@@ -465,12 +470,14 @@
         padding: 12px;
         border-top: 1px solid var(--line);
         background: linear-gradient(180deg, #fbfdff, #f5f9ff);
+        flex-shrink: 0;
       }
 
       .footer-actions {
         display: flex;
         align-items: center;
         gap: 8px;
+        flex-shrink: 0;
       }
 
       .ghost-btn {
@@ -515,10 +522,12 @@
       @media (min-width: 700px) {
         html,
         body {
-          width: 100%;
-          min-width: 100%;
-          height: 100%;
-          min-height: 100%;
+          width: 100% !important;
+          min-width: 100% !important;
+          max-width: none !important;
+          height: 100% !important;
+          min-height: 100% !important;
+          max-height: none !important;
         }
 
         body {
@@ -539,6 +548,14 @@
         .form {
           min-height: auto;
           overflow: visible;
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        *, *::before, *::after {
+          animation: none !important;
+          transition: none !important;
+          scroll-behavior: auto !important;
         }
       }
     </style>
@@ -588,8 +605,7 @@
                 <div>Outside padding Y (per side): <strong id="outsidePaddingYReadout">16px (20%)</strong></div>
               </div>
               <div class="hint">Outer box is the chosen whitespace candidate. Inner box is the panel using one occupancy percentage of that candidate. Padding keeps it away from nearby content.</div>
-              <input id="panelUsageWidthPercent" type="hidden" />
-              <input id="panelUsageHeightPercent" type="hidden" />
+              <input id="panelOccupancyPercent" type="hidden" />
               <input id="whitespacePaddingPercent" type="hidden" />
             </div>
 
@@ -692,6 +708,14 @@
               </div>
             </div>
 
+            <div class="field toggle-field">
+              <div>
+                <label class="label" for="providerRecommendationsEnabled">External recommendations</label>
+                <div class="hint">Allow remote endpoints, API-backed sources, and configured ad feeds. Turn off to guarantee local-only content.</div>
+              </div>
+              <input class="check" id="providerRecommendationsEnabled" type="checkbox" />
+            </div>
+
             <div class="field" id="remoteEndpointGroup">
               <label class="label" for="remoteEndpoint">Remote endpoint URL</label>
               <input class="control" id="remoteEndpoint" type="url" placeholder="https://api.example.com/cards" />
@@ -786,17 +810,18 @@
               </div>
             </div>
 
-            <div class="field toggle-field">
-              <div>
-                <label class="label" for="showSourceBadge">Show content source badge</label>
-                <div class="hint">Indicates whether a card came from local logic or remote endpoint.</div>
-              </div>
-              <input class="check" id="showSourceBadge" type="checkbox" />
-            </div>
           </section>
 
           <section class="section">
             <h2 class="section-title">Site Rules And Dev</h2>
+
+            <div class="field toggle-field">
+              <div>
+                <label class="label" for="siteRestructuringEnabled">Site restructuring (e.g. Google Search AI Overview)</label>
+                <div class="hint">Relocates Google AI Overview to the right rail, clearing conflicting right-side cards and letting primary search results rise to the top.</div>
+              </div>
+              <input class="check" id="siteRestructuringEnabled" type="checkbox" />
+            </div>
 
             <div class="field toggle-field">
               <div>
@@ -821,6 +846,12 @@
               <textarea id="blockedDomains" placeholder="example.com"></textarea>
             </div>
 
+            <div class="field">
+              <label class="label" for="allowedDomains">Allowed domains (one per line)</label>
+              <textarea id="allowedDomains" placeholder="example.com"></textarea>
+              <div class="hint">When non-empty, only matching domains are eligible. Blocked domains always win.</div>
+            </div>
+
             <div class="field toggle-field">
               <div>
                 <label class="label" for="debugShowAllWhitespace">Dev: show all whitespace regions</label>
@@ -840,7 +871,5 @@
         </footer>
       </div>
     </main>
-
-    <script src="options.js"></script>
   </body>
 </html>

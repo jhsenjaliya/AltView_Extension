@@ -1,0 +1,72 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  getUserPreferences,
+  saveUserPreferences,
+} from "../../src/shared/storage";
+
+interface StorageState {
+  myspace_user_preferences?: Record<string, unknown>;
+}
+
+function installStorage(initial: Record<string, unknown>): StorageState {
+  const state: StorageState = {
+    myspace_user_preferences: initial,
+  };
+  const get = vi.fn((key: string, callback: (value: StorageState) => void) => {
+    callback({ [key]: state[key as keyof StorageState] });
+  });
+  const set = vi.fn((value: StorageState, callback: () => void) => {
+    Object.assign(state, value);
+    callback();
+  });
+  vi.stubGlobal("chrome", {
+    runtime: {},
+    storage: {
+      sync: { get, set },
+      local: { get, set },
+    },
+  } as unknown as typeof chrome);
+  return state;
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe("preference storage migration", () => {
+  it("normalizes mirrored legacy usage fields to one rounded occupancy value", async () => {
+    installStorage({
+      panelUsageWidthPercent: 42,
+      panelUsageHeightPercent: 77,
+    });
+
+    const preferences = await getUserPreferences();
+
+    expect(preferences.panelOccupancyPercent).toBe(60);
+    expect(preferences).not.toHaveProperty("panelUsageWidthPercent");
+    expect(preferences).not.toHaveProperty("panelUsageHeightPercent");
+  });
+
+  it("writes only the canonical occupancy field on the next save", async () => {
+    const storage = installStorage({
+      panelUsageWidthPercent: 42,
+      panelUsageHeightPercent: 78,
+      showSourceBadge: false,
+    });
+
+    await saveUserPreferences({ panelTheme: "mist" });
+
+    const written = storage.myspace_user_preferences;
+    expect(written?.panelOccupancyPercent).toBe(60);
+    expect(written).not.toHaveProperty("panelUsageWidthPercent");
+    expect(written).not.toHaveProperty("panelUsageHeightPercent");
+    expect(written).not.toHaveProperty("showSourceBadge");
+  });
+
+  it("normalizes non-HTTPS remote endpoints to blank", async () => {
+    installStorage({ remoteEndpoint: "http://provider.example/cards" });
+
+    expect((await getUserPreferences()).remoteEndpoint).toBe("");
+  });
+});

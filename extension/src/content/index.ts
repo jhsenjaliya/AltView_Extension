@@ -1,6 +1,8 @@
 import { detectWhitespaceCandidates, panelRectIsClear } from "./detector";
+import { extractPageContext } from "./context-extractor";
 import { PanelInjector } from "./injector";
 import { DetectionObservers } from "./observers";
+import { SiteAdapterRegistry } from "./adapters/registry";
 import {
   createPanelRectForCandidate,
   decidePlacement,
@@ -42,21 +44,50 @@ import type {
   WhitespaceCandidate,
 } from "../shared/types";
 
+declare const __MYSPACE_ACCEPTANCE__: boolean;
+
 interface ContentApiMessageResponse {
   ok: boolean;
   response?: ContentResponsePayload;
   error?: string;
 }
 
-const MIN_CYCLE_GAP_MS = 140;
+const MIN_CYCLE_GAP_MS = 100;
 
-function readQueryFromUrl(): string {
-  try {
-    const params = new URLSearchParams(window.location.search);
-    return (params.get("q") ?? params.get("query") ?? "").trim();
-  } catch {
-    return "";
+export function isUnsupportedPageSurface(document: Document): boolean {
+  if (document.fullscreenElement) {
+    return true;
   }
+
+  const view = document.defaultView;
+  const viewportWidth = Math.max(1, view?.innerWidth ?? window.innerWidth);
+  const viewportHeight = Math.max(1, view?.innerHeight ?? window.innerHeight);
+  const viewportArea = viewportWidth * viewportHeight;
+  const surfaces = document.querySelectorAll<HTMLElement>(
+    "canvas, video, iframe, object, embed",
+  );
+
+  return Array.from(surfaces).some((surface) => {
+    const style = view?.getComputedStyle(surface);
+    if (
+      style?.display === "none" ||
+      style?.visibility === "hidden" ||
+      Number.parseFloat(style?.opacity || "1") === 0
+    ) {
+      return false;
+    }
+
+    const rect = surface.getBoundingClientRect();
+    const width = Math.max(
+      0,
+      Math.min(viewportWidth, rect.right) - Math.max(0, rect.left),
+    );
+    const height = Math.max(
+      0,
+      Math.min(viewportHeight, rect.bottom) - Math.max(0, rect.top),
+    );
+    return width * height >= viewportArea * 0.9;
+  });
 }
 
 function toAbsolutePlacement(placement: PanelPlacement): PanelPlacement {
@@ -123,13 +154,28 @@ function isPlacementClearInViewport(placement: PanelPlacement): boolean {
   });
 }
 
-function isLikelySideRailPlacement(placement: PanelPlacement): boolean {
-  const viewportX = placement.panelX - window.scrollX;
-  const nearLeft = viewportX <= 88;
-  const nearRight = viewportX + placement.panelWidth >= window.innerWidth - 88;
-  const tallEnough = placement.panelHeight >= Math.floor(window.innerHeight * 0.72);
+function isPlacementInVisibleViewport(placement: PanelPlacement): boolean {
+  const vpY = placement.panelY - window.scrollY;
+  const vpX = placement.panelX - window.scrollX;
+  return (
+    vpY + placement.panelHeight > 0 &&
+    vpY < window.innerHeight &&
+    vpX + placement.panelWidth > 0 &&
+    vpX < window.innerWidth
+  );
+}
 
-  return tallEnough && (nearLeft || nearRight);
+function isPlacementNearCurrentViewport(placement: PanelPlacement): boolean {
+  const viewportTop = window.scrollY;
+  const viewportBottom = window.scrollY + window.innerHeight;
+  const margin = Math.floor(window.innerHeight * 0.4);
+  const placementTop = placement.panelY;
+  const placementBottom = placement.panelY + placement.panelHeight;
+
+  return (
+    placementBottom >= viewportTop - margin &&
+    placementTop <= viewportBottom + margin
+  );
 }
 
 function buildDecisionFromPreset(preset: DomainPlacementPreset): PlacementDecision | null {
@@ -284,13 +330,13 @@ function deriveContentSource(
   localModes: FallbackMode[],
 ): ContentSourceMode {
   const enabled = new Set<ContentType>(prefs?.enabledContentTypes ?? ["calendar"]);
-  const hasRemote = enabled.has("remote");
+  const hasExternal = [...enabled].some((type) => isAsyncBackedContentType(type));
   const hasLocal = localModes.some((mode) => mode !== "none");
 
-  if (hasRemote && hasLocal) {
+  if (hasExternal && hasLocal) {
     return "hybrid";
   }
-  if (hasRemote) {
+  if (hasExternal) {
     return "remote";
   }
   return "local";
@@ -322,12 +368,19 @@ function rankCandidatesForSide(
   });
 }
 
-class ContentRuntime {
+export class ContentRuntime {
   private prefs: UserPreferences | null = null;
-  private readonly injector = new PanelInjector((payload) => {
-    this.handleManualResize(payload.panelWidth, payload.panelHeight);
-  });
+  private readonly dismissedPlacementIds = new Set<string>();
+  private readonly injector = new PanelInjector(
+    (payload) => {
+      this.handleManualResize(payload.panelWidth, payload.panelHeight);
+    },
+    (panelId) => {
+      this.handleDismissPanel(panelId);
+    },
+  );
   private readonly observers = new DetectionObservers(() => this.requestRunCycle());
+  private readonly adapterRegistry = new SiteAdapterRegistry();
   private started = false;
   private warmupTimers: number[] = [];
   private cycleTimer: number | null = null;
@@ -335,15 +388,28 @@ class ContentRuntime {
   private cycleQueued = false;
   private lastCycleAt = 0;
   private destroyed = false;
-  private stablePrimaryPlacement: PanelPlacement | null = null;
-  private stableAnchorScrollX = 0;
-  private stableAnchorScrollY = 0;
+  private stablePlacements: PanelPlacement[] = [];
+  private anchoredSide: "left" | "right" | "center" = "right";
   private lastRenderedPlacements: PanelPlacement[] = [];
   private pagePanelOverride: PagePanelOverride | null = null;
+  private lastUrl = typeof window !== "undefined" ? window.location.href : "";
+
+  get stablePrimaryPlacement(): PanelPlacement | null {
+    return this.stablePlacements[0] ?? null;
+  }
+
+  set stablePrimaryPlacement(placement: PanelPlacement | null) {
+    if (placement) {
+      this.stablePlacements = [placement];
+    } else {
+      this.stablePlacements = [];
+    }
+  }
 
   private contentCard: AssistContentCard | null = null;
   private contentRequestKey = "";
   private contentRequestInFlight = false;
+  private failureLogged = false;
 
   async start(): Promise<void> {
     if (this.started) {
@@ -357,15 +423,6 @@ class ContentRuntime {
     this.prefs = await getUserPreferences();
     this.pagePanelOverride = await getPagePanelOverride(window.location.href);
     this.started = true;
-
-    if (this.shouldDisable()) {
-      this.renderHidden(this.getDisableReason());
-      return;
-    }
-
-    this.requestRunCycle(true);
-    this.scheduleWarmupReruns();
-    this.observers.start();
 
     if (typeof chrome !== "undefined" && chrome.storage?.onChanged) {
       chrome.storage.onChanged.addListener((changes, areaName) => {
@@ -394,22 +451,72 @@ class ContentRuntime {
         return false;
       });
     }
+
+    if (this.shouldDisable()) {
+      this.renderHidden(this.getDisableReason());
+      return;
+    }
+
+    if (typeof document !== "undefined" && document.readyState === "loading") {
+      document.addEventListener(
+        "DOMContentLoaded",
+        () => {
+          this.requestRunCycle(true);
+        },
+        { once: true },
+      );
+    }
+
+    this.requestRunCycle(true);
+    this.scheduleWarmupReruns();
+    this.observers.start();
+  }
+
+  private hasActiveOrMatchingAdapter(): boolean {
+    if (!this.prefs || !this.prefs.siteRestructuringEnabled) {
+      return false;
+    }
+    try {
+      const url = new URL(window.location.href);
+      const adapter = this.adapterRegistry.findMatchingAdapter(url);
+      if (
+        adapter &&
+        this.adapterRegistry.isAdapterEnabled(
+          adapter,
+          this.prefs,
+          url.hostname,
+        )
+      ) {
+        return true;
+      }
+    } catch {
+      return false;
+    }
+    return false;
   }
 
   private shouldDisable(): boolean {
-    if (!this.prefs || !this.prefs.enabled) {
+    if (!this.prefs) {
       return true;
     }
 
-    return isDomainBlocked(window.location.hostname, this.prefs);
+    if (isDomainBlocked(window.location.hostname, this.prefs)) {
+      return true;
+    }
+
+    if (this.hasActiveOrMatchingAdapter()) {
+      return false;
+    }
+
+    return !this.prefs.enabled;
   }
 
   private getDisableReason(): "BLOCKED_SITE" | "PERMISSION_DISABLED" {
-    if (!this.prefs || !this.prefs.enabled) {
-      return "PERMISSION_DISABLED";
+    if (this.prefs && isDomainBlocked(window.location.hostname, this.prefs)) {
+      return "BLOCKED_SITE";
     }
 
-    return "BLOCKED_SITE";
+    return "PERMISSION_DISABLED";
   }
 
   private async refreshPreferences(): Promise<void> {
@@ -417,15 +524,36 @@ class ContentRuntime {
     this.pagePanelOverride = await getPagePanelOverride(window.location.href);
     this.contentRequestKey = "";
 
+    const activeAdapter = this.adapterRegistry.getActiveAdapter();
+    if (
+      activeAdapter &&
+      (!this.prefs.siteRestructuringEnabled ||
+        !this.adapterRegistry.isAdapterEnabled(
+          activeAdapter,
+          this.prefs,
+          window.location.hostname,
+        ))
+    ) {
+      this.adapterRegistry.restoreActive();
+    }
+
     if (this.shouldDisable()) {
+      this.observers.stop();
+      this.clearWarmupTimers();
+      this.adapterRegistry.restoreActive();
       this.renderHidden(this.getDisableReason());
       return;
     }
 
+    this.observers.start();
+    this.scheduleWarmupReruns();
     this.requestRunCycle(true);
   }
 
-  private renderHidden(reason: "BLOCKED_SITE" | "PERMISSION_DISABLED"): void {
+  private renderHidden(
+    reason: PlacementDecision["reasonCode"],
+    candidates: WhitespaceCandidate[] = [],
+  ): void {
     this.lastRenderedPlacements = [];
     this.injector.render(
       {
@@ -438,8 +566,10 @@ class ContentRuntime {
         reasonCode: reason,
       },
       {
-        showAllWhitespace: false,
-        candidates: [],
+        showAllWhitespace: Boolean(
+          this.prefs?.debugShowAllWhitespace && candidates.length > 0,
+        ),
+        candidates,
         placements: [],
       },
     );
@@ -514,6 +644,38 @@ class ContentRuntime {
     });
   }
 
+  private handleDismissPanel(panelId: string): void {
+    this.dismissedPlacementIds.add(panelId);
+    this.stablePlacements = this.stablePlacements.filter((p) => p.id !== panelId);
+    this.lastRenderedPlacements = this.lastRenderedPlacements.filter((p) => p.id !== panelId);
+
+    if (this.stablePlacements.length === 0) {
+      this.renderHidden("SUCCESS");
+      return;
+    }
+
+    const primary = this.stablePlacements[0];
+    this.ensureContentCard(primary);
+    this.injector.render(
+      {
+        mode: "panel",
+        selectedCandidateId: primary.id,
+        panelX: primary.panelX,
+        panelY: primary.panelY,
+        panelWidth: primary.panelWidth,
+        panelHeight: primary.panelHeight,
+        reasonCode: "SUCCESS",
+      },
+      {
+        showAllWhitespace: this.prefs?.debugShowAllWhitespace,
+        candidates: [],
+        placements: this.stablePlacements,
+        content: this.contentCard,
+        theme: this.prefs?.panelTheme,
+      },
+    );
+  }
+
   private resolveDomainPresetDecision(): PlacementDecision | null {
     if (!this.prefs?.preferDomainPlacementPresets) {
       return null;
@@ -553,104 +715,104 @@ class ContentRuntime {
     );
   }
 
-  private scheduleWarmupReruns(): void {
+  private clearWarmupTimers(): void {
     this.warmupTimers.forEach((timer) => {
       window.clearTimeout(timer);
     });
     this.warmupTimers = [];
+  }
+
+  private scheduleWarmupReruns(): void {
+    this.clearWarmupTimers();
 
     const delays = [450, 1100, 1900];
     for (const delay of delays) {
       const timer = window.setTimeout(() => {
-        try {
-          if (!this.started || this.destroyed || this.shouldDisable()) {
-            return;
-          }
-          this.requestRunCycle();
-        } catch (error) {
-          console.warn("[myspace-assistant] warmup rerun failed", error);
+        if (!this.started || this.destroyed || this.shouldDisable()) {
+          return;
         }
+        this.requestRunCycle();
       }, delay);
       this.warmupTimers.push(timer);
     }
   }
 
-  private contentRequestPayload(): ContentRequestPayload {
+  private contentRequestPayload(
+    primaryPlacement: PanelPlacement,
+  ): ContentRequestPayload {
     const localModes = fallbackModesFromPreferences(this.prefs);
     const enabledTypes = this.prefs?.enabledContentTypes ?? ["calendar"];
     const selectedContentType = selectRotatingContentType(enabledTypes, new Date());
     const fallbackMode =
       selectedContentType === "remote"
-        ? localModes[0] ?? "quote"
+        ? localModes[0] ?? "calendar"
         : (selectedContentType as FallbackMode);
-    const contentSource = deriveContentSource(this.prefs, localModes);
 
     return {
-      url: window.location.href,
-      title: document.title,
-      hostname: window.location.hostname,
-      query: readQueryFromUrl(),
+      requestId:
+        globalThis.crypto?.randomUUID?.() ??
+        `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+      pageContext: extractPageContext(window.location, document),
+      placement: {
+        mode: primaryPlacement.mode,
+        width: Math.round(primaryPlacement.panelWidth),
+        height: Math.round(primaryPlacement.panelHeight),
+      },
       preferences: {
         fallbackMode,
         selectedContentType,
-        contentSource,
+        enabledContentTypes: [...enabledTypes],
+        contentSource: deriveContentSource(this.prefs, localModes),
         remoteEndpoint: this.prefs?.remoteEndpoint ?? "",
         apiAccounts: this.prefs?.apiAccounts ?? DEFAULT_PREFERENCES.apiAccounts,
+        providerRecommendationsEnabled:
+          this.prefs?.providerRecommendationsEnabled ?? false,
       },
     };
   }
 
   private contentKey(payload: ContentRequestPayload): string {
-    const localModes = fallbackModesFromPreferences(this.prefs);
-    const enabledTypes = [...new Set(this.prefs?.enabledContentTypes ?? ["calendar"])].join(",");
-
-    return [
-      payload.url,
-      payload.title,
-      localModes.join(","),
-      enabledTypes,
-      payload.preferences.selectedContentType,
-      payload.preferences.fallbackMode,
-      payload.preferences.contentSource,
-      payload.preferences.remoteEndpoint,
-      payload.preferences.apiAccounts.weatherLocation,
-      payload.preferences.apiAccounts.newsCountryCode,
-      payload.preferences.apiAccounts.marketAssetId,
-      payload.preferences.apiAccounts.marketCurrency,
-    ].join("|");
+    return JSON.stringify({
+      pageContext: payload.pageContext,
+      placement: payload.placement,
+      preferences: payload.preferences,
+    });
   }
 
-  private requestFallbackCard(): AssistContentCard {
-    const payload = this.contentRequestPayload();
+  private requestFallbackCard(
+    payload: ContentRequestPayload,
+  ): AssistContentCard {
     return buildLocalAssistCard({
-      pageTitle: payload.title,
-      query: payload.query,
+      pageTitle:
+        payload.pageContext.titleTokens.join(" ") || payload.pageContext.domain,
+      query: payload.pageContext.queryTokens.join(" "),
       fallbackMode: payload.preferences.fallbackMode,
     });
   }
 
-  private ensureContentCard(): void {
+  private ensureContentCard(primaryPlacement: PanelPlacement): void {
     if (!this.prefs) {
       return;
     }
 
-    const payload = this.contentRequestPayload();
+    const payload = this.contentRequestPayload(primaryPlacement);
     const key = this.contentKey(payload);
 
     if (key === this.contentRequestKey && this.contentCard) {
       return;
     }
-
     if (this.contentRequestInFlight && key === this.contentRequestKey) {
       return;
     }
 
     this.contentRequestKey = key;
     const shouldWaitForAsyncContent =
+      payload.preferences.providerRecommendationsEnabled &&
+      payload.preferences.contentSource !== "local" &&
       isAsyncBackedContentType(payload.preferences.selectedContentType);
-
-    this.contentCard = shouldWaitForAsyncContent ? null : this.requestFallbackCard();
-    const requestKey = key;
+    this.contentCard = shouldWaitForAsyncContent
+      ? null
+      : this.requestFallbackCard(payload);
 
     if (!shouldWaitForAsyncContent) {
       this.contentRequestInFlight = false;
@@ -658,13 +820,13 @@ class ContentRuntime {
     }
 
     if (typeof chrome === "undefined" || !chrome.runtime?.sendMessage) {
-      if (!this.contentCard) {
-        this.contentCard = this.requestFallbackCard();
-      }
+      this.contentCard = this.requestFallbackCard(payload);
+      this.contentRequestInFlight = false;
       return;
     }
 
     this.contentRequestInFlight = true;
+    const requestKey = key;
 
     void chrome.runtime
       .sendMessage({
@@ -677,16 +839,14 @@ class ContentRuntime {
         }
 
         const typed = response as ContentApiMessageResponse | undefined;
-
-        if (!typed?.ok || !typed.response?.card) {
-          return;
-        }
-
-        this.contentCard = typed.response.card;
+        this.contentCard =
+          typed?.ok && typed.response?.card
+            ? typed.response.card
+            : this.requestFallbackCard(payload);
       })
       .catch(() => {
         if (this.contentRequestKey === requestKey) {
-          this.contentCard = this.requestFallbackCard();
+          this.contentCard = this.requestFallbackCard(payload);
         }
       })
       .finally(() => {
@@ -771,6 +931,7 @@ class ContentRuntime {
         FLEX_MIN_PANEL_WIDTH,
         FLEX_MIN_PANEL_HEIGHT,
         sizingModel,
+        snapshot.dominantCard,
       );
 
       if (!rect) {
@@ -821,79 +982,174 @@ class ContentRuntime {
     this.cycleQueued = false;
 
     try {
-      this.ensureContentCard();
+      if (typeof window !== "undefined" && window.location.href !== this.lastUrl) {
+        this.lastUrl = window.location.href;
+        this.adapterRegistry.restoreActive();
+        this.dismissedPlacementIds.clear();
+        this.stablePlacements = [];
+        this.contentCard = null;
+        this.contentRequestKey = "";
+      }
 
-      if (!this.contentCard) {
-        this.lastRenderedPlacements = [];
-        this.injector.render(
-          {
-            mode: "hidden",
-            selectedCandidateId: null,
-            panelX: null,
-            panelY: null,
-            panelWidth: null,
-            panelHeight: null,
-            reasonCode: "NO_SPACE",
-          },
-          {
-            showAllWhitespace: this.prefs.debugShowAllWhitespace,
-            candidates: [],
-            placements: [],
-          },
-        );
+      if (isUnsupportedPageSurface(document)) {
+        this.stablePlacements = [];
+        this.renderHidden("NO_SPACE");
         return;
       }
 
+      // 1. Certified Site Adapter probe and transform (CAP-8, CAP-10)
+      const matchingAdapter = this.adapterRegistry.findMatchingAdapter(
+        new URL(window.location.href),
+      );
+      if (matchingAdapter) {
+        const isEnabled = this.adapterRegistry.isAdapterEnabled(
+          matchingAdapter,
+          this.prefs,
+          window.location.hostname,
+        );
+        if (isEnabled) {
+          const probe = matchingAdapter.probe(document);
+          if (probe.status === "eligible") {
+            if (!matchingAdapter.isTransformed()) {
+              const applied = matchingAdapter.apply(document, probe);
+              if (applied) {
+                this.adapterRegistry.setActiveAdapter(matchingAdapter);
+                this.stablePlacements = [];
+                this.renderHidden("SUCCESS");
+                return;
+              }
+            } else {
+              this.stablePlacements = [];
+              this.renderHidden("SUCCESS");
+              return;
+            }
+          } else {
+            if (matchingAdapter.isTransformed()) {
+              this.adapterRegistry.restoreActive();
+            }
+          }
+        } else {
+          this.adapterRegistry.restoreActive();
+        }
+
+        // On routes explicitly owned by a certified adapter (e.g. Google Search),
+        // do not fall back to generic whitespace panel injection (site-adapters.md).
+        if (matchingAdapter.id === "google-search-ai-overview") {
+          this.stablePlacements = [];
+          this.renderHidden("NO_SPACE");
+          return;
+        }
+      } else {
+        this.adapterRegistry.restoreActive();
+      }
+
+      if (!document.body) {
+        return;
+      }
+
+      if (!this.prefs.enabled) {
+        this.stablePlacements = [];
+        this.renderHidden(this.getDisableReason());
+        return;
+      }
+
+      let decision: PlacementDecision | null = null;
+      let candidates: WhitespaceCandidate[] = [];
+      let stablePlacements: PanelPlacement[] = [];
+
       const presetDecision = this.resolveDomainPresetDecision();
       if (presetDecision) {
-        const presetSnapshot = buildViewportSnapshot();
-        const presetPlacements = this.buildPlacements(
-          presetDecision,
-          presetSnapshot,
-          [],
+        const presetPlacements = this.applyPagePanelOverride(
+          this.buildPlacements(presetDecision, buildViewportSnapshot(), []),
         );
-        const resizedPresetPlacements = this.applyPagePanelOverride(presetPlacements);
-        const stablePlacements = this.resolveStablePlacements(
+        const resolvedPresetPlacements = this.resolveStablePlacements(
           presetDecision,
-          resizedPresetPlacements,
+          presetPlacements,
         );
-        if (stablePlacements.length > 0) {
-          this.lastRenderedPlacements = stablePlacements;
-          this.injector.render(presetDecision, {
-            showAllWhitespace: this.prefs.debugShowAllWhitespace,
-            candidates: [],
-            placements: stablePlacements,
-            content: this.contentCard ?? this.requestFallbackCard(),
-            showSourceBadge: this.prefs.showSourceBadge,
-            theme: this.prefs.panelTheme,
-          });
-          return;
+        if (resolvedPresetPlacements.length > 0) {
+          decision = presetDecision;
+          stablePlacements = resolvedPresetPlacements;
         }
       }
 
-      const result = detectWhitespaceCandidates(this.prefs);
-      const decision = decidePlacement(result.snapshot, result.candidates, this.prefs);
+      if (!decision) {
+        if (!document.body) {
+          return;
+        }
+        if (__MYSPACE_ACCEPTANCE__) {
+          const currentCount = Number(
+            document.documentElement.dataset.myspaceDetectorInvocations ?? "0",
+          );
+          document.documentElement.dataset.myspaceDetectorInvocations = String(
+            currentCount + 1,
+          );
+        }
+        const result = detectWhitespaceCandidates(this.prefs);
+        candidates = result.candidates;
+        decision = decidePlacement(result.snapshot, candidates, this.prefs);
+        const placements = this.applyPagePanelOverride(
+          this.buildPlacements(decision, result.snapshot, candidates),
+        );
+        stablePlacements = this.resolveStablePlacements(decision, placements);
+      }
 
-      const placements = this.buildPlacements(
-        decision,
-        result.snapshot,
-        result.candidates,
+      if (stablePlacements.length === 0) {
+        this.renderHidden("NO_SPACE", candidates);
+        return;
+      }
+
+      const activePlacement =
+        stablePlacements.find((p) => isPlacementInVisibleViewport(p)) ??
+        stablePlacements[0];
+
+      if (!activePlacement || !isPlacementClearInViewport(activePlacement)) {
+        this.stablePlacements = [];
+        this.renderHidden("NO_SPACE", candidates);
+        return;
+      }
+
+      this.ensureContentCard(activePlacement);
+      if (!this.contentCard) {
+        this.renderHidden("NO_SPACE", candidates);
+        return;
+      }
+
+      const finalPlacements = stablePlacements.filter((placement) =>
+        isPlacementClearInViewport(placement),
       );
-      const resizedPlacements = this.applyPagePanelOverride(placements);
 
-      const stablePlacements = this.resolveStablePlacements(decision, resizedPlacements);
-      this.lastRenderedPlacements = stablePlacements;
+      if (finalPlacements.length === 0) {
+        this.renderHidden("NO_SPACE", candidates);
+        return;
+      }
 
+      this.lastRenderedPlacements = finalPlacements;
+      if (decision && decision.mode === "hidden" && finalPlacements.length > 0) {
+        decision = {
+          mode: "panel",
+          selectedCandidateId: activePlacement.id,
+          panelX: activePlacement.panelX,
+          panelY: activePlacement.panelY,
+          panelWidth: activePlacement.panelWidth,
+          panelHeight: activePlacement.panelHeight,
+          reasonCode: "SUCCESS",
+        };
+      }
       this.injector.render(decision, {
         showAllWhitespace: this.prefs.debugShowAllWhitespace,
-        candidates: result.candidates,
-        placements: stablePlacements,
-        content: this.contentCard ?? this.requestFallbackCard(),
-        showSourceBadge: this.prefs.showSourceBadge,
+        candidates,
+        placements: finalPlacements,
+        content: this.contentCard,
         theme: this.prefs.panelTheme,
       });
     } catch (error) {
-      console.warn("[myspace-assistant] detection cycle failed", error);
+      this.lastRenderedPlacements = [];
+      this.stablePlacements = [];
+      this.injector.destroy();
+      if (!this.failureLogged) {
+        console.warn("[myspace-assistant] detection cycle failed", error);
+        this.failureLogged = true;
+      }
     } finally {
       this.cycleRunning = false;
       if (this.cycleQueued && !this.destroyed) {
@@ -904,100 +1160,181 @@ class ContentRuntime {
 
   destroy(): void {
     this.destroyed = true;
-    this.warmupTimers.forEach((timer) => {
-      window.clearTimeout(timer);
-    });
-    this.warmupTimers = [];
+    this.clearWarmupTimers();
     if (this.cycleTimer !== null) {
       window.clearTimeout(this.cycleTimer);
       this.cycleTimer = null;
     }
     this.observers.stop();
     this.injector.destroy();
+    this.adapterRegistry.restoreActive();
+    this.stablePlacements = [];
+    this.dismissedPlacementIds.clear();
   }
 
   private resolveStablePlacements(
     decision: PlacementDecision,
     nextPlacements: PanelPlacement[],
   ): PanelPlacement[] {
-    if (this.stablePrimaryPlacement && !isPlacementClearInViewport(this.stablePrimaryPlacement)) {
-      this.stablePrimaryPlacement = null;
-    }
+    const maxBoxes = Math.max(1, Math.min(5, this.prefs?.maxAssistBoxes ?? 1));
+
+    // 1. Invalidate any existing placements that were dismissed or are currently obstructed
+    this.stablePlacements = this.stablePlacements.filter(
+      (placement) =>
+        !this.dismissedPlacementIds.has(placement.id) &&
+        isPlacementClearInViewport(placement),
+    );
+    nextPlacements = nextPlacements.filter(
+      (placement) => !this.dismissedPlacementIds.has(placement.id),
+    );
 
     if (nextPlacements.length === 0) {
-      this.stablePrimaryPlacement = null;
-      this.stableAnchorScrollX = window.scrollX;
-      this.stableAnchorScrollY = window.scrollY;
-      return nextPlacements;
+      return this.stablePlacements;
     }
 
     if (decision.mode !== "panel") {
-      this.stablePrimaryPlacement = nextPlacements[0] ?? null;
-      this.stableAnchorScrollX = window.scrollX;
-      this.stableAnchorScrollY = window.scrollY;
+      this.stablePlacements = nextPlacements;
       return nextPlacements;
     }
 
     const currentPrimary = nextPlacements[0];
+    if (!currentPrimary) {
+      return this.stablePlacements;
+    }
+
+    // 2. Initialize if we have no existing stable placements
+    if (this.stablePlacements.length === 0) {
+      if (!isPlacementClearInViewport(currentPrimary)) {
+        return [];
+      }
+      this.anchoredSide =
+        currentPrimary.panelX > window.innerWidth * 0.5
+          ? "right"
+          : currentPrimary.panelX + currentPrimary.panelWidth < window.innerWidth * 0.5
+            ? "left"
+            : "center";
+      const initialPlacements = nextPlacements
+        .filter((p) => isPlacementClearInViewport(p))
+        .slice(0, maxBoxes);
+      this.stablePlacements = initialPlacements;
+      return initialPlacements;
+    }
+
+    // 3. Check for existing placements in or near the current viewport
+    const nearPlacements = this.stablePlacements.filter((p) =>
+      isPlacementNearCurrentViewport(p),
+    );
+
+    if (nearPlacements.length > 0) {
+      // Existing placement(s) in this section: adapt size while preserving document panelY
+      const adaptedPlacements: PanelPlacement[] = [];
+
+      for (const existing of this.stablePlacements) {
+        if (!isPlacementNearCurrentViewport(existing)) {
+          adaptedPlacements.push(existing);
+          continue;
+        }
+
+        const existingSide =
+          existing.panelX > window.innerWidth * 0.5
+            ? "right"
+            : existing.panelX + existing.panelWidth < window.innerWidth * 0.5
+              ? "left"
+              : "center";
+
+        const matchingCandidate = nextPlacements.find((candidate) => {
+          const candidateSide =
+            candidate.panelX - window.scrollX > window.innerWidth * 0.5
+              ? "right"
+              : candidate.panelX - window.scrollX + candidate.panelWidth < window.innerWidth * 0.5
+                ? "left"
+                : "center";
+          return candidateSide === existingSide;
+        }) ?? nextPlacements[0];
+
+        if (matchingCandidate) {
+          const adapted: PanelPlacement = {
+            ...existing,
+            panelX: matchingCandidate.panelX,
+            panelWidth: matchingCandidate.panelWidth,
+            panelHeight: matchingCandidate.panelHeight,
+            // panelY stays strictly locked to the initial static document anchor
+            panelY: existing.panelY,
+          };
+
+          if (isPlacementClearInViewport(adapted)) {
+            adaptedPlacements.push(adapted);
+          } else {
+            adaptedPlacements.push(existing);
+          }
+        } else {
+          adaptedPlacements.push(existing);
+        }
+      }
+
+      this.stablePlacements = adaptedPlacements;
+      return this.stablePlacements;
+    }
+
+    // 4. No existing placement near current viewport (User scrolled into a new section!)
     if (!isPlacementClearInViewport(currentPrimary)) {
-      this.stablePrimaryPlacement = null;
-      return [];
+      return this.stablePlacements;
     }
 
-    if (!this.stablePrimaryPlacement) {
-      this.stablePrimaryPlacement = currentPrimary;
-      this.stableAnchorScrollX = window.scrollX;
-      this.stableAnchorScrollY = window.scrollY;
-      return nextPlacements;
+    if (this.stablePlacements.length < maxBoxes) {
+      for (const candidate of nextPlacements) {
+        if (this.stablePlacements.length >= maxBoxes) {
+          break;
+        }
+        if (!isPlacementClearInViewport(candidate)) {
+          continue;
+        }
+        const overlaps = this.stablePlacements.some(
+          (p) => intersectionRatio(p, candidate) >= 0.2,
+        );
+        if (overlaps) {
+          continue;
+        }
+        const hasPrimary = this.stablePlacements.some((p) => p.id === "primary");
+        const id = hasPrimary
+          ? `panel-section-${Math.round(candidate.panelY)}`
+          : "primary";
+        this.stablePlacements.push({
+          ...candidate,
+          id,
+        });
+      }
+      return this.stablePlacements;
     }
 
-    const scrollThresholdX = Math.max(140, Math.floor(window.innerWidth * 0.4));
-    const scrollThresholdY = Math.max(220, Math.floor(window.innerHeight * 0.85));
-    const deltaScrollX = Math.abs(window.scrollX - this.stableAnchorScrollX);
-    const deltaScrollY = Math.abs(window.scrollY - this.stableAnchorScrollY);
+    // 5. At capacity: recycle the furthest off-screen placement
+    const currentMid = window.scrollY + window.innerHeight / 2;
+    let furthestIndex = -1;
+    let maxDistance = 0;
 
-    if (deltaScrollX >= scrollThresholdX || deltaScrollY >= scrollThresholdY) {
-      this.stablePrimaryPlacement = currentPrimary;
-      this.stableAnchorScrollX = window.scrollX;
-      this.stableAnchorScrollY = window.scrollY;
-      return nextPlacements;
+    for (let i = 0; i < this.stablePlacements.length; i++) {
+      const p = this.stablePlacements[i];
+      const dist = Math.abs(p.panelY + p.panelHeight / 2 - currentMid);
+      if (dist > maxDistance) {
+        maxDistance = dist;
+        furthestIndex = i;
+      }
     }
 
-    const overlap = intersectionRatio(this.stablePrimaryPlacement, currentPrimary);
-    const stableArea =
-      this.stablePrimaryPlacement.panelWidth * this.stablePrimaryPlacement.panelHeight;
-    const nextArea = currentPrimary.panelWidth * currentPrimary.panelHeight;
-    const areaDelta = Math.abs(nextArea - stableArea) / Math.max(1, stableArea);
-    const xDelta = Math.abs(currentPrimary.panelX - this.stablePrimaryPlacement.panelX);
-    const yDelta = Math.abs(currentPrimary.panelY - this.stablePrimaryPlacement.panelY);
-    const shouldTrackRail =
-      isLikelySideRailPlacement(currentPrimary) &&
-      isLikelySideRailPlacement(this.stablePrimaryPlacement) &&
-      xDelta < 48 &&
-      areaDelta <= 0.28;
+    const recycleThreshold =
+      maxBoxes === 1
+        ? window.innerHeight * 1.0
+        : window.innerHeight * 1.8;
 
-    if (shouldTrackRail) {
-      this.stablePrimaryPlacement = currentPrimary;
-      return nextPlacements;
+    if (furthestIndex !== -1 && maxDistance >= recycleThreshold) {
+      const recycledId = this.stablePlacements[furthestIndex].id;
+      this.stablePlacements[furthestIndex] = {
+        ...currentPrimary,
+        id: recycledId,
+      };
     }
 
-    const shouldHold =
-      overlap >= 0.58 &&
-      areaDelta <= 0.45 &&
-      xDelta < 120 &&
-      yDelta < 180;
-
-    if (shouldHold) {
-      return [
-        this.stablePrimaryPlacement,
-        ...nextPlacements.slice(1),
-      ];
-    }
-
-    this.stablePrimaryPlacement = currentPrimary;
-    this.stableAnchorScrollX = window.scrollX;
-    this.stableAnchorScrollY = window.scrollY;
-    return nextPlacements;
+    return this.stablePlacements;
   }
 }
 

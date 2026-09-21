@@ -24,25 +24,6 @@ async function syncActionStateFromPreferences(): Promise<void> {
   await updateActionState(Boolean(prefs.enabled));
 }
 
-async function openInlineConfigPopup(): Promise<void> {
-  const actionWithPopup = chrome.action as typeof chrome.action & {
-    openPopup?: () => Promise<void>;
-  };
-
-  if (typeof actionWithPopup.openPopup === "function") {
-    await chrome.action.setPopup({ popup: "config.html" });
-    await actionWithPopup.openPopup();
-    return;
-  }
-
-  await chrome.tabs.create({
-    url: chrome.runtime.getURL("config.html"),
-  });
-}
-
-async function clearActionPopup(): Promise<void> {
-  await chrome.action.setPopup({ popup: "" });
-}
 
 chrome.runtime.onInstalled.addListener(() => {
   console.info("[myspace-assistant] Extension installed.");
@@ -78,18 +59,8 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
   void updateActionState(enabled);
 });
 
-chrome.action.onClicked.addListener(() => {
-  void openInlineConfigPopup();
-});
 
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
-  if (message?.type === "MYSPACE_ASSIST_CONFIG_POPUP_READY") {
-    void clearActionPopup();
-    sendResponse({
-      ok: true,
-    });
-    return false;
-  }
 
   if (message?.type !== "MYSPACE_ASSIST_CONTENT_REQUEST") {
     return false;

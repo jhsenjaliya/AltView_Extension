@@ -1,0 +1,16 @@
+{
+  "name": "myspace",
+  "private": true,
+  "packageManager": "pnpm@12.5.1",
+  "scripts": {
+    "build": "pnpm --filter myspace-whitespace-assistant build",
+    "clean": "pnpm --filter myspace-whitespace-assistant clean",
+    "typecheck": "pnpm --filter myspace-whitespace-assistant typecheck",
+    "test": "pnpm --filter myspace-whitespace-assistant test",
+    "test:unit": "pnpm --filter myspace-whitespace-assistant test:unit",
+    "test:integration": "pnpm --filter myspace-whitespace-assistant test:integration",
+    "test:contract": "pnpm --filter myspace-whitespace-assistant test:contract",
+    "test:e2e": "pnpm --filter myspace-whitespace-assistant test:e2e",
+    "test:acceptance": "pnpm --filter myspace-whitespace-assistant test:acceptance"
+  }
+}
