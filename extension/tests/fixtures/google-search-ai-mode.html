@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Google Search Fixture - AI Mode (udm=50)</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    body {
+      font-family: Arial, sans-serif;
+      background-color: #fff;
+      color: #202124;
+      padding: 20px;
+    }
+    header {
+      padding-bottom: 20px;
+      border-bottom: 1px solid #ebebeb;
+      margin-bottom: 24px;
+    }
+    .search-input {
+      padding: 10px 16px;
+      width: 600px;
+      border: 1px solid #dfe1e5;
+      border-radius: 24px;
+      font-size: 16px;
+    }
+    #rcnt {
+      display: flex;
+      flex-direction: row;
+      align-items: flex-start;
+      max-width: 1200px;
+      gap: 30px;
+    }
+    #center_col {
+      width: 652px;
+      flex-shrink: 0;
+    }
+    /* AI Mode Chat Feed */
+    .ai-chat-feed {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      background: #f8fafd;
+      border: 1px solid #d3e3fd;
+      border-radius: 16px;
+      padding: 20px;
+    }
+    .chat-bubble {
+      padding: 14px 18px;
+      border-radius: 14px;
+      font-size: 14px;
+      line-height: 1.6;
+    }
+    .chat-bubble.user {
+      align-self: flex-end;
+      background: #e3edfc;
+      color: #174ea6;
+      max-width: 80%;
+    }
+    .chat-bubble.ai {
+      align-self: flex-start;
+      background: #ffffff;
+      border: 1px solid #dadce0;
+      color: #3c4043;
+      width: 100%;
+    }
+    .chat-bubble.ai h3 {
+      font-size: 16px;
+      color: #1a73e8;
+      margin-bottom: 8px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .ai-followup-input-container {
+      margin-top: 12px;
+      display: flex;
+      gap: 8px;
+    }
+    .ai-followup-input {
+      flex: 1;
+      padding: 10px 14px;
+      border: 1px solid #dadce0;
+      border-radius: 20px;
+      font-size: 14px;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <input type="text" class="search-input" value="what about cellular respiration" aria-label="Search">
+  </header>
+
+  <div id="rcnt">
+    <!-- Center Column containing AI Mode Chat Feed -->
+    <div id="center_col">
+      <div id="ai-chat-root" class="ai-chat-feed" data-mode="ai">
+        <!-- Turn 1: Photosynthesis Context -->
+        <div class="chat-bubble user">
+          how does photosynthesis work
+        </div>
+        <div class="chat-bubble ai">
+          <h3><span>✨</span> AI Overview</h3>
+          <p>Photosynthesis is the process by which green plants and some organisms convert sunlight, water, and CO2 into oxygen and chemical energy stored in glucose.</p>
+        </div>
+
+        <!-- Turn 2: Follow-up -->
+        <div class="chat-bubble user">
+          what about cellular respiration
+        </div>
+        <div class="chat-bubble ai" id="latest-ai-turn">
+          <h3><span>✨</span> AI Mode Response</h3>
+          <p>Cellular respiration is the biological counterpart to photosynthesis. While photosynthesis builds glucose, cellular respiration breaks glucose down in the mitochondria to produce ATP energy, releasing water and carbon dioxide as byproducts.</p>
+        </div>
+
+        <!-- In-turn Follow up input -->
+        <div class="ai-followup-input-container">
+          <input type="text" class="ai-followup-input" placeholder="Ask anything" aria-label="Ask anything">
+        </div>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

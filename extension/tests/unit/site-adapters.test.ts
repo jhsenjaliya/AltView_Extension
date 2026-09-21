@@ -1,5 +1,9 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { GoogleSearchAdapter } from "../../src/content/adapters/google-search-adapter";
+import {
+  GoogleSearchAdapter,
+  getCachedSearchState,
+  setCachedSearchState,
+} from "../../src/content/adapters/google-search-adapter";
 import { SiteAdapterRegistry } from "../../src/content/adapters/registry";
 import { DEFAULT_PREFERENCES } from "../../src/shared/constants";
 
@@ -371,5 +375,118 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
     // CenterCol (search results) is styled on the right
     expect(centerCol.style.gridColumn).toBe("14 / -1");
     expect(centerCol.style.gridRow).toBe("1");
+  });
+
+  it("matches AI Mode Google URLs with udm=50", () => {
+    expect(
+      adapter.matches(
+        new URL("https://www.google.com/search?q=what+about+cellular+respiration&udm=50"),
+      ),
+    ).toBe(true);
+    expect(
+      adapter.matches(
+        new URL("http://127.0.0.1:4173/tests/fixtures/google-search-ai-mode.html"),
+      ),
+    ).toBe(true);
+  });
+
+  it("identifies AI Mode via URL and DOM markers", () => {
+    document.body.innerHTML = `
+      <div id="rcnt">
+        <div id="center_col">
+          <div id="ai-chat-root" class="ai-chat-feed" data-mode="ai">
+            <div class="chat-bubble ai">AI Mode response</div>
+          </div>
+        </div>
+      </div>
+    `;
+    expect(adapter.isAiMode(document)).toBe(true);
+  });
+
+  it("caches search results in sessionStorage when standard search is transformed", () => {
+    sessionStorage.clear();
+    const probe = adapter.probe(document);
+    expect(probe.status).toBe("eligible");
+
+    const input = document.createElement("input");
+    input.name = "q";
+    input.value = "photosynthesis";
+    document.body.appendChild(input);
+
+    adapter.apply(document, probe);
+
+    const cached = getCachedSearchState();
+    expect(cached).not.toBeNull();
+    expect(cached?.query).toBe("photosynthesis");
+    expect(cached?.resultsHtml).toContain("Result 1");
+  });
+
+  it("probes eligible on AI Mode page and targets conversational root", () => {
+    document.body.innerHTML = `
+      <div id="rcnt">
+        <div id="center_col">
+          <div id="ai-chat-root" class="ai-chat-feed" data-mode="ai">
+            <div class="chat-bubble ai">AI Mode response</div>
+          </div>
+        </div>
+      </div>
+    `;
+    const probe = adapter.probe(document);
+    expect(probe.status).toBe("eligible");
+    expect(probe.reason).toBe("transformed");
+    expect(probe.target?.id).toBe("ai-chat-root");
+  });
+
+  it("applies 2-column restructuring in AI Mode using cached search results in right rail", () => {
+    setCachedSearchState({
+      query: "how does photosynthesis work",
+      resultsHtml: '<div class="g"><h3>Photosynthesis Overview</h3><p>Solar energy to chemical energy</p></div>',
+      timestamp: Date.now(),
+    });
+
+    document.body.innerHTML = `
+      <header>
+        <input type="text" name="q" value="what about cellular respiration" class="search-input">
+      </header>
+      <div id="rcnt">
+        <div id="center_col">
+          <div id="ai-chat-root" class="ai-chat-feed" data-mode="ai">
+            <div class="chat-bubble user">what about cellular respiration</div>
+            <div class="chat-bubble ai">Cellular respiration breaks down glucose to produce ATP.</div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    const probe = adapter.probe(document);
+    expect(probe.status).toBe("eligible");
+
+    const applied = adapter.apply(document, probe);
+    expect(applied).toBe(true);
+    expect(adapter.isTransformed()).toBe(true);
+
+    const centerCol = document.getElementById("center_col")!;
+    const rhs = document.getElementById("rhs")!;
+    const cachedContainer = document.getElementById("myspace-cached-search")!;
+
+    // Chat container stays on left
+    expect(centerCol.style.gridColumn).toBe("2 / span 12");
+    expect(centerCol.style.maxWidth).toBe("652px");
+
+    // Right rail created and contains cached search results
+    expect(rhs).not.toBeNull();
+    expect(rhs.style.gridColumn).toBe("14 / -1");
+    expect(rhs.contains(cachedContainer)).toBe(true);
+    expect(cachedContainer.innerHTML).toContain("Web Search Results");
+    expect(cachedContainer.innerHTML).toContain("how does photosynthesis work");
+    expect(cachedContainer.innerHTML).toContain("Photosynthesis Overview");
+
+    // Web search follow-up link present
+    expect(cachedContainer.innerHTML).toContain('Search web for "what about cellular respiration"');
+
+    // Clean restoration
+    adapter.restore();
+    expect(adapter.isTransformed()).toBe(false);
+    expect(document.getElementById("myspace-cached-search")).toBeNull();
   });
 });

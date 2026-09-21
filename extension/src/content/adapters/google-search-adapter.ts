@@ -1,6 +1,59 @@
 import type { AdapterProbeResult, SiteAdapter } from "../../shared/types";
 import { TransactionLedger } from "./transaction-ledger";
 
+export interface CachedGoogleSearchState {
+  query: string;
+  resultsHtml: string;
+  timestamp: number;
+}
+
+export const SEARCH_CACHE_KEY = "myspace_google_search_cache";
+
+export function getCachedSearchState(storage: Storage | null = null): CachedGoogleSearchState | null {
+  try {
+    const s =
+      storage ??
+      (typeof window !== "undefined" && window.sessionStorage
+        ? window.sessionStorage
+        : null);
+    if (!s) {
+      return null;
+    }
+    const raw = s.getItem(SEARCH_CACHE_KEY);
+    if (!raw) {
+      return null;
+    }
+    const parsed = JSON.parse(raw) as CachedGoogleSearchState;
+    if (
+      parsed &&
+      typeof parsed.query === "string" &&
+      typeof parsed.resultsHtml === "string"
+    ) {
+      if (Date.now() - parsed.timestamp < 30 * 60 * 1000) {
+        return parsed;
+      }
+    }
+  } catch {}
+  return null;
+}
+
+export function setCachedSearchState(
+  state: CachedGoogleSearchState,
+  storage: Storage | null = null,
+): void {
+  try {
+    const s =
+      storage ??
+      (typeof window !== "undefined" && window.sessionStorage
+        ? window.sessionStorage
+        : null);
+    if (!s) {
+      return;
+    }
+    s.setItem(SEARCH_CACHE_KEY, JSON.stringify(state));
+  } catch {}
+}
+
 export class GoogleSearchAdapter implements SiteAdapter {
   readonly id = "google-search-ai-overview";
   readonly version = 1;
@@ -28,6 +81,44 @@ export class GoogleSearchAdapter implements SiteAdapter {
     return (isGoogle && isSearchPath) || isFixture;
   }
 
+  isAiMode(doc: Document): boolean {
+    const win = doc.defaultView ?? (typeof window !== "undefined" ? window : null);
+    if (win?.location) {
+      try {
+        const u = new URL(win.location.href);
+        if (
+          u.searchParams.get("udm") === "50" ||
+          u.pathname.includes("ai-mode") ||
+          u.searchParams.get("mode") === "ai"
+        ) {
+          return true;
+        }
+      } catch {}
+    }
+    return Boolean(
+      doc.getElementById("ai-chat-root") ||
+        doc.querySelector('[data-mode="ai"]') ||
+        doc.querySelector(".ai-chat-feed"),
+    );
+  }
+
+  findAiModeContainer(doc: Document): HTMLElement | null {
+    const candidates = [
+      doc.getElementById("ai-chat-root"),
+      doc.querySelector<HTMLElement>('[data-mode="ai"]'),
+      doc.querySelector<HTMLElement>(".ai-chat-feed"),
+      doc.querySelector<HTMLElement>(".wU2Ehd"),
+      doc.querySelector<HTMLElement>("#center_col .chat-bubble")?.parentElement as HTMLElement,
+      doc.getElementById("center_col"),
+    ];
+    for (const el of candidates) {
+      if (el && el.isConnected) {
+        return el;
+      }
+    }
+    return null;
+  }
+
   probe(doc: Document): AdapterProbeResult {
     // If transformed previously, check whether currentTarget is still valid and connected
     if (this.transformed && this.currentTarget) {
@@ -38,6 +129,25 @@ export class GoogleSearchAdapter implements SiteAdapter {
       this.transformed = false;
       this.currentTarget = null;
       this.ledger.clear();
+    }
+
+    // 0. AI Mode probe
+    if (this.isAiMode(doc)) {
+      const chatRoot = this.findAiModeContainer(doc);
+      if (!chatRoot) {
+        return { status: "ineligible", reason: "target-missing" };
+      }
+
+      const win = doc.defaultView ?? (typeof window !== "undefined" ? window : null);
+      if (win && typeof win.innerWidth === "number" && win.innerWidth > 0 && win.innerWidth < 1000) {
+        return { status: "ineligible", reason: "destination-unsafe" };
+      }
+
+      return {
+        status: "eligible",
+        reason: "transformed",
+        target: chatRoot,
+      };
     }
 
     // 1. Locate the AI Overview container
@@ -97,6 +207,10 @@ export class GoogleSearchAdapter implements SiteAdapter {
     }
 
     try {
+      if (this.isAiMode(doc)) {
+        return this.applyAiMode(doc, target);
+      }
+
       // 1. Find main container (#rcnt) and center column (#center_col)
       const centerCol = doc.getElementById("center_col") ?? target.closest("#center_col");
       const rcnt =
@@ -114,21 +228,15 @@ export class GoogleSearchAdapter implements SiteAdapter {
       // 1. Determine if target (or an ancestor holding SafeSearch + AI Overview) is a direct child of rcnt
       let aiUnit: HTMLElement = target;
       let curr: HTMLElement | null = target;
-      while (curr && curr.parentElement && curr.parentElement !== rcnt && curr.parentElement !== doc.body) {
+      while (curr && curr.parentElement && curr.parentElement !== rcnt) {
         curr = curr.parentElement;
       }
-      if (curr && (curr.parentElement === rcnt || curr.parentElement === doc.body)) {
-        if (curr !== centerCol && curr.id !== "rhs") {
-          aiUnit = curr;
-        }
+      const isDirectRcntChild = Boolean(curr && curr.parentElement === rcnt && curr !== centerCol);
+      if (isDirectRcntChild && curr) {
+        aiUnit = curr;
       }
 
-      const isDirectRcntChild =
-        aiUnit.parentElement === rcnt &&
-        aiUnit !== centerCol &&
-        aiUnit.id !== "rhs";
-
-      // Hide conflicting right-side divs (Knowledge Panels, ads) in #rhs
+      // Hide conflicting right-side divs (Knowledge Panels, ads) in #rhs if present
       const existingRhs = doc.getElementById("rhs");
       if (existingRhs) {
         const children = Array.from(existingRhs.children) as HTMLElement[];
@@ -285,6 +393,10 @@ export class GoogleSearchAdapter implements SiteAdapter {
       // Trigger Google's native "Show more" button if present
       this.triggerShowMore(target);
 
+      // Snapshot search results for AI Mode continuation
+      this.captureAndCacheSearchResults(doc);
+      this.attachFollowUpListeners(doc);
+
       this.transformed = true;
       this.currentTarget = target;
       doc.documentElement.dataset.myspaceAdapterState = "transformed";
@@ -434,12 +546,12 @@ export class GoogleSearchAdapter implements SiteAdapter {
       }
     }
 
-    // Strategy 3: Target Google class names that enclose the AI overview summary
+    // Strategy 3: Dedicated classes / attributes on containers
     const containerSelectors = [
       ".ai-overview-container",
       '[data-attrid="AIOverview"]',
       '[data-component="uni-ai-generated-summary"]',
-      ".kno-ftr",
+      ".hdzaWe",
       ".M8OgIe",
       ".GcKpu",
     ];
@@ -513,9 +625,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
   private deduplicateRoots(roots: HTMLElement[]): HTMLElement[] {
     const deduplicated: HTMLElement[] = [];
     for (const root of roots) {
-      const idx = deduplicated.findIndex(
-        (existing) => existing.contains(root) || root.contains(existing),
-      );
+      const idx = deduplicated.findIndex((item) => item.contains(root) || root.contains(item));
       if (idx === -1) {
         deduplicated.push(root);
       } else {
@@ -548,5 +658,211 @@ export class GoogleSearchAdapter implements SiteAdapter {
         break;
       }
     }
+  }
+
+  private applyAiMode(doc: Document, target: HTMLElement): boolean {
+    const centerCol = doc.getElementById("center_col") ?? target.closest("#center_col") ?? target;
+    const rcnt =
+      doc.getElementById("rcnt") ??
+      centerCol.parentElement ??
+      target.closest("#rcnt") ??
+      doc.body;
+
+    const win = doc.defaultView ?? (typeof window !== "undefined" ? window : null);
+    const isGrid =
+      win && typeof win.getComputedStyle === "function"
+        ? win.getComputedStyle(rcnt)?.display === "grid"
+        : false;
+
+    // 1. Style center column / conversational chat container for left rail
+    this.ledger.recordStyle(centerCol);
+    centerCol.style.setProperty("display", "block", "important");
+    centerCol.style.setProperty("visibility", "visible", "important");
+    centerCol.style.setProperty("opacity", "1", "important");
+    centerCol.style.setProperty("grid-column", "2 / span 12", "important");
+    centerCol.style.setProperty("grid-row", "1", "important");
+    centerCol.style.setProperty("align-self", "start", "important");
+    centerCol.style.setProperty("float", "left", "important");
+    centerCol.style.setProperty("width", isGrid ? "100%" : "652px", "important");
+    centerCol.style.setProperty("max-width", "652px", "important");
+    centerCol.style.setProperty("padding-right", "24px", "important");
+    centerCol.style.setProperty("box-sizing", "border-box", "important");
+    centerCol.style.setProperty("position", "relative", "important");
+    centerCol.style.setProperty("clear", "none", "important");
+
+    // 2. Locate or create right rail (#rhs)
+    let rhs = doc.getElementById("rhs");
+    if (!rhs) {
+      rhs = doc.createElement("div");
+      rhs.id = "rhs";
+      rhs.className = "myspace-ai-rail";
+      this.ledger.recordCreatedElement(rhs);
+      if (centerCol && centerCol.nextSibling) {
+        centerCol.parentElement?.insertBefore(rhs, centerCol.nextSibling);
+      } else if (rcnt) {
+        rcnt.appendChild(rhs);
+      }
+    }
+
+    // Hide conflicting right-side divs (Knowledge Panels, ads) in #rhs
+    const children = Array.from(rhs.children) as HTMLElement[];
+    for (const child of children) {
+      if (!child.classList.contains("myspace-ai-rail") && !child.classList.contains("myspace-cached-search-container")) {
+        this.ledger.recordHiddenElement(child);
+      }
+    }
+
+    const darkAttr =
+      doc.documentElement.getAttribute("data-darkmode") ??
+      doc.body.getAttribute("data-darkmode");
+    const isDark =
+      darkAttr === "true" ||
+      (darkAttr !== "false" && Boolean(win?.matchMedia?.("(prefers-color-scheme: dark)")?.matches));
+    const dividerColor = isDark ? "#3c4043" : "#dadce0";
+
+    this.ledger.recordStyle(rhs);
+    rhs.style.setProperty("display", "block", "important");
+    rhs.style.setProperty("visibility", "visible", "important");
+    rhs.style.setProperty("opacity", "1", "important");
+    rhs.style.setProperty("grid-column", "14 / -1", "important");
+    rhs.style.gridRow = "1";
+    rhs.style.alignSelf = "start";
+    rhs.style.float = "left";
+    rhs.style.marginLeft = isGrid ? "0px" : "36px";
+    rhs.style.width = isGrid ? "100%" : "360px";
+    rhs.style.maxWidth = "652px";
+    rhs.style.setProperty("border-left", `1px solid ${dividerColor}`, "important");
+    rhs.style.setProperty("padding-left", "24px", "important");
+    rhs.style.setProperty("box-sizing", "border-box", "important");
+    rhs.style.position = "relative";
+    rhs.style.clear = "none";
+
+    // 3. Inject cached search results
+    const cached = getCachedSearchState();
+    const cachedContainer = doc.createElement("div");
+    cachedContainer.id = "myspace-cached-search";
+    cachedContainer.className = "myspace-cached-search-container";
+    this.ledger.recordCreatedElement(cachedContainer);
+
+    const currentQueryInput = doc.querySelector<HTMLInputElement | HTMLTextAreaElement>(
+      'input[name="q"], textarea[name="q"], .search-input',
+    );
+    const currentQuery = (currentQueryInput?.value || "").trim();
+
+    if (cached && cached.resultsHtml) {
+      const header = doc.createElement("div");
+      header.className = "myspace-cached-header";
+      header.style.marginBottom = "16px";
+      header.style.paddingBottom = "12px";
+      header.style.borderBottom = `1px solid ${isDark ? "#3c4043" : "#ebebeb"}`;
+      header.innerHTML = `
+        <div style="font-size: 11px; text-transform: uppercase; letter-spacing: 0.6px; color: ${isDark ? "#9aa0a6" : "#70757a"}; font-weight: 600; margin-bottom: 4px;">
+          Web Search Results
+        </div>
+        <div style="font-size: 14px; color: ${isDark ? "#8ab4f8" : "#1a0dab"}; font-weight: 600;">
+          "${this.escapeHtml(cached.query)}"
+        </div>
+      `;
+      cachedContainer.appendChild(header);
+
+      const resultsWrapper = doc.createElement("div");
+      resultsWrapper.className = "myspace-cached-results-body";
+      resultsWrapper.innerHTML = cached.resultsHtml;
+      cachedContainer.appendChild(resultsWrapper);
+
+      if (currentQuery && currentQuery.toLowerCase() !== cached.query.toLowerCase()) {
+        const searchLink = doc.createElement("a");
+        searchLink.href = `https://www.google.com/search?q=${encodeURIComponent(currentQuery)}`;
+        searchLink.target = "_blank";
+        searchLink.rel = "noopener noreferrer";
+        searchLink.className = "myspace-web-search-btn";
+        searchLink.style.display = "inline-flex";
+        searchLink.style.alignItems = "center";
+        searchLink.style.gap = "6px";
+        searchLink.style.marginTop = "16px";
+        searchLink.style.padding = "8px 14px";
+        searchLink.style.fontSize = "13px";
+        searchLink.style.fontWeight = "500";
+        searchLink.style.color = isDark ? "#8ab4f8" : "#1a73e8";
+        searchLink.style.backgroundColor = isDark ? "#303134" : "#f1f3f4";
+        searchLink.style.borderRadius = "16px";
+        searchLink.style.textDecoration = "none";
+        searchLink.innerHTML = `<span>🔍</span> Search web for "${this.escapeHtml(currentQuery)}"`;
+        cachedContainer.appendChild(searchLink);
+      }
+    } else {
+      cachedContainer.innerHTML = `
+        <div style="font-size: 13px; color: ${isDark ? "#9aa0a6" : "#5f6368"}; line-height: 1.5; padding: 16px; background: ${isDark ? "#202124" : "#f8f9fa"}; border-radius: 8px; border: 1px solid ${isDark ? "#3c4043" : "#dadce0"};">
+          <strong>Web Search Companion</strong><br/>
+          Conversational AI active on the left.
+          ${currentQuery ? `<br/><a href="https://www.google.com/search?q=${encodeURIComponent(currentQuery)}" target="_blank" rel="noopener noreferrer" style="color: #1a73e8; display: inline-block; margin-top: 8px;">Open web results for "${this.escapeHtml(currentQuery)}"</a>` : ""}
+        </div>
+      `;
+    }
+
+    rhs.appendChild(cachedContainer);
+    this.attachFollowUpListeners(doc);
+
+    this.transformed = true;
+    this.currentTarget = centerCol;
+    doc.documentElement.dataset.myspaceAdapterState = "transformed";
+    return true;
+  }
+
+  captureAndCacheSearchResults(doc: Document): void {
+    const searchEl = doc.getElementById("search") ?? doc.getElementById("rso");
+    if (!searchEl) {
+      return;
+    }
+
+    const searchInput = doc.querySelector<HTMLInputElement | HTMLTextAreaElement>(
+      'input[name="q"], textarea[name="q"], .search-input',
+    );
+    const win = doc.defaultView ?? (typeof window !== "undefined" ? window : null);
+    let query = searchInput?.value || "";
+    if (!query && win?.location) {
+      try {
+        query = new URL(win.location.href).searchParams.get("q") || "";
+      } catch {}
+    }
+
+    if (query && searchEl.innerHTML.trim().length > 0) {
+      setCachedSearchState({
+        query,
+        resultsHtml: searchEl.innerHTML,
+        timestamp: Date.now(),
+      });
+    }
+  }
+
+  attachFollowUpListeners(doc: Document): void {
+    const inputs = doc.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
+      'input[placeholder*="Ask" i], textarea[placeholder*="Ask" i], [aria-label*="Ask" i], .ai-followup-input',
+    );
+
+    const onEnterOrSubmit = () => {
+      this.captureAndCacheSearchResults(doc);
+    };
+
+    for (const input of Array.from(inputs)) {
+      input.addEventListener("keydown", (e: Event) => {
+        if ((e as KeyboardEvent).key === "Enter") {
+          onEnterOrSubmit();
+        }
+      });
+      const form = input.closest("form");
+      if (form) {
+        form.addEventListener("submit", onEnterOrSubmit);
+      }
+    }
+  }
+
+  private escapeHtml(text: string): string {
+    return text
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#039;");
   }
 }

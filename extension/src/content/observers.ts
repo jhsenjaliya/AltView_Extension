@@ -107,14 +107,17 @@ export class DetectionObservers {
             el.id === "search" ||
             el.id === "rcnt" ||
             el.id === "ai-overview-block" ||
+            el.id === "ai-chat-root" ||
             el.classList?.contains("hdzaWe") ||
             el.classList?.contains("M8OgIe") ||
             el.classList?.contains("GcKpu") ||
             el.classList?.contains("ai-overview-container") ||
+            el.classList?.contains("ai-chat-feed") ||
             el.getAttribute?.("data-attrid") === "AIOverview" ||
+            el.getAttribute?.("data-mode") === "ai" ||
             Boolean(
               el.querySelector?.(
-                '#Odp5De, #ai-overview-block, .ai-overview-container, .hdzaWe, .M8OgIe, .GcKpu, [data-attrid="AIOverview"], [data-attnms], #search',
+                '#Odp5De, #ai-overview-block, #ai-chat-root, .ai-overview-container, .ai-chat-feed, [data-mode="ai"], .hdzaWe, .M8OgIe, .GcKpu, [data-attrid="AIOverview"], [data-attnms], #search',
               ),
             )
           ) {

@@ -253,3 +253,47 @@ test("dynamically activates Google adapter without reload when storage changes f
   await configPage.close();
 });
 
+test("restructures Google Search AI Mode (udm=50): chat stream on left and cached search results on right", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+
+  // 1. Visit standard search page first to seed cache
+  await page.goto(`${FIXTURE_ROOT}/google-search-with-ai-overview.html`);
+  await expect
+    .poll(async () => page.evaluate(() => document.documentElement.dataset.myspaceAdapterState), {
+      timeout: 8000,
+    })
+    .toBe("transformed");
+
+  // 2. Navigate to AI Mode fixture (simulating Google's transition)
+  await page.goto(`${FIXTURE_ROOT}/google-search-ai-mode.html`);
+
+  await expect
+    .poll(async () => page.evaluate(() => document.documentElement.dataset.myspaceAdapterState), {
+      timeout: 8000,
+    })
+    .toBe("transformed");
+
+  // 3. Verify AI Chat feed remains on left in #center_col
+  const aiChatInCenter = page.locator("#center_col #ai-chat-root");
+  await expect(aiChatInCenter).toBeVisible();
+
+  // 4. Verify right rail (#rhs) is created and contains cached search results
+  const cachedSearchInRhs = page.locator("#rhs #myspace-cached-search");
+  await expect(cachedSearchInRhs).toBeVisible();
+  await expect(cachedSearchInRhs).toContainText("Web Search Results");
+  await expect(cachedSearchInRhs).toContainText("how does photosynthesis work");
+
+  // 5. Verify follow-up search link is present
+  const searchWebBtn = cachedSearchInRhs.locator(".myspace-web-search-btn");
+  await expect(searchWebBtn).toBeVisible();
+  await expect(searchWebBtn).toContainText("Search web for");
+
+  // 6. Verify layout coordinates: Chat on left, cached search on right
+  const chatBox = await aiChatInCenter.boundingBox();
+  const cachedBox = await cachedSearchInRhs.boundingBox();
+  expect(chatBox).toBeTruthy();
+  expect(cachedBox).toBeTruthy();
+  if (chatBox && cachedBox) {
+    expect(chatBox.x).toBeLessThan(cachedBox.x);
+  }
+});
