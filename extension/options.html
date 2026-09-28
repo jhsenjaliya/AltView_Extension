@@ -28,6 +28,11 @@
         box-sizing: border-box;
       }
 
+      /* Author display rules (e.g. .field { display: grid }) otherwise beat the hidden attribute. */
+      [hidden] {
+        display: none !important;
+      }
+
       html,
       body {
         margin: 0;

@@ -1,16 +1,28 @@
 import {
+  CARD_STYLE_MIN_CONFIDENCE,
   FLEX_MIN_PANEL_HEIGHT,
   FLEX_MIN_PANEL_WIDTH,
+  HELD_PLACEMENT_MIN_CLEARANCE_PX,
   PANEL_HOST_ID,
   PANEL_ROOT_CLASS,
   SAFE_VIEWPORT_MARGIN,
+  STYLE_MATCH_MIN,
 } from "../shared/constants";
+import {
+  contrastRatio,
+  nonTransparentColor,
+  parseRgbTriplet,
+  relativeLuminance,
+} from "../shared/color";
 import { panelRectIsClear } from "./detector";
+import { isSameSurface } from "./page-style";
 import type {
   AssistContentCard,
+  PageStyleProfile,
   PanelPlacement,
   PanelTheme,
   PlacementDecision,
+  PlacementFit,
   WhitespaceCandidate,
 } from "../shared/types";
 
@@ -49,16 +61,35 @@ interface ThemeTokens {
   textColor: string;
 }
 
+/** Theme colors plus the shape and type the box copies from the page. */
+interface PanelStyleTokens extends ThemeTokens {
+  borderWidth: string;
+  borderStyle: string;
+  radius: string;
+  padding: string;
+  fontFamily: string;
+  fontSize: string;
+  titleSize: string;
+  titleAlign: "start" | "center";
+  bodyAlign: "start" | "center";
+}
+
+const DEFAULT_FONT_STACK = '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+
 function styles(): string {
   return `
     :host {
       all: initial;
     }
 
+    [hidden] {
+      display: none !important;
+    }
+
     .${PANEL_ROOT_CLASS} {
       width: 100%;
       height: 100%;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      font-family: var(--myspace-panel-font, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
       pointer-events: none;
     }
 
@@ -66,16 +97,19 @@ function styles(): string {
       width: 100%;
       height: 100%;
       box-sizing: border-box;
-      border-radius: 10px;
-      border: 1px solid var(--myspace-panel-border, rgba(17, 24, 39, 0.08));
+      border-radius: var(--myspace-panel-radius, 10px);
+      border-width: var(--myspace-panel-border-width, 1px);
+      border-style: var(--myspace-panel-border-style, solid);
+      border-color: var(--myspace-panel-border, rgba(17, 24, 39, 0.08));
       background: var(--myspace-panel-bg, #f7f9fc);
       color: var(--myspace-panel-text, #1f2937);
       box-shadow: var(--myspace-panel-shadow, 0 2px 8px rgba(15, 23, 42, 0.05));
+      font-family: inherit;
       pointer-events: auto;
     }
 
     .panel {
-      padding: 12px;
+      padding: var(--myspace-panel-padding, 12px);
       display: flex;
       flex-direction: column;
       gap: 8px;
@@ -84,17 +118,19 @@ function styles(): string {
     }
 
     .title {
-      font-size: 13px;
+      font-size: var(--myspace-panel-title-size, 13px);
       font-weight: 700;
       color: var(--myspace-panel-title, #111827);
-      text-align: center;
-      padding: 0 18px;
+      text-align: var(--myspace-panel-title-align, center);
+      padding-inline-start: var(--myspace-panel-title-inset, 22px);
+      padding-inline-end: 22px;
     }
 
     .body {
-      font-size: 13px;
+      font-size: var(--myspace-panel-font-size, 13px);
       line-height: 1.4;
       color: var(--myspace-panel-text, #1f2937);
+      text-align: var(--myspace-panel-body-align, start);
       opacity: 0.88;
     }
 
@@ -102,7 +138,7 @@ function styles(): string {
       margin-top: auto;
       font-size: 11px;
       opacity: 0.75;
-      text-align: center;
+      text-align: var(--myspace-panel-title-align, center);
     }
 
     .compact {
@@ -290,14 +326,6 @@ function sanitizePanelId(panelId: string): string {
   return sanitized.slice(0, 64);
 }
 
-function nonTransparentColor(color: string | null | undefined): string | null {
-  const value = (color ?? "").trim();
-  if (!value || value === "transparent" || value === "rgba(0, 0, 0, 0)") {
-    return null;
-  }
-  return value;
-}
-
 function isMySpaceInjectedNode(element: Element | null): boolean {
   if (!element) {
     return false;
@@ -332,56 +360,6 @@ function resolveAncestorBackgroundColor(
     node = node.parentElement;
   }
   return null;
-}
-
-function parseRgbTriplet(color: string): [number, number, number] | null {
-  const rgbMatch = color.match(
-    /rgba?\(\s*(\d{1,3})[\s,]+(\d{1,3})[\s,]+(\d{1,3})(?:[\s,/.]+[\d.]+)?\s*\)/i,
-  );
-  if (rgbMatch) {
-    return [
-      Number.parseInt(rgbMatch[1], 10),
-      Number.parseInt(rgbMatch[2], 10),
-      Number.parseInt(rgbMatch[3], 10),
-    ];
-  }
-
-  const hex = color.trim();
-  if (/^#([a-f0-9]{3}|[a-f0-9]{6})$/i.test(hex)) {
-    const normalized =
-      hex.length === 4
-        ? `#${hex[1]}${hex[1]}${hex[2]}${hex[2]}${hex[3]}${hex[3]}`
-        : hex;
-    return [
-      Number.parseInt(normalized.slice(1, 3), 16),
-      Number.parseInt(normalized.slice(3, 5), 16),
-      Number.parseInt(normalized.slice(5, 7), 16),
-    ];
-  }
-
-  return null;
-}
-
-function srgbChannelToLinear(value: number): number {
-  const normalized = value / 255;
-  if (normalized <= 0.04045) {
-    return normalized / 12.92;
-  }
-  return ((normalized + 0.055) / 1.055) ** 2.4;
-}
-
-function relativeLuminance(color: string): number | null {
-  const rgb = parseRgbTriplet(color);
-  if (!rgb) {
-    return null;
-  }
-
-  const [r, g, b] = rgb;
-  return (
-    0.2126 * srgbChannelToLinear(r) +
-    0.7152 * srgbChannelToLinear(g) +
-    0.0722 * srgbChannelToLinear(b)
-  );
 }
 
 function isDarkColor(color: string): boolean {
@@ -546,6 +524,101 @@ function resolveThemeTokens(
     titleColor: fallbackText,
     textColor: withAlpha(fallbackText, 0.9),
   };
+}
+
+function clampPx(value: number, min: number, max: number): number {
+  return Math.round(Math.max(min, Math.min(max, Number.isFinite(value) ? value : min)));
+}
+
+function readableTextOn(background: string, preferred: string | undefined, fallback: string): string {
+  if (preferred && (contrastRatio(preferred, background) ?? 0) >= 4.5) {
+    return preferred;
+  }
+  return chooseReadableTextColor(background, fallback);
+}
+
+/**
+ * Lets the box copy the page's own card look (corner radius, edge, shadow, inner spacing and,
+ * on the cards' own surface, their fill) and its dominant typography, so it reads as one more
+ * box of the page instead of a foreign widget.
+ */
+function adoptPageStyle(
+  tokens: ThemeTokens,
+  theme: PanelTheme,
+  pageStyle: PageStyleProfile | null | undefined,
+  surfaceBackground: string,
+  pageTextColor: string,
+): PanelStyleTokens {
+  const styled: PanelStyleTokens = {
+    ...tokens,
+    borderWidth: "1px",
+    borderStyle: "solid",
+    radius: "10px",
+    padding: "12px",
+    fontFamily: DEFAULT_FONT_STACK,
+    fontSize: "13px",
+    titleSize: "13px",
+    titleAlign: "center",
+    bodyAlign: "start",
+  };
+  if (!pageStyle) {
+    return styled;
+  }
+
+  const card =
+    pageStyle.card && pageStyle.cardConfidence >= CARD_STYLE_MIN_CONFIDENCE
+      ? pageStyle.card
+      : null;
+  if (card) {
+    styled.radius = `${clampPx(card.radius, 0, 24)}px`;
+    styled.padding = `${clampPx(card.paddingY, 8, 24)}px ${clampPx(card.paddingX, 8, 24)}px`;
+    // On the cards' own surface the box takes their fill and reads as a sibling card.
+    if (theme === "matched" && card.background && isSameSurface(card.surface, surfaceBackground)) {
+      styled.background = card.background;
+    }
+    // Tinted comfort themes keep their own edge color; the page only lends its shape.
+    const pageColors = theme === "matched" || theme === "integrated";
+    if (card.borderWidth > 0) {
+      styled.borderWidth = `${clampPx(card.borderWidth, 1, 3)}px`;
+      styled.borderStyle = card.borderStyle;
+      if (pageColors) {
+        styled.border = card.borderColor;
+      }
+    } else if (card.boxShadow !== "none") {
+      styled.borderWidth = "0px";
+    } else if (
+      pageColors &&
+      card.background &&
+      !isSameSurface(card.background, styled.background)
+    ) {
+      // Flat, borderless cards: outline the box in the cards' own fill color.
+      styled.border = card.background;
+    }
+    styled.shadow = card.boxShadow;
+  }
+
+  const typography = pageStyle.typography;
+  if (typography && pageStyle.typographyConfidence >= STYLE_MATCH_MIN) {
+    const fontSize = clampPx(typography.fontSize, 12, 17);
+    styled.fontFamily = typography.fontFamily;
+    styled.fontSize = `${fontSize}px`;
+    styled.titleSize = `${fontSize + 1}px`;
+    styled.titleAlign = typography.textAlign;
+    styled.bodyAlign = typography.textAlign;
+  }
+
+  const blendsWithPage = theme === "matched" || theme === "integrated";
+  if (styled.background !== tokens.background || (typography && blendsWithPage)) {
+    const text = readableTextOn(
+      styled.background,
+      blendsWithPage ? typography?.color : undefined,
+      pageTextColor,
+    );
+    styled.titleColor = text;
+    styled.textColor = withAlpha(text, 0.94);
+  }
+
+  return styled;
 }
 
 function sampleBackgroundColorAtPoint(
@@ -748,12 +821,15 @@ export class PanelInjector {
         nextTop = Math.max(minTop, nextTop);
 
         if (
-          !panelRectIsClear({
-            x: nextLeft - window.scrollX,
-            y: nextTop - window.scrollY,
-            width,
-            height,
-          })
+          !panelRectIsClear(
+            {
+              x: nextLeft - window.scrollX,
+              y: nextTop - window.scrollY,
+              width,
+              height,
+            },
+            HELD_PLACEMENT_MIN_CLEARANCE_PX,
+          )
         ) {
           return;
         }
@@ -872,12 +948,15 @@ export class PanelInjector {
       nextTop = Math.max(minTop, nextTop);
 
       if (
-        !panelRectIsClear({
-          x: nextLeft - window.scrollX,
-          y: nextTop - window.scrollY,
-          width: nextWidth,
-          height: nextHeight,
-        })
+        !panelRectIsClear(
+          {
+            x: nextLeft - window.scrollX,
+            y: nextTop - window.scrollY,
+            width: nextWidth,
+            height: nextHeight,
+          },
+          HELD_PLACEMENT_MIN_CLEARANCE_PX,
+        )
       ) {
         return;
       }
@@ -1221,6 +1300,9 @@ export class PanelInjector {
     placements: PanelPlacement[],
     content: AssistContentCard | null,
     theme: PanelTheme,
+    pageStyle: PageStyleProfile | null,
+    fit: PlacementFit | undefined,
+    debug: boolean,
   ): void {
     const activeIds = new Set<string>();
     const pageBackground = resolvedPageBackgroundColor();
@@ -1250,11 +1332,12 @@ export class PanelInjector {
         entry.cachedSampleKey = sampleKey;
       }
 
-      const tokens = resolveThemeTokens(
+      const tokens = adoptPageStyle(
+        resolveThemeTokens(theme, pageBackground, pageTextColor, matchedBackground),
         theme,
-        pageBackground,
-        pageTextColor,
+        pageStyle,
         matchedBackground,
+        pageTextColor,
       );
 
       const hostStyle = entry.host.style;
@@ -1268,6 +1351,30 @@ export class PanelInjector {
       this.setStyleValue(hostStyle, "--myspace-panel-shadow", tokens.shadow);
       this.setStyleValue(hostStyle, "--myspace-panel-title", tokens.titleColor);
       this.setStyleValue(hostStyle, "--myspace-panel-text", tokens.textColor);
+      this.setStyleValue(hostStyle, "--myspace-panel-border-width", tokens.borderWidth);
+      this.setStyleValue(hostStyle, "--myspace-panel-border-style", tokens.borderStyle);
+      this.setStyleValue(hostStyle, "--myspace-panel-radius", tokens.radius);
+      this.setStyleValue(hostStyle, "--myspace-panel-padding", tokens.padding);
+      this.setStyleValue(hostStyle, "--myspace-panel-font", tokens.fontFamily);
+      this.setStyleValue(hostStyle, "--myspace-panel-font-size", tokens.fontSize);
+      this.setStyleValue(hostStyle, "--myspace-panel-title-size", tokens.titleSize);
+      this.setStyleValue(hostStyle, "--myspace-panel-title-align", tokens.titleAlign);
+      this.setStyleValue(hostStyle, "--myspace-panel-body-align", tokens.bodyAlign);
+      this.setStyleValue(
+        hostStyle,
+        "--myspace-panel-title-inset",
+        tokens.titleAlign === "center" ? "22px" : "0px",
+      );
+      if (debug && fit && placement.id === "primary") {
+        entry.host.dataset.myspaceFit = [
+          `confidence=${fit.confidence.toFixed(2)}`,
+          `clearance=${Math.round(fit.clearancePx)}/${fit.requiredClearancePx}px`,
+          `surface=${fit.surfaceUniformity.toFixed(2)}`,
+          `style=${fit.styleMatch.toFixed(2)}`,
+        ].join(" ");
+      } else if (entry.host.dataset.myspaceFit) {
+        delete entry.host.dataset.myspaceFit;
+      }
 
       const domRefs = this.ensurePanelDom(entry, placement.mode);
       this.renderPanelContent(domRefs, placement.mode, content);
@@ -1288,6 +1395,8 @@ export class PanelInjector {
       placements?: PanelPlacement[];
       content?: AssistContentCard | null;
       theme?: PanelTheme;
+      pageStyle?: PageStyleProfile | null;
+      fit?: PlacementFit;
     },
   ): void {
     const debugCandidates = options?.candidates ?? [];
@@ -1304,6 +1413,9 @@ export class PanelInjector {
       placements,
       options?.content ?? null,
       options?.theme ?? "matched",
+      options?.pageStyle ?? null,
+      options?.fit,
+      Boolean(options?.showAllWhitespace),
     );
   }
 

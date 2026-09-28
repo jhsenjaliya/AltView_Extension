@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { detectWhitespaceCandidates } from "../../src/content/detector";
 import { DEFAULT_PREFERENCES } from "../../src/shared/constants";
 
@@ -138,5 +138,40 @@ describe("detectWhitespaceCandidates", () => {
     expect(result.snapshot.dominantCard?.width).toBe(360);
     expect(result.snapshot.dominantCard?.height).toBe(202);
     expect(result.snapshot.dominantCard?.count).toBe(4);
+  });
+
+  describe("with text layout", () => {
+    beforeEach(() => {
+      Object.defineProperty(Range.prototype, "getClientRects", {
+        configurable: true,
+        value(this: Range) {
+          const parent = this.startContainer.parentElement as Element;
+          return [parent.getBoundingClientRect()];
+        },
+      });
+    });
+
+    afterEach(() => {
+      delete (Range.prototype as { getClientRects?: unknown }).getClientRects;
+    });
+
+    it("treats a single text line between sample rows as occupied", () => {
+      addMockElement("main", 0, 0, 930, 860, true);
+      // Cell centers sit at y = 21 + 22k, so a line spanning 309..327 falls between rows.
+      const caption = addMockElement("p", 1000, 309, 340, 18, false);
+      caption.textContent = "A caption the grid would otherwise skip";
+
+      const result = detectWhitespaceCandidates(DEFAULT_PREFERENCES);
+      const crossesCaption = result.candidates.filter(
+        (candidate) =>
+          candidate.x < 1340 &&
+          candidate.x + candidate.width > 1000 &&
+          candidate.y < 327 &&
+          candidate.y + candidate.height > 309,
+      );
+
+      expect(result.candidates.some((candidate) => candidate.edgeAffinity === "right")).toBe(true);
+      expect(crossesCaption).toHaveLength(0);
+    });
   });
 });

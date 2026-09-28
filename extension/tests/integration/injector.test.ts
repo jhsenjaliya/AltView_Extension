@@ -1,6 +1,8 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { PanelInjector } from "../../src/content/injector";
 import type {
+  CardStyle,
+  PageStyleProfile,
   PanelPlacement,
   PlacementDecision,
   WhitespaceCandidate,
@@ -296,4 +298,137 @@ describe("PanelInjector", () => {
     injector.destroy();
   });
 
+
+  describe("page style adoption", () => {
+    const placements: PanelPlacement[] = [
+      { id: "primary", mode: "panel", panelX: 800, panelY: 84, panelWidth: 360, panelHeight: 200 },
+    ];
+    const feedCard: CardStyle = {
+      radius: 12,
+      borderWidth: 1,
+      borderStyle: "solid",
+      borderColor: "rgb(226, 232, 240)",
+      boxShadow: "rgba(0, 0, 0, 0.05) 0px 1px 3px 0px",
+      background: "rgb(255, 255, 255)",
+      surface: "rgb(241, 245, 249)",
+      paddingX: 16,
+      paddingY: 16,
+      count: 8,
+    };
+    const typography: PageStyleProfile["typography"] = {
+      fontFamily: "Inter, sans-serif",
+      fontSize: 15,
+      color: "rgb(15, 23, 42)",
+      textAlign: "start",
+    };
+
+    function renderOnSurface(surfaceColor: string, pageStyle: PageStyleProfile): HTMLDivElement {
+      const surface = document.createElement("div");
+      surface.style.backgroundColor = surfaceColor;
+      document.body.appendChild(surface);
+      Object.defineProperty(document, "elementsFromPoint", {
+        configurable: true,
+        value: () => [surface],
+      });
+      const injector = new PanelInjector();
+      injector.render(panelDecision(), { placements, theme: "matched", pageStyle });
+      return document.getElementById("myspace-assist-host") as HTMLDivElement;
+    }
+
+    function tokens(host: HTMLDivElement): Record<string, string> {
+      const read = (name: string) => host.style.getPropertyValue(`--myspace-panel-${name}`);
+      return {
+        bg: read("bg"),
+        radius: read("radius"),
+        borderWidth: read("border-width"),
+        border: read("border"),
+        shadow: read("shadow"),
+        padding: read("padding"),
+        font: read("font"),
+        fontSize: read("font-size"),
+        titleAlign: read("title-align"),
+        bodyAlign: read("body-align"),
+        title: read("title"),
+      };
+    }
+
+    afterEach(() => {
+      delete (document as { elementsFromPoint?: unknown }).elementsFromPoint;
+      document.getElementById("myspace-assist-host")?.remove();
+      document.body.innerHTML = "";
+    });
+
+    it("renders as a sibling card when it sits on the cards' own surface", () => {
+      const host = renderOnSurface("rgb(241, 245, 249)", {
+        card: feedCard,
+        cardConfidence: 1,
+        typography,
+        typographyConfidence: 1,
+      });
+
+      expect(tokens(host)).toEqual({
+        bg: "rgb(255, 255, 255)",
+        radius: "12px",
+        borderWidth: "1px",
+        border: "rgb(226, 232, 240)",
+        shadow: "rgba(0, 0, 0, 0.05) 0px 1px 3px 0px",
+        padding: "16px 16px",
+        font: "Inter, sans-serif",
+        fontSize: "15px",
+        titleAlign: "start",
+        bodyAlign: "start",
+        title: "rgb(15, 23, 42)",
+      });
+    });
+
+    it("keeps the sampled background on a different surface but copies the card shape", () => {
+      const host = renderOnSurface("rgb(250, 250, 250)", {
+        card: feedCard,
+        cardConfidence: 1,
+        typography: null,
+        typographyConfidence: 0,
+      });
+      const applied = tokens(host);
+
+      expect(applied.bg).toContain("250");
+      expect(applied.radius).toBe("12px");
+      expect(applied.border).toBe("rgb(226, 232, 240)");
+      expect(applied.titleAlign).toBe("center");
+      expect(applied.bodyAlign).toBe("start");
+    });
+
+    it("outlines the box in the fill color of flat, borderless page blocks", () => {
+      const host = renderOnSurface("rgb(242, 246, 250)", {
+        card: {
+          ...feedCard,
+          radius: 0,
+          borderWidth: 0,
+          borderStyle: "none",
+          boxShadow: "none",
+          background: "rgb(226, 232, 240)",
+          surface: "rgb(255, 255, 255)",
+        },
+        cardConfidence: 0.7,
+        typography: null,
+        typographyConfidence: 0,
+      });
+      const applied = tokens(host);
+
+      expect(applied.radius).toBe("0px");
+      expect(applied.border).toBe("rgb(226, 232, 240)");
+      expect(applied.shadow).toBe("none");
+    });
+
+    it("ignores a card style it is not confident about", () => {
+      const host = renderOnSurface("rgb(241, 245, 249)", {
+        card: feedCard,
+        cardConfidence: 0.3,
+        typography: null,
+        typographyConfidence: 0,
+      });
+
+      expect(tokens(host).radius).toBe("10px");
+      expect(tokens(host).bg).toContain("241");
+    });
+  });
 });

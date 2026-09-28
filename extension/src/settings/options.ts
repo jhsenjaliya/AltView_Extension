@@ -410,6 +410,35 @@ function setWhitespacePaddingPercent(nextPercent: number): void {
   renderSizePreview();
 }
 
+/**
+ * Follows one pointer drag on a preview handle. Capturing the pointer keeps the release
+ * delivered even when it happens outside the small popup, so a drag can never stay "stuck"
+ * and keep resizing on later mouse moves.
+ */
+function trackDrag(
+  handle: HTMLElement,
+  downEvent: PointerEvent,
+  onMove: (moveEvent: PointerEvent) => void,
+): void {
+  try {
+    handle.setPointerCapture(downEvent.pointerId);
+  } catch {
+    // Synthetic events have no capturable pointer; window listeners still cover them.
+  }
+
+  const onEnd = () => {
+    window.removeEventListener("pointermove", onMove);
+    window.removeEventListener("pointerup", onEnd);
+    window.removeEventListener("pointercancel", onEnd);
+    handle.removeEventListener("lostpointercapture", onEnd);
+  };
+
+  window.addEventListener("pointermove", onMove);
+  window.addEventListener("pointerup", onEnd);
+  window.addEventListener("pointercancel", onEnd);
+  handle.addEventListener("lostpointercapture", onEnd);
+}
+
 function attachPanelCornerDragHandle(): void {
   const handle = byId<HTMLButtonElement>("panelCornerHandle");
 
@@ -431,13 +460,7 @@ function attachPanelCornerDragHandle(): void {
       setPanelUsagePercent(startPercent + deltaPercent);
     };
 
-    const onPointerUp = () => {
-      window.removeEventListener("pointermove", onPointerMove);
-      window.removeEventListener("pointerup", onPointerUp);
-    };
-
-    window.addEventListener("pointermove", onPointerMove);
-    window.addEventListener("pointerup", onPointerUp);
+    trackDrag(handle, event, onPointerMove);
   });
 
   handle.setAttribute("role", "slider");
@@ -494,13 +517,7 @@ function attachWhitespaceCornerDragHandle(): void {
       setWhitespacePaddingPercent((1 - nextScale) * 50);
     };
 
-    const onPointerUp = () => {
-      window.removeEventListener("pointermove", onPointerMove);
-      window.removeEventListener("pointerup", onPointerUp);
-    };
-
-    window.addEventListener("pointermove", onPointerMove);
-    window.addEventListener("pointerup", onPointerUp);
+    trackDrag(handle, event, onPointerMove);
   });
 
   handle.setAttribute("role", "slider");
@@ -769,14 +786,20 @@ async function saveOptions(): Promise<void> {
   );
 
   const remoteEndpointInput = byId<HTMLInputElement>("remoteEndpoint");
-  const remoteEndpoint = remoteEndpointInput.value.trim();
-  if (!isValidRemoteEndpoint(remoteEndpoint)) {
+  const remoteEndpointInputValue = remoteEndpointInput.value.trim();
+  // The endpoint field is hidden unless the Remote tile is on; a stale value there must not
+  // silently block saving everything else.
+  const remoteEnabled = uiState.enabledContentTypes.has("remote");
+  if (remoteEnabled && !isValidRemoteEndpoint(remoteEndpointInputValue)) {
     remoteEndpointInput.setCustomValidity("Use a blank or HTTPS remote endpoint.");
     remoteEndpointInput.reportValidity();
     setStatus("Remote endpoint must use HTTPS");
     return;
   }
   remoteEndpointInput.setCustomValidity("");
+  const remoteEndpoint = isValidRemoteEndpoint(remoteEndpointInputValue)
+    ? remoteEndpointInputValue
+    : "";
 
   await saveUserPreferences({
     enabled,

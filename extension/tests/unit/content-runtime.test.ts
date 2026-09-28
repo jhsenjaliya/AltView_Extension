@@ -238,6 +238,78 @@ describe("ContentRuntime multi-section placement lifecycle", () => {
     runtime.destroy();
   });
 
+  it("keeps a held box only while page content stays outside the held clearance", async () => {
+    installChrome(vi.fn());
+    Object.defineProperty(document, "elementsFromPoint", {
+      configurable: true,
+      value: () => [],
+    });
+    Object.defineProperty(Range.prototype, "getClientRects", {
+      configurable: true,
+      value(this: Range) {
+        return [(this.startContainer.parentElement as Element).getBoundingClientRect()];
+      },
+    });
+    let captionTop = 462;
+    const caption = document.createElement("p");
+    caption.textContent = "Lazy loaded caption";
+    Object.defineProperty(caption, "getBoundingClientRect", {
+      configurable: true,
+      value: () => ({
+        x: 1008,
+        y: captionTop,
+        left: 1008,
+        top: captionTop,
+        width: 360,
+        height: 18,
+        right: 1368,
+        bottom: captionTop + 18,
+        toJSON: () => ({}),
+      }),
+    });
+    document.body.appendChild(caption);
+    Object.defineProperty(window, "scrollY", { configurable: true, value: 0 });
+
+    const { ContentRuntime } = await import("../../src/content/index");
+    const { invalidateContentMap } = await import("../../src/content/content-map");
+    const runtime = new ContentRuntime() as unknown as RuntimeContract & {
+      resolveStablePlacements(
+        decision: { mode: "hidden" } & Record<string, unknown>,
+        next: PanelPlacement[],
+      ): PanelPlacement[];
+    };
+    runtime.prefs = DEFAULT_PREFERENCES;
+    const held: PanelPlacement = {
+      id: "primary",
+      mode: "panel",
+      panelX: 1008,
+      panelY: 90,
+      panelWidth: 360,
+      panelHeight: 360,
+    };
+    const hidden = {
+      mode: "hidden" as const,
+      selectedCandidateId: null,
+      panelX: null,
+      panelY: null,
+      panelWidth: null,
+      panelHeight: null,
+      reasonCode: "NO_SPACE",
+    };
+
+    // The box ends at y=450: a caption 12px below is tolerated, one 4px below is not.
+    runtime.stablePlacements = [held];
+    invalidateContentMap();
+    expect(runtime.resolveStablePlacements(hidden, [])).toHaveLength(1);
+
+    captionTop = 454;
+    invalidateContentMap();
+    expect(runtime.resolveStablePlacements(hidden, [])).toHaveLength(0);
+
+    runtime.destroy();
+    delete (Range.prototype as { getClientRects?: unknown }).getClientRects;
+  });
+
   it("unbinds chrome storage and runtime message listeners when destroy() is called", async () => {
     const sendMessage = vi.fn();
     installChrome(sendMessage);

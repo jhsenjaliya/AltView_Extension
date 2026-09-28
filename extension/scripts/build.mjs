@@ -1,5 +1,5 @@
 import { build } from "esbuild";
-import { cp, mkdir, rm } from "node:fs/promises";
+import { cp, mkdir, readdir, rm } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -8,11 +8,15 @@ const __dirname = path.dirname(__filename);
 const root = path.resolve(__dirname, "..");
 const dist = path.join(root, "dist");
 
+const STATIC_FILES = ["manifest.json", "options.html", "config.html", "assets"];
+
 async function buildAll() {
-  await rm(dist, { recursive: true, force: true });
+  // Chrome loads the unpacked extension straight from dist/, so the folder is updated in
+  // place rather than deleted: removing it under a loaded extension leaves Chrome with a
+  // broken service worker and popup until the extension is reloaded by hand.
   await mkdir(dist, { recursive: true });
 
-  await build({
+  const result = await build({
     entryPoints: {
       content: path.join(root, "src/content/index.ts"),
       background: path.join(root, "src/background/service-worker.ts"),
@@ -28,6 +32,7 @@ async function buildAll() {
     format: "iife",
     target: ["chrome120"],
     sourcemap: true,
+    metafile: true,
     legalComments: "none",
     logLevel: "info",
   });
@@ -36,6 +41,16 @@ async function buildAll() {
   await cp(path.join(root, "options.html"), path.join(dist, "options.html"));
   await cp(path.join(root, "config.html"), path.join(dist, "config.html"));
   await cp(path.join(root, "assets"), path.join(dist, "assets"), { recursive: true });
+
+  const produced = new Set([
+    ...STATIC_FILES,
+    ...Object.keys(result.metafile.outputs).map((output) => path.basename(output)),
+  ]);
+  for (const entry of await readdir(dist)) {
+    if (!produced.has(entry)) {
+      await rm(path.join(dist, entry), { recursive: true, force: true });
+    }
+  }
 
   for (const file of [
     "content.js",

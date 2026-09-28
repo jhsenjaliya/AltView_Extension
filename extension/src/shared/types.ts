@@ -48,6 +48,52 @@ export interface DominantCardSize {
   height: number;
   count: number;
   aspectRatio: number;
+  /** Viewport rects of the cards that formed the dominant size, used to align to the page grid. */
+  members?: Rect[];
+}
+
+/** The shared look of repeated box-like elements (cards) on the page. */
+export interface CardStyle {
+  radius: number;
+  borderWidth: number;
+  borderStyle: string;
+  borderColor: string;
+  boxShadow: string;
+  background: string | null;
+  /** Background of the surface the cards sit on. */
+  surface: string | null;
+  paddingX: number;
+  paddingY: number;
+  count: number;
+}
+
+export interface PageTypography {
+  fontFamily: string;
+  fontSize: number;
+  color: string;
+  textAlign: "start" | "center";
+}
+
+export interface PageStyleProfile {
+  card: CardStyle | null;
+  /** 0..1 confidence that `card` is the page's consistent box style. */
+  cardConfidence: number;
+  typography: PageTypography | null;
+  /** 0..1 evidence that the page's dominant text style is known well enough to copy. */
+  typographyConfidence: number;
+}
+
+/** Why a placement was (or was not) judged a confident, non-intrusive fit. */
+export interface PlacementFit {
+  ok: boolean;
+  /** Weakest-link confidence across clearance, surface, and style match (0..1). */
+  confidence: number;
+  clearancePx: number;
+  requiredClearancePx: number;
+  surfaceUniformity: number;
+  surfaceColor: string | null;
+  styleMatch: number;
+  reason: "ok" | "unverified" | "overlap" | "clearance" | "surface" | "style";
 }
 
 export interface ViewportSnapshot {
@@ -57,6 +103,7 @@ export interface ViewportSnapshot {
   whitespaceRatio: number;
   candidateRects: WhitespaceCandidate[];
   dominantCard?: DominantCardSize | null;
+  pageStyle?: PageStyleProfile | null;
 }
 
 export interface DetectionResult {
@@ -78,6 +125,7 @@ export interface PlacementDecision {
     | "BLOCKED_SITE"
     | "SUCCESS"
     | "PERMISSION_DISABLED";
+  fit?: PlacementFit;
 }
 
 export interface PanelPlacement {

@@ -69,4 +69,17 @@ describe("preference storage migration", () => {
 
     expect((await getUserPreferences()).remoteEndpoint).toBe("");
   });
+
+  it("gives a fresh install the default padding, not one derived from default sizes", async () => {
+    installStorage({});
+
+    expect((await getUserPreferences()).whitespacePaddingPercent).toBe(5);
+  });
+
+  it("still derives padding from sizes saved before the padding setting existed", async () => {
+    installStorage({ panelWidthPx: 300, minWhitespaceWidthPx: 400 });
+
+    expect((await getUserPreferences()).whitespacePaddingPercent).toBe(13);
+  });
 });
+

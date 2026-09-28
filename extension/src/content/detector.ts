@@ -15,6 +15,13 @@ import type {
   UserPreferences,
   WhitespaceCandidate,
 } from "../shared/types";
+import {
+  contentGap,
+  getContentMap,
+  invalidateContentMap,
+  type ContentMap,
+} from "./content-map";
+import { derivePageStyle } from "./page-style";
 
 interface HistogramItem {
   start: number;
@@ -104,7 +111,7 @@ function isVisuallyOccupied(element: Element | null): boolean {
   }
 
   const html = element as HTMLElement;
-  const tag = html.tagName;
+  const tag = html.tagName.toUpperCase();
 
   if (tag === "HTML" || tag === "BODY") {
     return false;
@@ -158,7 +165,7 @@ function isContentObstruction(element: Element | null): boolean {
   }
 
   const html = element as HTMLElement;
-  const tag = html.tagName;
+  const tag = html.tagName.toUpperCase();
 
   if (tag === "HTML" || tag === "BODY") {
     return false;
@@ -181,15 +188,7 @@ function isContentObstruction(element: Element | null): boolean {
     return true;
   }
 
-  if (hasDirectTextContent(html)) {
-    return true;
-  }
-
-  const rect = html.getBoundingClientRect();
-  if (rect.width < 8 || rect.height < 8) {
-    return false;
-  }
-  return false;
+  return hasDirectTextContent(html);
 }
 
 function computeGrid(viewportWidth: number, viewportHeight: number): GridConfig {
@@ -287,6 +286,49 @@ function buildOccupancyGrid(
   const whitespaceRatio = Math.max(0, Math.min(1, (totalCells - occupiedCells) / totalCells));
 
   return { grid, config, whitespaceRatio };
+}
+
+/**
+ * Marks every grid cell that any recorded content box touches. Cell-center hit testing alone
+ * misses content thinner than a cell (a text line, an icon, a divider) and lets candidate edges
+ * reach up to half a cell into content.
+ */
+function rasterizeContent(
+  grid: boolean[][],
+  config: GridConfig,
+  map: ContentMap,
+): number {
+  let occupiedCells = 0;
+  for (const row of grid) {
+    for (const cell of row) {
+      if (cell) {
+        occupiedCells += 1;
+      }
+    }
+  }
+
+  for (const box of map.boxes) {
+    const startCol = Math.max(0, Math.floor((box.x - config.originX) / config.cellSize));
+    const endCol = Math.min(
+      config.cols - 1,
+      Math.ceil((box.x + box.width - config.originX) / config.cellSize) - 1,
+    );
+    const startRow = Math.max(0, Math.floor((box.y - config.originY) / config.cellSize));
+    const endRow = Math.min(
+      config.rows - 1,
+      Math.ceil((box.y + box.height - config.originY) / config.cellSize) - 1,
+    );
+    for (let row = startRow; row <= endRow; row += 1) {
+      for (let col = startCol; col <= endCol; col += 1) {
+        if (!grid[row][col]) {
+          grid[row][col] = true;
+          occupiedCells += 1;
+        }
+      }
+    }
+  }
+
+  return occupiedCells;
 }
 
 function rectId(rect: Rect): string {
@@ -614,6 +656,7 @@ export function detectDominantCardSize(
     totalWidth: number;
     totalHeight: number;
     count: number;
+    members: Rect[];
   }
   const buckets = new Map<string, SizeBucket>();
 
@@ -652,12 +695,15 @@ export function detectDominantCardSize(
 
     let bucket = buckets.get(key);
     if (!bucket) {
-      bucket = { totalWidth: 0, totalHeight: 0, count: 0 };
+      bucket = { totalWidth: 0, totalHeight: 0, count: 0, members: [] };
       buckets.set(key, bucket);
     }
     bucket.totalWidth += rect.width;
     bucket.totalHeight += rect.height;
     bucket.count += 1;
+    if (bucket.members.length < 48) {
+      bucket.members.push({ x: rect.left, y: rect.top, width: rect.width, height: rect.height });
+    }
   }
 
   let dominant: SizeBucket | null = null;
@@ -680,6 +726,7 @@ export function detectDominantCardSize(
     height,
     count: dominant.count,
     aspectRatio: height / Math.max(1, width),
+    members: dominant.members,
   };
 }
 
@@ -689,8 +736,16 @@ export function detectWhitespaceCandidates(
   const viewportWidth = window.innerWidth;
   const viewportHeight = window.innerHeight;
 
-  const { grid, config, whitespaceRatio } = buildOccupancyGrid(viewportWidth, viewportHeight);
-  const raw = extractRectanglesFromGrid(grid, config, viewportWidth, viewportHeight);
+  invalidateContentMap();
+  const contentMap = getContentMap();
+  const { grid, config } = buildOccupancyGrid(viewportWidth, viewportHeight);
+  const occupiedCells = rasterizeContent(grid, config, contentMap);
+  const totalCells = Math.max(1, config.rows * config.cols);
+  const whitespaceRatio = Math.max(0, Math.min(1, (totalCells - occupiedCells) / totalCells));
+  // Without a complete content inventory no region can be proven empty.
+  const raw = contentMap.complete
+    ? extractRectanglesFromGrid(grid, config, viewportWidth, viewportHeight)
+    : [];
 
   const paddingPercent = Math.max(
     PANEL_PADDING_MIN_PERCENT,
@@ -734,6 +789,7 @@ export function detectWhitespaceCandidates(
   );
 
   const dominantCard = detectDominantCardSize(document, viewportWidth, viewportHeight);
+  const pageStyle = derivePageStyle(contentMap);
 
   return {
     snapshot: {
@@ -743,18 +799,60 @@ export function detectWhitespaceCandidates(
       whitespaceRatio,
       candidateRects: candidates,
       dominantCard,
+      pageStyle,
     },
     candidates,
     dominantCard,
   };
 }
 
-export function panelRectIsClear(rect: Rect): boolean {
+function clipToViewport(rect: Rect): Rect {
+  const x = Math.max(0, rect.x);
+  const y = Math.max(0, rect.y);
+  const right = Math.min(window.innerWidth, rect.x + rect.width);
+  const bottom = Math.min(window.innerHeight, rect.y + rect.height);
+  return { x, y, width: Math.max(0, right - x), height: Math.max(0, bottom - y) };
+}
+
+export interface ContentGapReading {
+  /** False when the page could not be fully inventoried, so no gap can be trusted. */
+  verified: boolean;
+  /** -1 when the rect overlaps content; otherwise the gap in px, capped at the search distance. */
+  gapPx: number;
+}
+
+/** Measures how far the visible part of `rect` is from the nearest page content. */
+export function measureContentGap(rect: Rect, searchPx: number): ContentGapReading {
+  if (typeof window === "undefined" || typeof document === "undefined") {
+    return { verified: true, gapPx: searchPx };
+  }
+  const visible = clipToViewport(rect);
+  if (visible.width <= 0 || visible.height <= 0) {
+    return { verified: true, gapPx: searchPx };
+  }
+  const map = getContentMap();
+  if (!map.complete) {
+    return { verified: false, gapPx: -1 };
+  }
+  return { verified: true, gapPx: contentGap(map, visible, searchPx) };
+}
+
+/**
+ * True when the visible part of `rect` overlaps no page content and keeps at least
+ * `clearancePx` from it. Checked against the precise content map first, then confirmed by
+ * hit testing, which also sees overlays the map may not reach.
+ */
+export function panelRectIsClear(rect: Rect, clearancePx = 0): boolean {
   if (
     typeof window === "undefined" ||
     typeof document === "undefined"
   ) {
     return true;
+  }
+
+  const { verified, gapPx } = measureContentGap(rect, clearancePx);
+  if (!verified || gapPx < 0 || gapPx < clearancePx) {
+    return false;
   }
 
   const doc = document as Document & {

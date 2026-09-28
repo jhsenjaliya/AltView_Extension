@@ -10,13 +10,22 @@ import {
   PANEL_PADDING_MIN_PERCENT,
   PANEL_USAGE_MAX_PERCENT,
   PANEL_USAGE_MIN_PERCENT,
+  MIN_CONTENT_CLEARANCE_PX,
   SAFE_VIEWPORT_MARGIN,
+  STYLE_MATCH_MIN,
 } from "../shared/constants";
 import { panelRectIsClear } from "./detector";
+import {
+  evaluatePlacementFit,
+  requiredClearancePx,
+  styleMatchConfidence,
+} from "./placement-fit";
 import type {
   DominantCardSize,
   PanelSidePreference,
   PlacementDecision,
+  PlacementFit,
+  Rect,
   UserPreferences,
   ViewportSnapshot,
   WhitespaceCandidate,
@@ -27,7 +36,16 @@ export interface CandidatePanelRect {
   panelY: number;
   panelWidth: number;
   panelHeight: number;
+  /** Clearance from content this rect was verified against. */
+  clearancePx: number;
+  /** True when the rect takes the page's dominant card shape. */
+  shapeMatched: boolean;
 }
+
+/** Candidate edges this close to the viewport edge border the viewport, not content. */
+const VIEWPORT_EDGE_TOLERANCE_PX = 44;
+/** Best-scoring options whose surface and style are checked before giving up. */
+const MAX_FIT_EVALUATIONS = 8;
 
 export interface PlacementSizingModel {
   usageWidthRatio: number;
@@ -77,6 +95,13 @@ function rankCandidatesByPreference(
 interface ScoredDecision {
   decision: PlacementDecision;
   score: number;
+  clearancePx: number;
+}
+
+interface PanelChoice {
+  decision: PlacementDecision | null;
+  /** True when space existed but no option passed the surface/style fit checks. */
+  lowConfidence: boolean;
 }
 
 const MAX_EXPANSION_POOL_PER_SIDE = 72;
@@ -165,7 +190,7 @@ function chooseBestPanelDecision(
   minPanelWidth: number,
   minPanelHeight: number,
   sizingModel: PlacementSizingModel,
-): PlacementDecision | null {
+): PanelChoice {
   const ranked = rankCandidatesByPreference(candidates, prefs.panelSidePreference);
   const expansionCache = new Map<string, WhitespaceCandidate>();
   const poolByAffinity: Record<WhitespaceCandidate["edgeAffinity"], WhitespaceCandidate[]> = {
@@ -181,7 +206,7 @@ function chooseBestPanelDecision(
     }
   }
 
-  let best: ScoredDecision | null = null;
+  const options: ScoredDecision[] = [];
 
   for (const candidate of ranked) {
     let expandedCandidate = expansionCache.get(candidate.id);
@@ -206,12 +231,7 @@ function chooseBestPanelDecision(
     }
 
     const panelArea = rect.panelWidth * rect.panelHeight;
-    const isDominantMatch = Boolean(
-      snapshot.dominantCard &&
-        rect.panelWidth === snapshot.dominantCard.width &&
-        rect.panelHeight === snapshot.dominantCard.height,
-    );
-    const dominantBonus = isDominantMatch ? 50_000_000 : 0;
+    const dominantBonus = rect.shapeMatched ? 50_000_000 : 0;
     const overlapPenalty = expandedCandidate.overlapRiskScore * panelArea * 2.4;
     const stabilityBonus = expandedCandidate.stabilityScore * panelArea * 0.3;
     const confidenceBonus = expandedCandidate.finalScore * 50_000;
@@ -224,22 +244,43 @@ function chooseBestPanelDecision(
       confidenceBonus -
       overlapPenalty;
 
-    const decision: PlacementDecision = {
-      mode: "panel",
-      selectedCandidateId: candidate.id,
-      panelX: rect.panelX,
-      panelY: rect.panelY,
-      panelWidth: rect.panelWidth,
-      panelHeight: rect.panelHeight,
-      reasonCode: "SUCCESS",
-    };
+    options.push({
+      decision: {
+        mode: "panel",
+        selectedCandidateId: candidate.id,
+        panelX: rect.panelX,
+        panelY: rect.panelY,
+        panelWidth: rect.panelWidth,
+        panelHeight: rect.panelHeight,
+        reasonCode: "SUCCESS",
+      },
+      score,
+      clearancePx: rect.clearancePx,
+    });
+  }
 
-    if (!best || score > best.score) {
-      best = { decision, score };
+  options.sort((a, b) => b.score - a.score);
+  for (const option of options.slice(0, MAX_FIT_EVALUATIONS)) {
+    const fit = evaluatePlacementFit(
+      decisionRect(option.decision),
+      option.clearancePx,
+      snapshot.pageStyle,
+    );
+    if (fit.ok) {
+      return { decision: { ...option.decision, fit }, lowConfidence: false };
     }
   }
 
-  return best?.decision ?? null;
+  return { decision: null, lowConfidence: options.length > 0 };
+}
+
+function decisionRect(decision: PlacementDecision): Rect {
+  return {
+    x: decision.panelX ?? 0,
+    y: decision.panelY ?? 0,
+    width: decision.panelWidth ?? 0,
+    height: decision.panelHeight ?? 0,
+  };
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -272,6 +313,119 @@ export function deriveSizingModel(prefs: UserPreferences): PlacementSizingModel 
   };
 }
 
+interface ShapeSize {
+  width: number;
+  height: number;
+}
+
+/**
+ * Scales a page card shape down (never up) so it fits the usable space and the occupancy
+ * budget while keeping the card's aspect ratio. Null when it would drop below the minimums.
+ */
+function fitShapeToBudget(
+  shape: ShapeSize,
+  usableWidth: number,
+  usableHeight: number,
+  budgetArea: number,
+  minPanelWidth: number,
+  minPanelHeight: number,
+): ShapeSize | null {
+  const area = Math.max(1, shape.width * shape.height);
+  const scale = Math.min(
+    1,
+    Math.sqrt(budgetArea / area),
+    usableWidth / Math.max(1, shape.width),
+    usableHeight / Math.max(1, shape.height),
+  );
+  const width = Math.floor(shape.width * scale);
+  const height = Math.floor(shape.height * scale);
+  if (width < minPanelWidth || height < minPanelHeight) {
+    return null;
+  }
+  return { width, height };
+}
+
+interface GridPosition {
+  x: number;
+  y: number;
+  gutterPx: number;
+}
+
+/**
+ * Positions that continue the page's card grid: the next column after the nearest cards,
+ * separated by the page's own gutter, with the top edge on an existing card row.
+ */
+function cardGridPositions(
+  candidate: Rect,
+  shape: ShapeSize,
+  members: Rect[] | undefined,
+  edgeAffinity: WhitespaceCandidate["edgeAffinity"],
+): GridPosition[] {
+  if (!members || members.length < 2) {
+    return [];
+  }
+
+  let gutterX = Number.POSITIVE_INFINITY;
+  let gutterY = Number.POSITIVE_INFINITY;
+  for (const a of members) {
+    for (const b of members) {
+      if (a === b) {
+        continue;
+      }
+      const verticalOverlap = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y);
+      const horizontalGap = b.x - (a.x + a.width);
+      if (verticalOverlap > Math.min(a.height, b.height) * 0.5 && horizontalGap > 0) {
+        gutterX = Math.min(gutterX, horizontalGap);
+      }
+      const horizontalOverlap = Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x);
+      const verticalGap = b.y - (a.y + a.height);
+      if (horizontalOverlap > Math.min(a.width, b.width) * 0.5 && verticalGap > 0) {
+        gutterY = Math.min(gutterY, verticalGap);
+      }
+    }
+  }
+
+  const gutter = Number.isFinite(gutterX) ? gutterX : gutterY;
+  if (!Number.isFinite(gutter)) {
+    return [];
+  }
+
+  const xs: number[] = [];
+  if (edgeAffinity !== "left") {
+    const nearestRight = Math.max(
+      ...members
+        .map((member) => member.x + member.width)
+        .filter((right) => right <= candidate.x + 1),
+    );
+    if (Number.isFinite(nearestRight)) {
+      xs.push(nearestRight + gutter);
+    }
+  }
+  if (edgeAffinity !== "right") {
+    const nearestLeft = Math.min(
+      ...members
+        .map((member) => member.x)
+        .filter((left) => left >= candidate.x + candidate.width - 1),
+    );
+    if (Number.isFinite(nearestLeft)) {
+      xs.push(nearestLeft - gutter - shape.width);
+    }
+  }
+
+  const rowTops = [...new Set(members.map((member) => Math.round(member.y)))]
+    .filter((top) => top >= candidate.y && top + shape.height <= candidate.y + candidate.height)
+    .sort((a, b) => a - b)
+    .slice(0, 3);
+
+  const positions: GridPosition[] = [];
+  for (const x of xs) {
+    for (const y of rowTops) {
+      positions.push({ x, y, gutterPx: gutter });
+    }
+  }
+  return positions;
+}
+
 export function createPanelRectForCandidate(
   candidate: WhitespaceCandidate,
   snapshot: ViewportSnapshot,
@@ -290,6 +444,17 @@ export function createPanelRectForCandidate(
     0,
     Math.floor(availableHeight * sizingModel.paddingRatio),
   );
+  const clearancePx = requiredClearancePx(candidate, sizingModel.paddingRatio);
+  // Edges that border content (not the viewport) must hold the full clearance.
+  const contentEdgeInset = Math.max(0, clearancePx - PANEL_INNER_MARGIN);
+  const touchesTop = candidate.y <= SAFE_VIEWPORT_MARGIN + VIEWPORT_EDGE_TOLERANCE_PX;
+  const touchesBottom =
+    candidate.y + candidate.height >=
+    snapshot.viewportHeight - SAFE_VIEWPORT_MARGIN - VIEWPORT_EDGE_TOLERANCE_PX;
+  const touchesLeft = candidate.x <= SAFE_VIEWPORT_MARGIN + VIEWPORT_EDGE_TOLERANCE_PX;
+  const touchesRight =
+    candidate.x + candidate.width >=
+    snapshot.viewportWidth - SAFE_VIEWPORT_MARGIN - VIEWPORT_EDGE_TOLERANCE_PX;
   const contentSideGapPx =
     candidate.edgeAffinity === "center"
       ? 0
@@ -301,26 +466,36 @@ export function createPanelRectForCandidate(
           ),
           Math.max(CONTENT_SIDE_BREATHING_SPACE_PX, Math.floor(availableWidth * 0.34)),
         );
-  const topPadding =
+  const withEdgeInset = (padding: number, touchesViewport: boolean): number =>
+    touchesViewport ? padding : Math.max(padding, contentEdgeInset);
+  const topPadding = withEdgeInset(
     candidate.edgeAffinity === "center"
       ? basePaddingY
-      : Math.max(4, Math.floor(basePaddingY * 0.3));
-  const bottomPadding =
+      : Math.max(4, Math.floor(basePaddingY * 0.3)),
+    touchesTop,
+  );
+  const bottomPadding = withEdgeInset(
     candidate.edgeAffinity === "center"
       ? basePaddingY
-      : Math.max(6, Math.floor(basePaddingY * 0.45));
-  const leftPadding =
+      : Math.max(6, Math.floor(basePaddingY * 0.45)),
+    touchesBottom,
+  );
+  const leftPadding = withEdgeInset(
     candidate.edgeAffinity === "right"
       ? Math.max(contentSideGapPx, basePaddingX)
       : candidate.edgeAffinity === "center"
         ? basePaddingX
-        : Math.max(4, Math.floor(basePaddingX * 0.35));
-  const rightPadding =
+        : Math.max(4, Math.floor(basePaddingX * 0.35)),
+    touchesLeft,
+  );
+  const rightPadding = withEdgeInset(
     candidate.edgeAffinity === "left"
       ? Math.max(contentSideGapPx, basePaddingX)
       : candidate.edgeAffinity === "center"
         ? basePaddingX
-        : Math.max(4, Math.floor(basePaddingX * 0.35));
+        : Math.max(4, Math.floor(basePaddingX * 0.35)),
+    touchesRight,
+  );
   const usableWidth = Math.max(0, availableWidth - leftPadding - rightPadding);
   const usableHeight = Math.max(0, availableHeight - topPadding - bottomPadding);
 
@@ -332,73 +507,123 @@ export function createPanelRectForCandidate(
     return null;
   }
 
+  // The configured occupancy is a ceiling on how much of this whitespace the box may take.
+  const occupancyRatio = clamp(
+    sizingModel.usageWidthRatio * sizingModel.usageHeightRatio,
+    PANEL_USAGE_MIN_PERCENT / 100,
+    PANEL_USAGE_MAX_PERCENT / 100,
+  );
+  const budgetArea = Math.floor(availableWidth * availableHeight * occupancyRatio);
+  if (minPanelWidth * minPanelHeight > budgetArea) {
+    return null;
+  }
+
   const baseX = candidate.x + PANEL_INNER_MARGIN;
   const baseY = candidate.y + PANEL_INNER_MARGIN;
+  const availableRect: Rect = {
+    x: baseX,
+    y: baseY,
+    width: availableWidth,
+    height: availableHeight,
+  };
+  const withinAvailable = (x: number, y: number, width: number, height: number): boolean =>
+    x >= availableRect.x - 0.5 &&
+    y >= availableRect.y - 0.5 &&
+    x + width <= availableRect.x + availableRect.width + 0.5 &&
+    y + height <= availableRect.y + availableRect.height + 0.5;
+  const clampToViewport = (x: number, y: number, width: number, height: number) => ({
+    panelX: Math.max(
+      SAFE_VIEWPORT_MARGIN,
+      Math.min(x, snapshot.viewportWidth - width - SAFE_VIEWPORT_MARGIN),
+    ),
+    panelY: Math.max(
+      SAFE_VIEWPORT_MARGIN,
+      Math.min(y, snapshot.viewportHeight - height - SAFE_VIEWPORT_MARGIN),
+    ),
+    panelWidth: width,
+    panelHeight: height,
+  });
 
-  // Prefer dominant card size if detected on the page and it fits cleanly
+  // Prefer the page's dominant card shape, scaled into the space and budget if needed.
   const cardToFit = dominantCard ?? snapshot.dominantCard;
-  const dominantFits = Boolean(
-    cardToFit &&
-      (usableWidth >= cardToFit.width ||
-        availableWidth >= cardToFit.width + 16) &&
-      (usableHeight >= cardToFit.height ||
-        availableHeight >= cardToFit.height + 16),
-  );
-  if (cardToFit && dominantFits) {
-    const targetWidth = cardToFit.width;
-    const targetHeight = cardToFit.height;
+  const cardShape = cardToFit
+    ? fitShapeToBudget(
+        cardToFit,
+        usableWidth,
+        usableHeight,
+        budgetArea,
+        minPanelWidth,
+        minPanelHeight,
+      )
+    : null;
+  if (cardToFit && cardShape) {
+    const { width: targetWidth, height: targetHeight } = cardShape;
+
+    for (const position of cardGridPositions(
+      candidate,
+      cardShape,
+      cardToFit.members,
+      candidate.edgeAffinity,
+    )) {
+      if (!withinAvailable(position.x, position.y, targetWidth, targetHeight)) {
+        continue;
+      }
+      // Joining the card grid keeps the page's own gutter when that is tighter than padding.
+      const gridClearance = Math.max(
+        MIN_CONTENT_CLEARANCE_PX,
+        Math.min(clearancePx, position.gutterPx),
+      );
+      const gridRect = clampToViewport(position.x, position.y, targetWidth, targetHeight);
+      if (
+        panelRectIsClear(
+          {
+            x: gridRect.panelX,
+            y: gridRect.panelY,
+            width: gridRect.panelWidth,
+            height: gridRect.panelHeight,
+          },
+          gridClearance,
+        )
+      ) {
+        return { ...gridRect, clearancePx: gridClearance, shapeMatched: true };
+      }
+    }
 
     let dominantX = baseX + leftPadding;
     if (candidate.edgeAffinity === "right") {
-      dominantX = baseX + Math.max(8, availableWidth - Math.max(8, rightPadding) - targetWidth);
-    } else if (candidate.edgeAffinity === "left") {
-      dominantX = baseX + Math.max(8, leftPadding);
+      dominantX = baseX + availableWidth - rightPadding - targetWidth;
     } else if (candidate.edgeAffinity === "center") {
-      dominantX = baseX + Math.floor((availableWidth - targetWidth) / 2);
+      dominantX = baseX + leftPadding + Math.floor((usableWidth - targetWidth) / 2);
     }
 
-    const dominantY = baseY + topPadding;
-    const dominantRect = {
-      panelX: Math.max(
-        SAFE_VIEWPORT_MARGIN,
-        Math.min(dominantX, snapshot.viewportWidth - targetWidth - SAFE_VIEWPORT_MARGIN),
-      ),
-      panelY: Math.max(
-        SAFE_VIEWPORT_MARGIN,
-        Math.min(dominantY, snapshot.viewportHeight - targetHeight - SAFE_VIEWPORT_MARGIN),
-      ),
-      panelWidth: targetWidth,
-      panelHeight: targetHeight,
-    };
-
+    const dominantRect = clampToViewport(
+      dominantX,
+      baseY + topPadding,
+      targetWidth,
+      targetHeight,
+    );
     if (
-      panelRectIsClear({
-        x: dominantRect.panelX,
-        y: dominantRect.panelY,
-        width: dominantRect.panelWidth,
-        height: dominantRect.panelHeight,
-      })
+      panelRectIsClear(
+        {
+          x: dominantRect.panelX,
+          y: dominantRect.panelY,
+          width: dominantRect.panelWidth,
+          height: dominantRect.panelHeight,
+        },
+        clearancePx,
+      )
     ) {
-      return dominantRect;
+      return { ...dominantRect, clearancePx, shapeMatched: true };
     }
   }
 
-  // Config uses one occupancy percentage of the chosen whitespace candidate.
   // Padding reserves clearance around surrounding content and does not directly
   // redefine the occupancy target.
-  const widthRatioFloor = Math.min(1, minPanelWidth / Math.max(1, usableWidth));
-  const heightRatioFloor = Math.min(1, minPanelHeight / Math.max(1, usableHeight));
-  const occupancyRatio = clamp(
-    sizingModel.usageWidthRatio * sizingModel.usageHeightRatio,
-    Math.pow(PANEL_USAGE_MIN_PERCENT / 100, 2),
-    PANEL_USAGE_MAX_PERCENT / 100,
-  );
   const candidateAspect = usableHeight / Math.max(1, usableWidth);
   const maxUsableArea = usableWidth * usableHeight;
-  const requestedArea = Math.floor(availableWidth * availableHeight * occupancyRatio);
   const targetArea = Math.max(
     minPanelWidth * minPanelHeight,
-    Math.min(requestedArea, maxUsableArea),
+    Math.min(budgetArea, maxUsableArea),
   );
 
   const isSideRail = candidate.edgeAffinity !== "center" && candidateAspect >= 1.55;
@@ -490,7 +715,21 @@ export function createPanelRectForCandidate(
       }
     }
 
-    if (panelWidth <= 0 || panelHeight <= 0) {
+    // Minimum-size floors can push the box past the occupancy ceiling; trim it back.
+    if (panelWidth * panelHeight > budgetArea) {
+      panelHeight = Math.floor(budgetArea / Math.max(1, panelWidth));
+      if (panelHeight < minPanelHeight) {
+        panelHeight = minPanelHeight;
+        panelWidth = Math.floor(budgetArea / minPanelHeight);
+      }
+    }
+
+    if (
+      panelWidth <= 0 ||
+      panelHeight <= 0 ||
+      panelWidth < minPanelWidth ||
+      panelHeight < minPanelHeight
+    ) {
       continue;
     }
 
@@ -508,25 +747,7 @@ export function createPanelRectForCandidate(
       const panelY =
         baseY + topPadding + Math.floor((attemptMaxHeight - panelHeight) * anchorBias);
 
-      const rect = {
-        panelX: Math.max(
-          SAFE_VIEWPORT_MARGIN,
-          Math.min(panelX, snapshot.viewportWidth - panelWidth - SAFE_VIEWPORT_MARGIN),
-        ),
-        panelY: Math.max(
-          SAFE_VIEWPORT_MARGIN,
-          Math.min(panelY, snapshot.viewportHeight - panelHeight - SAFE_VIEWPORT_MARGIN),
-        ),
-        panelWidth,
-        panelHeight,
-      };
-
-      if (
-        rect.panelWidth < minPanelWidth ||
-        rect.panelHeight < minPanelHeight
-      ) {
-        continue;
-      }
+      const rect = clampToViewport(panelX, panelY, panelWidth, panelHeight);
 
       if (
         rect.panelWidth > attemptMaxWidth ||
@@ -536,14 +757,17 @@ export function createPanelRectForCandidate(
       }
 
       if (
-        panelRectIsClear({
-          x: rect.panelX,
-          y: rect.panelY,
-          width: rect.panelWidth,
-          height: rect.panelHeight,
-        })
+        panelRectIsClear(
+          {
+            x: rect.panelX,
+            y: rect.panelY,
+            width: rect.panelWidth,
+            height: rect.panelHeight,
+          },
+          clearancePx,
+        )
       ) {
-        return rect;
+        return { ...rect, clearancePx, shapeMatched: false };
       }
     }
   }
@@ -560,7 +784,17 @@ export function decidePlacement(
     return buildHidden("PERMISSION_DISABLED");
   }
 
+  // With no card style or typography to copy, any box would look foreign on this page.
+  if (
+    snapshot.pageStyle !== undefined &&
+    candidates.length > 0 &&
+    styleMatchConfidence(snapshot.pageStyle) < STYLE_MATCH_MIN
+  ) {
+    return buildHidden("LOW_CONFIDENCE");
+  }
+
   const sizingModel = deriveSizingModel(prefs);
+  let lowConfidence = false;
   const effectiveWidthRatio = Math.max(
     0.2,
     sizingModel.usageWidthRatio,
@@ -588,7 +822,7 @@ export function decidePlacement(
   );
 
   if (strictPanelCandidate.length > 0) {
-    const decision = chooseBestPanelDecision(
+    const choice = chooseBestPanelDecision(
       snapshot,
       strictPanelCandidate,
       candidates,
@@ -597,9 +831,10 @@ export function decidePlacement(
       FLEX_MIN_PANEL_HEIGHT,
       sizingModel,
     );
-    if (decision) {
-      return decision;
+    if (choice.decision) {
+      return choice.decision;
     }
+    lowConfidence ||= choice.lowConfidence;
   }
 
   const flexibleCandidateMinPanelWidth = Math.max(
@@ -628,7 +863,7 @@ export function decidePlacement(
   );
 
   if (flexiblePanelCandidate.length > 0) {
-    const decision = chooseBestPanelDecision(
+    const choice = chooseBestPanelDecision(
       snapshot,
       flexiblePanelCandidate,
       candidates,
@@ -637,9 +872,10 @@ export function decidePlacement(
       flexibleMinHeight,
       sizingModel,
     );
-    if (decision) {
-      return decision;
+    if (choice.decision) {
+      return choice.decision;
     }
+    lowConfidence ||= choice.lowConfidence;
   }
 
   const rankedForCompact = rankCandidatesByPreference(
@@ -651,24 +887,36 @@ export function decidePlacement(
     prefs.panelSidePreference,
   );
 
+  let fitEvaluations = 0;
   for (const compactCandidate of rankedForCompact) {
+    const clearancePx = requiredClearancePx(compactCandidate, sizingModel.paddingRatio);
+    const inset = Math.max(PANEL_INNER_MARGIN, clearancePx);
     const compactX =
       prefs.panelSidePreference === "left"
-        ? compactCandidate.x + PANEL_INNER_MARGIN
+        ? compactCandidate.x + inset
         : compactCandidate.x +
-          Math.max(0, compactCandidate.width - COMPACT_WIDTH - PANEL_INNER_MARGIN);
+          Math.max(0, compactCandidate.width - COMPACT_WIDTH - inset);
     const compactY =
       compactCandidate.y +
-      Math.max(0, compactCandidate.height - COMPACT_HEIGHT - PANEL_INNER_MARGIN);
+      Math.max(0, compactCandidate.height - COMPACT_HEIGHT - inset);
+    const compactRect: Rect = {
+      x: compactX,
+      y: compactY,
+      width: COMPACT_WIDTH,
+      height: COMPACT_HEIGHT,
+    };
 
-    if (
-      !panelRectIsClear({
-        x: compactX,
-        y: compactY,
-        width: COMPACT_WIDTH,
-        height: COMPACT_HEIGHT,
-      })
-    ) {
+    if (!panelRectIsClear(compactRect, clearancePx)) {
+      continue;
+    }
+
+    if (fitEvaluations >= MAX_FIT_EVALUATIONS) {
+      break;
+    }
+    fitEvaluations += 1;
+    const fit: PlacementFit = evaluatePlacementFit(compactRect, clearancePx, snapshot.pageStyle);
+    if (!fit.ok) {
+      lowConfidence = true;
       continue;
     }
 
@@ -680,8 +928,9 @@ export function decidePlacement(
       panelWidth: COMPACT_WIDTH,
       panelHeight: COMPACT_HEIGHT,
       reasonCode: "NO_SPACE",
+      fit,
     };
   }
 
-  return buildHidden("NO_SPACE");
+  return buildHidden(lowConfidence ? "LOW_CONFIDENCE" : "NO_SPACE");
 }

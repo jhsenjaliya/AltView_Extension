@@ -49,6 +49,22 @@ export const FLEX_MIN_PANEL_WIDTH = 180;
 export const FLEX_MIN_PANEL_HEIGHT = 160;
 export const SECOND_PANEL_WHITESPACE_RATIO_THRESHOLD = 0.7;
 
+/** Minimum real gap (px) between a newly placed box and any page content. */
+export const MIN_CONTENT_CLEARANCE_PX = 16;
+/**
+ * A box already on the page stays while it keeps this gap. The difference from
+ * MIN_CONTENT_CLEARANCE_PX is hysteresis, so small layout shifts do not make it flicker.
+ */
+export const HELD_PLACEMENT_MIN_CLEARANCE_PX = 8;
+/** Share of surface samples under a box that must agree for it to blend in. */
+export const SURFACE_UNIFORMITY_MIN = 0.8;
+/** Evidence needed that the box can copy the page's card style or typography. */
+export const STYLE_MATCH_MIN = 0.5;
+/** A card style below this confidence is not copied onto the box. */
+export const CARD_STYLE_MIN_CONFIDENCE = 0.5;
+/** Elements and text nodes the content map may visit before it gives up proving anything clear. */
+export const CONTENT_MAP_NODE_BUDGET = 8000;
+
 export const DETECTION_DEBOUNCE_MS = 100;
 export const SCROLL_REDETECT_STEP_PX = 64;
 

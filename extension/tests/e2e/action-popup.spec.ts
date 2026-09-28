@@ -152,3 +152,56 @@ test("restores a persisted exact-page size override", async ({ page, context, ex
   await expect(panel).toBeVisible();
   await expect.poll(async () => Math.round((await panel.boundingBox())?.height ?? 0)).toBe(targetHeight);
 });
+
+test("resizes the preview with the mouse and ends the drag on release", async ({ context, extensionId }) => {
+  const extensionPage = await context.newPage();
+  await extensionPage.setViewportSize({ width: 540, height: 600 });
+  await extensionPage.goto(`chrome-extension://${extensionId}/config.html`);
+  const occupancy = extensionPage.locator("#panelOccupancyPercent");
+  await expect(occupancy).toHaveValue("50");
+
+  const handle = await extensionPage.locator("#panelCornerHandle").boundingBox();
+  if (!handle) {
+    throw new Error("Expected the occupancy handle to be on screen");
+  }
+  const x = handle.x + handle.width / 2;
+  const y = handle.y + handle.height / 2;
+  await extensionPage.mouse.move(x, y);
+  await extensionPage.mouse.down();
+  await extensionPage.mouse.move(x + 30, y + 20, { steps: 4 });
+  await extensionPage.mouse.up();
+  const afterDrag = Number(await occupancy.inputValue());
+  expect(afterDrag).toBeGreaterThan(50);
+
+  // Moving after release must not keep resizing.
+  await extensionPage.mouse.move(x + 120, y + 90, { steps: 4 });
+  await expect(occupancy).toHaveValue(String(afterDrag));
+});
+
+test("saves settings while a stale endpoint sits in the hidden remote field", async ({ context, extensionId }) => {
+  const extensionPage = await context.newPage();
+  await extensionPage.setViewportSize({ width: 540, height: 600 });
+  await extensionPage.goto(`chrome-extension://${extensionId}/config.html`);
+  await expect(extensionPage.locator("#remoteEndpointGroup")).toBeHidden();
+  await extensionPage.locator("#remoteEndpoint").evaluate((input) => {
+    (input as HTMLInputElement).value = "http://insecure.example/cards";
+  });
+  await extensionPage.click('[data-panel-side="left"]');
+
+  await Promise.all([
+    extensionPage.waitForEvent("close"),
+    extensionPage.click("#saveButton"),
+  ]);
+
+  const reader = await context.newPage();
+  await reader.goto(`chrome-extension://${extensionId}/config.html`);
+  const stored = await reader.evaluate(
+    async () =>
+      (await chrome.storage.sync.get("myspace_user_preferences")).myspace_user_preferences as {
+        panelSidePreference?: string;
+        remoteEndpoint?: string;
+      },
+  );
+  expect(stored.panelSidePreference).toBe("left");
+  expect(stored.remoteEndpoint).toBe("");
+});

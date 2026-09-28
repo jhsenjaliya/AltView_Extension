@@ -1,4 +1,5 @@
 import { detectWhitespaceCandidates, panelRectIsClear } from "./detector";
+import { getContentMap, invalidateContentMap } from "./content-map";
 import { extractPageContext } from "./context-extractor";
 import { PanelInjector } from "./injector";
 import { DetectionObservers } from "./observers";
@@ -8,6 +9,8 @@ import {
   decidePlacement,
   deriveSizingModel,
 } from "./placement-engine";
+import { evaluatePlacementFit } from "./placement-fit";
+import { derivePageStyle } from "./page-style";
 import {
   buildDomainPresetFromPlacement,
   resolveDomainPlacementPreset,
@@ -17,6 +20,8 @@ import {
   DEFAULT_PREFERENCES,
   FLEX_MIN_PANEL_HEIGHT,
   FLEX_MIN_PANEL_WIDTH,
+  HELD_PLACEMENT_MIN_CLEARANCE_PX,
+  MIN_CONTENT_CLEARANCE_PX,
   SAFE_VIEWPORT_MARGIN,
 } from "../shared/constants";
 import { selectRotatingContentType } from "../shared/content-rotation";
@@ -35,10 +40,12 @@ import type {
   ContentResponsePayload,
   DomainPlacementPreset,
   FallbackMode,
+  PageStyleProfile,
   PanelPlacement,
   PanelSidePreference,
   PagePanelOverride,
   PlacementDecision,
+  PlacementFit,
   UserPreferences,
   ViewportSnapshot,
   WhitespaceCandidate,
@@ -145,13 +152,35 @@ function clampViewportPosition(value: number, size: number, viewportSize: number
   );
 }
 
-function isPlacementClearInViewport(placement: PanelPlacement): boolean {
-  return panelRectIsClear({
-    x: placement.panelX - window.scrollX,
-    y: placement.panelY - window.scrollY,
-    width: placement.panelWidth,
-    height: placement.panelHeight,
-  });
+function isPlacementClearInViewport(
+  placement: PanelPlacement,
+  clearancePx = HELD_PLACEMENT_MIN_CLEARANCE_PX,
+): boolean {
+  return panelRectIsClear(
+    {
+      x: placement.panelX - window.scrollX,
+      y: placement.panelY - window.scrollY,
+      width: placement.panelWidth,
+      height: placement.panelHeight,
+    },
+    clearancePx,
+  );
+}
+
+/** The fit verdict only describes the primary box when that box is the one just decided. */
+function fitForRenderedPrimary(
+  decision: PlacementDecision | null,
+  primary: PanelPlacement | undefined,
+): PlacementFit | undefined {
+  if (!decision?.fit || !primary) {
+    return undefined;
+  }
+  const sameRect =
+    Math.round(primary.panelX - window.scrollX) === Math.round(decision.panelX ?? Number.NaN) &&
+    Math.round(primary.panelY - window.scrollY) === Math.round(decision.panelY ?? Number.NaN) &&
+    primary.panelWidth === decision.panelWidth &&
+    primary.panelHeight === decision.panelHeight;
+  return sameRect ? decision.fit : undefined;
 }
 
 function isPlacementInVisibleViewport(placement: PanelPlacement): boolean {
@@ -223,12 +252,15 @@ function buildDecisionFromPreset(preset: DomainPlacementPreset): PlacementDecisi
     );
 
     if (
-      panelRectIsClear({
-        x: panelX,
-        y: panelY,
-        width,
-        height,
-      })
+      panelRectIsClear(
+        {
+          x: panelX,
+          y: panelY,
+          width,
+          height,
+        },
+        HELD_PLACEMENT_MIN_CLEARANCE_PX,
+      )
     ) {
       return {
         mode: "panel",
@@ -392,6 +424,7 @@ export class ContentRuntime {
   private anchoredSide: "left" | "right" | "center" = "right";
   private lastRenderedPlacements: PanelPlacement[] = [];
   private pagePanelOverride: PagePanelOverride | null = null;
+  private pageStyle: PageStyleProfile | null = null;
   private lastUrl = typeof window !== "undefined" ? window.location.href : "";
 
   get stablePrimaryPlacement(): PanelPlacement | null {
@@ -687,6 +720,7 @@ export class ContentRuntime {
         placements: this.stablePlacements,
         content: this.contentCard,
         theme: this.prefs?.panelTheme,
+        pageStyle: this.pageStyle,
       },
     );
   }
@@ -953,6 +987,15 @@ export class ContentRuntime {
         continue;
       }
 
+      const fit = evaluatePlacementFit(
+        { x: rect.panelX, y: rect.panelY, width: rect.panelWidth, height: rect.panelHeight },
+        rect.clearancePx,
+        snapshot.pageStyle,
+      );
+      if (!fit.ok) {
+        continue;
+      }
+
       const candidatePlacement: PanelPlacement = {
         id: `panel-${viewportPlacements.length + 1}`,
         mode: "panel",
@@ -1072,9 +1115,13 @@ export class ContentRuntime {
         return;
       }
 
+      // Every check in this cycle reads one fresh inventory of the page's content.
+      invalidateContentMap();
+
       let decision: PlacementDecision | null = null;
       let candidates: WhitespaceCandidate[] = [];
       let stablePlacements: PanelPlacement[] = [];
+      let pageStyle: PageStyleProfile | null = null;
 
       const presetDecision = this.resolveDomainPresetDecision();
       if (presetDecision) {
@@ -1105,6 +1152,7 @@ export class ContentRuntime {
         }
         const result = detectWhitespaceCandidates(this.prefs);
         candidates = result.candidates;
+        pageStyle = result.snapshot.pageStyle ?? null;
         decision = decidePlacement(result.snapshot, candidates, this.prefs);
         const placements = this.applyPagePanelOverride(
           this.buildPlacements(decision, result.snapshot, candidates),
@@ -1113,9 +1161,14 @@ export class ContentRuntime {
       }
 
       if (stablePlacements.length === 0) {
-        this.renderHidden("NO_SPACE", candidates);
+        this.renderHidden(
+          decision?.reasonCode === "LOW_CONFIDENCE" ? "LOW_CONFIDENCE" : "NO_SPACE",
+          candidates,
+        );
         return;
       }
+
+      this.pageStyle = pageStyle ?? derivePageStyle(getContentMap());
 
       const activePlacement =
         stablePlacements.find((p) => isPlacementInVisibleViewport(p)) ??
@@ -1160,6 +1213,8 @@ export class ContentRuntime {
         placements: finalPlacements,
         content: this.contentCard,
         theme: this.prefs.panelTheme,
+        pageStyle: this.pageStyle,
+        fit: fitForRenderedPrimary(decision, finalPlacements[0]),
       });
     } catch (error) {
       this.lastRenderedPlacements = [];
@@ -1300,7 +1355,7 @@ export class ContentRuntime {
             panelY: existing.panelY,
           };
 
-          if (isPlacementClearInViewport(adapted)) {
+          if (isPlacementClearInViewport(adapted, MIN_CONTENT_CLEARANCE_PX)) {
             adaptedPlacements.push(adapted);
           } else {
             adaptedPlacements.push(existing);

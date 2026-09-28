@@ -300,8 +300,12 @@ function sanitizePreferences(input: StoredUserPreferences): UserPreferences {
     PANEL_USAGE_MIN_PERCENT,
     PANEL_USAGE_MAX_PERCENT,
   );
+  // Only settings saved before the padding slider existed carry the pixel sizes this derives
+  // from; a fresh install must get the real default, not 8% derived from default sizes.
+  const hasLegacyGeometry =
+    typeof input.minWhitespaceWidthPx === "number" && typeof input.panelWidthPx === "number";
   const legacyPadding =
-    minWhitespaceWidthPx > 0
+    hasLegacyGeometry && minWhitespaceWidthPx > 0
       ? Math.round(
           ((minWhitespaceWidthPx - panelWidthPx) / 2 / minWhitespaceWidthPx) * 100,
         )

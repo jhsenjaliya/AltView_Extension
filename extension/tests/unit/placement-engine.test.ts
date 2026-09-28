@@ -1,7 +1,24 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { invalidateContentMap } from "../../src/content/content-map";
 import { decidePlacement } from "../../src/content/placement-engine";
 import { DEFAULT_PREFERENCES } from "../../src/shared/constants";
-import type { ViewportSnapshot, WhitespaceCandidate } from "../../src/shared/types";
+import type {
+  PageStyleProfile,
+  ViewportSnapshot,
+  WhitespaceCandidate,
+} from "../../src/shared/types";
+
+const CONFIDENT_PAGE_STYLE: PageStyleProfile = {
+  card: null,
+  cardConfidence: 0,
+  typography: {
+    fontFamily: "system-ui, sans-serif",
+    fontSize: 16,
+    color: "rgb(15, 23, 42)",
+    textAlign: "start",
+  },
+  typographyConfidence: 1,
+};
 
 function makeSnapshot(candidateRects: WhitespaceCandidate[]): ViewportSnapshot {
   return {
@@ -215,8 +232,13 @@ describe("decidePlacement", () => {
     });
 
     expect(result.mode).toBe("panel");
-    expect((result.panelHeight ?? 0) >= 700).toBe(true);
+    expect((result.panelHeight ?? 0) >= 560).toBe(true);
     expect((result.panelHeight ?? 0) > (result.panelWidth ?? 0) * 2).toBe(true);
+    // The rail expands vertically but never past the configured 50% of its whitespace.
+    const availableArea = (rail.width - 16) * (rail.height - 16);
+    expect((result.panelWidth ?? 0) * (result.panelHeight ?? 0)).toBeLessThanOrEqual(
+      availableArea * 0.5,
+    );
   });
 
   it("returns hidden when no safe whitespace candidate exists", () => {
@@ -249,5 +271,133 @@ describe("decidePlacement", () => {
     expect(result.mode).toBe("panel");
     expect(result.panelWidth).toBe(360);
     expect(result.panelHeight).toBe(202);
+  });
+
+  it("scales an oversized dominant card into the occupancy budget, keeping its shape", () => {
+    const candidate = makeCandidate({ x: 1000, y: 40, width: 420, height: 500 });
+    const snapshot: ViewportSnapshot = {
+      ...makeSnapshot([candidate]),
+      dominantCard: { width: 380, height: 300, count: 5, aspectRatio: 300 / 380 },
+    };
+
+    const result = decidePlacement(snapshot, [candidate], DEFAULT_PREFERENCES);
+
+    expect(result.mode).toBe("panel");
+    const width = result.panelWidth ?? 0;
+    const height = result.panelHeight ?? 0;
+    const budget = (candidate.width - 16) * (candidate.height - 16) * 0.5;
+    expect(width * height).toBeLessThanOrEqual(budget);
+    expect(width).toBeLessThan(380);
+    expect(Math.abs(height / width - 300 / 380)).toBeLessThan(0.01);
+  });
+
+  it("does not let a dominant card squeeze into the breathing space beside content", () => {
+    const candidate = makeCandidate({ x: 1000, y: 40, width: 420, height: 500 });
+    const snapshot: ViewportSnapshot = {
+      ...makeSnapshot([candidate]),
+      dominantCard: { width: 360, height: 200, count: 5, aspectRatio: 200 / 360 },
+    };
+
+    const result = decidePlacement(snapshot, [candidate], DEFAULT_PREFERENCES);
+
+    expect(result.mode).toBe("panel");
+    // The content sits left of a right-side rail; the box keeps at least 48px from it.
+    expect((result.panelX ?? 0) - candidate.x).toBeGreaterThanOrEqual(48);
+    expect((result.panelX ?? 0) + (result.panelWidth ?? 0)).toBeLessThanOrEqual(
+      candidate.x + candidate.width,
+    );
+  });
+
+  it("continues the page's card grid: next column, same gutter, same row", () => {
+    const members = [40, 424].flatMap((x) =>
+      [84, 304, 524].map((y) => ({ x, y, width: 360, height: 200 })),
+    );
+    const candidate = makeCandidate({ x: 800, y: 64, width: 600, height: 800 });
+    const snapshot: ViewportSnapshot = {
+      ...makeSnapshot([candidate]),
+      dominantCard: { width: 360, height: 200, count: 6, aspectRatio: 200 / 360, members },
+    };
+
+    const result = decidePlacement(snapshot, [candidate], DEFAULT_PREFERENCES);
+
+    expect(result.mode).toBe("panel");
+    expect(result.panelX).toBe(424 + 360 + 24);
+    expect(result.panelY).toBe(84);
+    expect(result.panelWidth).toBe(360);
+    expect(result.panelHeight).toBe(200);
+  });
+
+  it("stays hidden with LOW_CONFIDENCE when the page shows no style to match", () => {
+    const candidate = makeCandidate({});
+    const snapshot: ViewportSnapshot = {
+      ...makeSnapshot([candidate]),
+      pageStyle: { card: null, cardConfidence: 0, typography: null, typographyConfidence: 0 },
+    };
+
+    const result = decidePlacement(snapshot, [candidate], DEFAULT_PREFERENCES);
+
+    expect(result.mode).toBe("hidden");
+    expect(result.reasonCode).toBe("LOW_CONFIDENCE");
+  });
+
+  describe("on a real surface", () => {
+    beforeEach(() => {
+      Object.defineProperty(window, "innerWidth", { configurable: true, value: 1440 });
+      Object.defineProperty(window, "innerHeight", { configurable: true, value: 900 });
+      invalidateContentMap();
+    });
+
+    afterEach(() => {
+      delete (document as { elementsFromPoint?: unknown }).elementsFromPoint;
+      document.body.innerHTML = "";
+      invalidateContentMap();
+    });
+
+    function surfaceElement(color: string): HTMLElement {
+      const element = document.createElement("div");
+      element.style.backgroundColor = color;
+      document.body.appendChild(element);
+      return element;
+    }
+
+    it("refuses whitespace whose background is split between two surfaces", () => {
+      const white = surfaceElement("rgb(255, 255, 255)");
+      const grey = surfaceElement("rgb(226, 232, 240)");
+      Object.defineProperty(document, "elementsFromPoint", {
+        configurable: true,
+        value: (x: number, y: number) => [(Math.floor(x / 40) + Math.floor(y / 40)) % 2 ? white : grey],
+      });
+      const candidate = makeCandidate({});
+      const snapshot: ViewportSnapshot = {
+        ...makeSnapshot([candidate]),
+        pageStyle: CONFIDENT_PAGE_STYLE,
+      };
+
+      const result = decidePlacement(snapshot, [candidate], DEFAULT_PREFERENCES);
+
+      expect(result.mode).toBe("hidden");
+      expect(result.reasonCode).toBe("LOW_CONFIDENCE");
+    });
+
+    it("places on one uniform surface and reports why it is a confident fit", () => {
+      const plain = surfaceElement("rgb(241, 245, 249)");
+      Object.defineProperty(document, "elementsFromPoint", {
+        configurable: true,
+        value: () => [plain],
+      });
+      const candidate = makeCandidate({});
+      const snapshot: ViewportSnapshot = {
+        ...makeSnapshot([candidate]),
+        pageStyle: CONFIDENT_PAGE_STYLE,
+      };
+
+      const result = decidePlacement(snapshot, [candidate], DEFAULT_PREFERENCES);
+
+      expect(result.mode).toBe("panel");
+      expect(result.fit?.ok).toBe(true);
+      expect(result.fit?.surfaceUniformity).toBe(1);
+      expect(result.fit?.surfaceColor).toBe("rgb(241, 245, 249)");
+      expect(result.fit?.styleMatch).toBe(1);
+    });
   });
 });
