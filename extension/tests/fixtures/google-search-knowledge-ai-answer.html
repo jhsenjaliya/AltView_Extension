@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>jirachi pokemon - Google Search</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    body {
+      font-family: Arial, sans-serif;
+      background-color: #fff;
+      color: #202124;
+      padding: 20px;
+    }
+    header {
+      padding-bottom: 20px;
+      border-bottom: 1px solid #ebebeb;
+      margin-bottom: 24px;
+    }
+    .search-input {
+      padding: 10px 16px;
+      width: 600px;
+      border: 1px solid #dfe1e5;
+      border-radius: 24px;
+      font-size: 16px;
+    }
+    #rcnt {
+      display: flex;
+      flex-direction: row;
+      align-items: flex-start;
+      max-width: 1200px;
+      gap: 30px;
+    }
+    #center_col {
+      width: 652px;
+      flex-shrink: 0;
+    }
+    #rhs {
+      width: 360px;
+      flex-shrink: 0;
+    }
+    /* Production Google AI Overview Selectors */
+    #Odp5De {
+      background: #f0f4f9;
+      border: 1px solid #d3e3fd;
+      border-radius: 16px;
+      padding: 18px;
+      margin-bottom: 24px;
+    }
+    .hdzaWe {
+      display: flex;
+      flex-direction: column;
+    }
+    .M8OgIe {
+      position: relative;
+    }
+    .GcKpu {
+      width: 100%;
+    }
+    .ai-header {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+    .ai-header h2 {
+      font-size: 18px;
+      font-weight: 600;
+      color: #1a73e8;
+    }
+    .ai-summary {
+      font-size: 14px;
+      line-height: 1.6;
+      color: #3c4043;
+      margin-bottom: 14px;
+    }
+    .ai-sources {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 14px;
+      overflow-x: auto;
+    }
+    .source-chip {
+      background: #fff;
+      border: 1px solid #dadce0;
+      border-radius: 8px;
+      padding: 8px 12px;
+      font-size: 12px;
+      text-decoration: none;
+      color: #1a0dab;
+      white-space: nowrap;
+    }
+    .show-more-toggle {
+      background: transparent;
+      border: 1px solid #dadce0;
+      border-radius: 18px;
+      padding: 6px 16px;
+      font-size: 13px;
+      cursor: pointer;
+      color: #1a73e8;
+      font-weight: 500;
+    }
+    .show-more-toggle:hover {
+      background: #e8f0fe;
+    }
+    .more-details {
+      display: none;
+      margin-top: 10px;
+      font-size: 13px;
+      color: #4d5156;
+      line-height: 1.5;
+    }
+    .more-details.is-open {
+      display: block;
+    }
+    #search {
+      margin-top: 8px;
+    }
+    .g {
+      margin-bottom: 28px;
+    }
+    .g h3 {
+      font-size: 20px;
+      color: #1a0dab;
+      margin-bottom: 4px;
+      cursor: pointer;
+    }
+    .g .url {
+      font-size: 12px;
+      color: #202124;
+      margin-bottom: 4px;
+    }
+    .g p {
+      font-size: 14px;
+      line-height: 1.5;
+      color: #4d5156;
+    }
+    /* RHS existing elements */
+    .knowledge-panel {
+      background: #ffffff;
+      border: 1px solid #dadce0;
+      border-radius: 8px;
+      padding: 16px;
+      margin-bottom: 16px;
+    }
+    .ad-card {
+      background: #f8f9fa;
+      border: 1px solid #e8eaed;
+      border-radius: 8px;
+      padding: 12px;
+      font-size: 13px;
+    }
+  
+    /* Untitled AI answer inside a knowledge "Featured results" card (mirrors live q=jirachi+pokemon) */
+    .e8Ck0d {
+      border-bottom: 1px solid #ebebeb;
+      padding-bottom: 16px;
+      margin-bottom: 24px;
+    }
+    .entity-header h2 {
+      font-size: 24px;
+      margin-bottom: 12px;
+    }
+    .entity-images {
+      display: flex;
+      gap: 6px;
+      margin-bottom: 12px;
+    }
+    .entity-images div {
+      width: 110px;
+      height: 80px;
+      background: #e8eaed;
+      border-radius: 8px;
+    }
+    .h7Tj7e {
+      position: relative;
+      overflow: hidden;
+    }
+    .h7Tj7e .lACQkd {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      background: #fff;
+    }
+    .Jzkafd {
+      border: 1px solid #d3e3fd;
+      border-radius: 24px;
+      padding: 12px;
+      text-align: center;
+      cursor: pointer;
+    }
+    .follow-up-bar {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      border: 1px solid #dadce0;
+      border-radius: 24px;
+      padding: 8px 12px;
+      margin-top: 16px;
+    }
+    .follow-up-bar textarea {
+      flex: 1;
+      border: 0;
+      resize: none;
+      font-size: 14px;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <input type="text" class="search-input" value="jirachi pokemon" aria-label="Search">
+  </header>
+
+  <div id="rcnt">
+    <div id="center_col">
+      <div id="search">
+        <div id="rso">
+          <!-- Knowledge "Featured results" card. The AI answer has NO visible "AI Overview" title; Google
+               only labels it through the expander's aria-label. It lives inside #rso. -->
+          <div class="ULSxyf"><div class="MjjYud"><div class="pxiwBd EyBRub">
+            <div class="e8Ck0d CYJS5e IAplyc" aria-label="Featured results" jscontroller="EGUFKc">
+              <div class="entity-header" id="entity-header">
+                <h2 data-attrid="title">Jirachi</h2>
+                <div class="entity-images"><div></div><div></div><div></div><div></div></div>
+              </div>
+              <div class="VNzqVe"><div class="e6hL7d"><div class="CYJS5e W0urI"><div class="DyLH2" jsname="UkSkVc">
+                <div class="SePcAf" id="eKIzJc" jsname="ZLxsqf">
+                  <div class="AQisZb">
+                    <div class="hdzaWe">
+                      <div class="EyBRub jUja0e" jscontroller="EYwa3d" jsname="dEwkXc">
+                        <div jscontroller="AkrxPe" jsaction="OiPALb:mMVKRd" id="ai-answer-controller">
+                          <div class="h7Tj7e GdDs2" id="jirachi-clamp" style="height: 144px; max-height: 144px;">
+                            <div class="D5ad8b" id="m-x-content">
+                              <p class="ai-summary">Jirachi is a dual-type Steel/Psychic Mythical Pok&eacute;mon known as the Wish Pok&eacute;mon, first introduced in Generation III (National Pok&eacute;dex #385).</p>
+                              <h3>Core Characteristics</h3>
+                              <ul class="ai-summary" id="jirachi-details">
+                                <li>Type: Steel / Psychic</li>
+                                <li>Ability: Serene Grace</li>
+                                <li>Height &amp; Weight: 1'00", 2.4 lbs</li>
+                              </ul>
+                              <!-- Google pre-renders the follow-up box hidden; "Show more" reveals it -->
+                              <div class="OS7YA WYczDe" id="jirachi-follow-up" style="display: none;">
+                                <div class="follow-up-bar">
+                                  <button aria-label="Add image">+</button>
+                                  <textarea class="ITIRGe" rows="1" placeholder="Ask anything" aria-label="Ask anything"></textarea>
+                                  <button aria-label="Search by voice">mic</button>
+                                </div>
+                              </div>
+                            </div>
+                            <div class="lACQkd QWR9Ve">
+                              <div class="zNsLfb lsJXkf">
+                                <div jsname="rPRdsc" class="Jzkafd" id="jirachi-show-more" role="button" tabindex="0"
+                                     jsaction="trigger.OiPALb" aria-label="Show more AI Overview"
+                                     aria-expanded="false" aria-controls="m-x-content">
+                                  <div class="in7vHe btku5b"><div class="niO4u"><span>Show more</span></div></div>
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div></div></div></div>
+            </div>
+          </div></div></div>
+
+          <div class="MjjYud"><div class="g">
+            <div class="url">https://bulbapedia.bulbagarden.net &rsaquo; wiki &rsaquo; Jirachi_(Pok&eacute;mon)</div>
+            <h3>Jirachi (Pok&eacute;mon) - Bulbapedia</h3>
+            <p>Jirachi is a dual-type Steel/Psychic Mythical Pok&eacute;mon introduced in Generation III.</p>
+          </div></div>
+          <div class="MjjYud"><div class="g">
+            <div class="url">https://www.serebii.net &rsaquo; pokedex &rsaquo; 385</div>
+            <h3>Jirachi - #385 - Serebii.net Pok&eacute;dex</h3>
+            <p>Jirachi is said to awaken for only seven days every thousand years.</p>
+          </div></div>
+        </div>
+      </div>
+    </div>
+
+    <div id="rhs">
+      <div id="rhs-knowledge-panel" class="knowledge-panel">
+        <h4>Type</h4><p>Psychic, Steel</p>
+        <h4>Weaknesses</h4><p>Dark, Ground, Fire, Ghost</p>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // Emulates jsaction/Wiz: one delegated listener resolves the nearest [jsaction] ancestor.
+    // The expander is a toggle, and expansion reveals the pre-rendered "Ask anything" box.
+    const expander = document.getElementById("jirachi-show-more");
+    document.addEventListener("click", (event) => {
+      if (event.target.closest("[jsaction]") !== expander) {
+        return;
+      }
+      const clamp = document.getElementById("jirachi-clamp");
+      const followUp = document.getElementById("jirachi-follow-up");
+      const open = expander.getAttribute("aria-expanded") !== "true";
+      expander.setAttribute("aria-expanded", String(open));
+      clamp.style.height = open ? "auto" : "144px";
+      clamp.style.maxHeight = open ? "none" : "144px";
+      followUp.style.display = open ? "block" : "none";
+      expander.style.display = open ? "none" : "";
+    });
+  </script>
+</body>
+</html>

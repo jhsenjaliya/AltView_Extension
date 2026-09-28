@@ -168,20 +168,62 @@
         <div class="ai-header">
           <span style="font-size: 20px;">✨</span>
           <h2>AI Overview</h2>
+          <div class="YA5dlb" style="margin-left: auto;">
+            <button id="three-dots-menu-btn" aria-label="More options" aria-haspopup="menu" aria-expanded="false" style="background: none; border: none; cursor: pointer;">
+              <svg width="20" height="20" viewBox="0 0 24 24"><circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/></svg>
+            </button>
+            <div id="export-popup" style="display: none;">
+              <div>Export to Docs</div>
+              <div>Draft in Gmail</div>
+              <div>About this response</div>
+            </div>
+          </div>
         </div>
-        <div class="ai-summary">
-          Solar panels work by converting sunlight into electricity using photovoltaic (PV) cells. Sunlight hits the semiconductor (usually silicon), knocking electrons free to create direct current (DC) electricity, which an inverter converts into alternating current (AC).
+
+        <div class="h7Tj7e" style="height: 383px; max-height: 383px; overflow: hidden;">
+          <div class="ai-summary">
+            Solar panels work by converting sunlight into electricity using photovoltaic (PV) cells. Sunlight hits the semiconductor (usually silicon), knocking electrons free to create direct current (DC) electricity, which an inverter converts into alternating current (AC).
+          </div>
+          <div class="ai-sources">
+            <a href="#source-energy" class="source-chip">Energy.gov: How Solar Works</a>
+            <a href="#source-nasa" class="source-chip">NASA: Photovoltaic Cells</a>
+            <a href="#source-mit" class="source-chip">MIT School of Engineering</a>
+          </div>
+          <!-- Like live Google, the answer runs past the clamp and is clipped until "Show more" -->
+          <div class="ai-body">
+            <p>Each panel is built from dozens of cells wired in series, so their small individual voltages add up to a useful output. A glass cover and an anti-reflective coating let as much light through as possible while protecting the cells from weather.</p>
+            <p>Panel output depends on the angle and intensity of sunlight, temperature, shading and dirt. Panels produce the most power on cool, clear days with the sun high overhead, and less on hot or overcast days.</p>
+            <p>A grid-tied system sends surplus power back to the utility through net metering, while an off-grid system stores it in batteries for use at night or during outages.</p>
+          </div>
+          <div class="more-details" id="solar-more-details">
+            <p>The photovoltaic effect occurs when light photons transfer their energy to electrons in silicon atoms. An electric field at the P-N junction forces these electrons to flow in one direction through metal contacts, creating usable electrical current.</p>
+          </div>
         </div>
-        <div class="ai-sources">
-          <a href="#source-energy" class="source-chip">Energy.gov: How Solar Works</a>
-          <a href="#source-nasa" class="source-chip">NASA: Photovoltaic Cells</a>
-          <a href="#source-mit" class="source-chip">MIT School of Engineering</a>
-        </div>
-        <button type="button" class="show-more-toggle" id="solar-show-more" aria-expanded="false">
-          Show more
-        </button>
-        <div class="more-details" id="solar-more-details">
-          <p>The photovoltaic effect occurs when light photons transfer their energy to electrons in silicon atoms. An electric field at the P-N junction forces these electrons to flow in one direction through metal contacts, creating usable electrical current.</p>
+
+        <!-- Google's Live Production Expand Button Structure -->
+        <div class="lACQkd">
+          <div class="zNsLfb">
+            <div jsname="rPRdsc"
+                 class="Jzkafd"
+                 id="solar-show-more"
+                 aria-label="Show more AI Overview"
+                 role="button"
+                 tabindex="0"
+                 jsaction="trigger.OiPALb"
+                 aria-expanded="false"
+                 aria-controls="m-x-content">
+              <div class="in7vHe btku5b NQYJvc FR7ZSc sjVJQd">
+                <div class="niO4u VDgVie SlP8xc">
+                  <span>Show more</span>
+                  <span class="UaVNfd MY2gn z1asCe" style="height:20px;line-height:20px;width:20px">
+                    <svg focusable="false" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+                      <path d="M5.41 7.59L4 9l8 8 8-8-1.41-1.41L12 14.17"></path>
+                    </svg>
+                  </span>
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -217,9 +259,41 @@
   <script>
     const btn = document.getElementById("solar-show-more");
     const details = document.getElementById("solar-more-details");
+    const collapsible = document.querySelector(".h7Tj7e");
+    // Emulates Google's behavior: the control is a toggle, it hides once expanded, and the
+    // "Ask anything" follow-up is mounted into .lACQkd asynchronously after expansion.
+    const followUpMount = document.querySelector(".lACQkd");
+    let followUpTimer = null;
     btn.addEventListener("click", () => {
       details.classList.toggle("is-open");
-      btn.setAttribute("aria-expanded", details.classList.contains("is-open") ? "true" : "false");
+      const isOpen = details.classList.contains("is-open");
+      btn.setAttribute("aria-expanded", isOpen ? "true" : "false");
+      clearTimeout(followUpTimer);
+      if (isOpen) {
+        collapsible.style.height = "auto";
+        collapsible.style.maxHeight = "none";
+        btn.style.display = "none";
+        followUpTimer = setTimeout(() => {
+          followUpMount.insertAdjacentHTML(
+            "beforeend",
+            `<div class="follow-up-bar" id="solar-follow-up">
+               <button aria-label="Add image">+</button>
+               <input type="text" placeholder="Ask anything" aria-label="Ask anything">
+               <button aria-label="Search by voice">mic</button>
+             </div>`,
+          );
+        }, 250);
+      } else {
+        collapsible.style.height = "383px";
+        collapsible.style.maxHeight = "383px";
+        btn.style.display = "";
+        document.getElementById("solar-follow-up")?.remove();
+      }
+    });
+
+    const menuBtn = document.getElementById("three-dots-menu-btn");
+    menuBtn.addEventListener("click", () => {
+      document.getElementById("export-popup").style.display = "block";
     });
   </script>
 </body>

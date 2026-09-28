@@ -35,7 +35,8 @@ const server = createServer(async (request, response) => {
       throw new Error("not a file");
     }
     response.writeHead(200, {
-      "cache-control": "no-store",
+      // `?bfcache=1` lets a test opt into the back/forward cache, which no-store can block
+      "cache-control": url.searchParams.has("bfcache") ? "no-cache" : "no-store",
       "content-type": contentTypes[path.extname(filePath)] ?? "application/octet-stream",
     });
     createReadStream(filePath).pipe(response);

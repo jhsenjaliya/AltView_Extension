@@ -125,4 +125,30 @@ describe("DetectionObservers", () => {
     expect(elapsedMs).toBeLessThan(150);
     observers.stop();
   });
+
+  it("is idempotent on repeated start() calls and restores native history on stop()", () => {
+    const originalPushState = window.history.pushState;
+    const originalReplaceState = window.history.replaceState;
+    const callback = vi.fn();
+    const observers = new DetectionObservers(callback, 5);
+
+    // Call start twice
+    observers.start();
+    observers.start();
+
+    // Trigger history navigation
+    window.history.pushState({}, "", "/test-path");
+    vi.advanceTimersByTime(20);
+    expect(callback).toHaveBeenCalledTimes(1);
+
+    // Stop must restore original history methods and unbind
+    observers.stop();
+    expect(window.history.pushState).toBe(originalPushState);
+    expect(window.history.replaceState).toBe(originalReplaceState);
+
+    // Further navigation should not trigger callback
+    window.history.pushState({}, "", "/another-path");
+    vi.advanceTimersByTime(20);
+    expect(callback).toHaveBeenCalledTimes(1);
+  });
 });

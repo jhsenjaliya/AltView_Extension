@@ -410,6 +410,19 @@ export class ContentRuntime {
   private contentRequestKey = "";
   private contentRequestInFlight = false;
   private failureLogged = false;
+  private storageListener:
+    | ((
+        changes: { [key: string]: chrome.storage.StorageChange },
+        areaName: string,
+      ) => void)
+    | null = null;
+  private messageListener:
+    | ((
+        message: any,
+        sender: chrome.runtime.MessageSender,
+        sendResponse: (response?: any) => void,
+      ) => boolean | void)
+    | null = null;
 
   async start(): Promise<void> {
     if (this.started) {
@@ -425,16 +438,17 @@ export class ContentRuntime {
     this.started = true;
 
     if (typeof chrome !== "undefined" && chrome.storage?.onChanged) {
-      chrome.storage.onChanged.addListener((changes, areaName) => {
+      this.storageListener = (changes, areaName) => {
         if (areaName !== "sync" || !changes[STORAGE_KEYS.USER_PREFERENCES]) {
           return;
         }
         void this.refreshPreferences();
-      });
+      };
+      chrome.storage.onChanged.addListener(this.storageListener);
     }
 
     if (typeof chrome !== "undefined" && chrome.runtime?.onMessage) {
-      chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+      this.messageListener = (message, _sender, sendResponse) => {
         if (message?.type === "MYSPACE_ASSIST_TAB_ACTIVATED") {
           this.requestRunCycle();
           return false;
@@ -449,7 +463,8 @@ export class ContentRuntime {
         }
 
         return false;
-      });
+      };
+      chrome.runtime.onMessage.addListener(this.messageListener);
     }
 
     if (this.shouldDisable()) {
@@ -984,6 +999,7 @@ export class ContentRuntime {
     try {
       if (typeof window !== "undefined" && window.location.href !== this.lastUrl) {
         this.lastUrl = window.location.href;
+        this.failureLogged = false;
         this.adapterRegistry.restoreActive();
         this.dismissedPlacementIds.clear();
         this.stablePlacements = [];
@@ -1008,6 +1024,9 @@ export class ContentRuntime {
           window.location.hostname,
         );
         if (isEnabled) {
+          // Ensure the AI Overview "Show more" watcher is running on Google Search
+          matchingAdapter.ensureShowMoreWatcher?.(document);
+
           const probe = matchingAdapter.probe(document);
           if (probe.status === "eligible") {
             if (!matchingAdapter.isTransformed()) {
@@ -1158,12 +1177,31 @@ export class ContentRuntime {
     }
   }
 
+  /**
+   * Re-sync after the page is restored from the back/forward cache. Content scripts are not
+   * re-injected on a bfcache restore, and settings may have changed while the page was frozen.
+   */
+  resume(): void {
+    if (!this.started || this.destroyed) {
+      return;
+    }
+    void this.refreshPreferences();
+  }
+
   destroy(): void {
     this.destroyed = true;
     this.clearWarmupTimers();
     if (this.cycleTimer !== null) {
       window.clearTimeout(this.cycleTimer);
       this.cycleTimer = null;
+    }
+    if (this.storageListener && typeof chrome !== "undefined" && chrome.storage?.onChanged) {
+      chrome.storage.onChanged.removeListener(this.storageListener);
+      this.storageListener = null;
+    }
+    if (this.messageListener && typeof chrome !== "undefined" && chrome.runtime?.onMessage) {
+      chrome.runtime.onMessage.removeListener(this.messageListener);
+      this.messageListener = null;
     }
     this.observers.stop();
     this.injector.destroy();
@@ -1338,13 +1376,32 @@ export class ContentRuntime {
   }
 }
 
+/**
+ * Ties the runtime to the page lifecycle. Leaving a page (e.g. submitting "Ask anything" into
+ * Google AI Mode) usually puts it in the back/forward cache, and pressing Back restores that same
+ * document without re-running content scripts. So the runtime is only destroyed when the page is
+ * really discarded, and is resumed on a bfcache restore.
+ */
+export function installPageLifecycle(
+  runtime: Pick<ContentRuntime, "destroy" | "resume">,
+  target: Window = window,
+): void {
+  target.addEventListener("pagehide", (event) => {
+    if (!(event as PageTransitionEvent).persisted) {
+      runtime.destroy();
+    }
+  });
+  target.addEventListener("pageshow", (event) => {
+    if ((event as PageTransitionEvent).persisted) {
+      runtime.resume();
+    }
+  });
+}
+
 function bootstrap(): void {
   const runtime = new ContentRuntime();
   void runtime.start();
-
-  window.addEventListener("beforeunload", () => {
-    runtime.destroy();
-  });
+  installPageLifecycle(runtime);
 }
 
 if (document.readyState === "loading") {

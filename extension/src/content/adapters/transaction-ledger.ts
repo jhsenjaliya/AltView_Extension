@@ -15,7 +15,7 @@ export interface HiddenElementBackup {
 }
 
 export class TransactionLedger {
-  private nodeBackup: NodePlacementBackup | null = null;
+  private nodeBackups: NodePlacementBackup[] = [];
   private styleBackups: StyleBackup[] = [];
   private hiddenElements: HiddenElementBackup[] = [];
   private createdElements: HTMLElement[] = [];
@@ -26,15 +26,19 @@ export class TransactionLedger {
       return;
     }
 
-    this.nodeBackup = {
+    this.nodeBackups.push({
       target,
       originalParent: target.parentElement,
       originalNextSibling: target.nextSibling,
-    };
+    });
     this.active = true;
   }
 
   recordStyle(element: HTMLElement): void {
+    if (this.styleBackups.some((b) => b.element === element)) {
+      return;
+    }
+
     this.styleBackups.push({
       element,
       originalStyle: element.getAttribute("style"),
@@ -43,6 +47,10 @@ export class TransactionLedger {
   }
 
   recordHiddenElement(element: HTMLElement): void {
+    if (this.hiddenElements.some((b) => b.element === element)) {
+      return;
+    }
+
     this.hiddenElements.push({
       element,
       originalDisplay: element.style.display,
@@ -61,43 +69,44 @@ export class TransactionLedger {
       !this.active &&
       this.createdElements.length === 0 &&
       this.hiddenElements.length === 0 &&
-      this.styleBackups.length === 0
+      this.styleBackups.length === 0 &&
+      this.nodeBackups.length === 0
     ) {
       return;
     }
 
-    // 1. Restore relocated node to exact original parent and sibling
-    if (this.nodeBackup) {
-      const { target, originalParent, originalNextSibling } = this.nodeBackup;
+    // 1. Restore relocated nodes to exact original parent and sibling in LIFO order
+    while (this.nodeBackups.length > 0) {
+      const backup = this.nodeBackups.pop()!;
+      const { target, originalParent, originalNextSibling } = backup;
       if (originalNextSibling && originalParent.contains(originalNextSibling)) {
         originalParent.insertBefore(target, originalNextSibling);
       } else {
         originalParent.appendChild(target);
       }
-      this.nodeBackup = null;
     }
 
-    // 2. Restore inline styles
-    for (const backup of this.styleBackups) {
+    // 2. Restore inline styles in LIFO order
+    while (this.styleBackups.length > 0) {
+      const backup = this.styleBackups.pop()!;
       if (backup.originalStyle !== null) {
         backup.element.setAttribute("style", backup.originalStyle);
       } else {
         backup.element.removeAttribute("style");
       }
     }
-    this.styleBackups = [];
 
     // 3. Restore hidden right-side elements
-    for (const backup of this.hiddenElements) {
+    while (this.hiddenElements.length > 0) {
+      const backup = this.hiddenElements.pop()!;
       backup.element.style.display = backup.originalDisplay;
     }
-    this.hiddenElements = [];
 
     // 4. Remove any adapter-created elements
-    for (const element of this.createdElements) {
+    while (this.createdElements.length > 0) {
+      const element = this.createdElements.pop()!;
       element.remove();
     }
-    this.createdElements = [];
 
     this.active = false;
   }
@@ -107,7 +116,7 @@ export class TransactionLedger {
   }
 
   clear(): void {
-    this.nodeBackup = null;
+    this.nodeBackups = [];
     this.styleBackups = [];
     this.hiddenElements = [];
     this.createdElements = [];

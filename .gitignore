@@ -2,3 +2,6 @@ node_modules/
 extension/node_modules
 _bmad/config.user.toml
 _bmad/custom/config.user.toml
+
+# graft's local graph cache — regenerable, not committed (run `graft build`).
+/graft/

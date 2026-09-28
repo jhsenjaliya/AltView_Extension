@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>weather tokyo - Google Search</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    body {
+      font-family: Arial, sans-serif;
+      background-color: #fff;
+      color: #202124;
+      padding: 20px;
+    }
+    header {
+      padding-bottom: 20px;
+      border-bottom: 1px solid #ebebeb;
+      margin-bottom: 24px;
+    }
+    .search-input {
+      padding: 10px 16px;
+      width: 600px;
+      border: 1px solid #dfe1e5;
+      border-radius: 24px;
+      font-size: 16px;
+    }
+    #rcnt {
+      display: flex;
+      flex-direction: row;
+      align-items: flex-start;
+      max-width: 1200px;
+      gap: 30px;
+    }
+    #center_col {
+      width: 652px;
+      flex-shrink: 0;
+    }
+    #rhs {
+      width: 360px;
+      flex-shrink: 0;
+    }
+    /* Production Google AI Overview Selectors */
+    #Odp5De {
+      background: #f0f4f9;
+      border: 1px solid #d3e3fd;
+      border-radius: 16px;
+      padding: 18px;
+      margin-bottom: 24px;
+    }
+    .hdzaWe {
+      display: flex;
+      flex-direction: column;
+    }
+    .M8OgIe {
+      position: relative;
+    }
+    .GcKpu {
+      width: 100%;
+    }
+    .ai-header {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+    .ai-header h2 {
+      font-size: 18px;
+      font-weight: 600;
+      color: #1a73e8;
+    }
+    .ai-summary {
+      font-size: 14px;
+      line-height: 1.6;
+      color: #3c4043;
+      margin-bottom: 14px;
+    }
+    .ai-sources {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 14px;
+      overflow-x: auto;
+    }
+    .source-chip {
+      background: #fff;
+      border: 1px solid #dadce0;
+      border-radius: 8px;
+      padding: 8px 12px;
+      font-size: 12px;
+      text-decoration: none;
+      color: #1a0dab;
+      white-space: nowrap;
+    }
+    .show-more-toggle {
+      background: transparent;
+      border: 1px solid #dadce0;
+      border-radius: 18px;
+      padding: 6px 16px;
+      font-size: 13px;
+      cursor: pointer;
+      color: #1a73e8;
+      font-weight: 500;
+    }
+    .show-more-toggle:hover {
+      background: #e8f0fe;
+    }
+    .more-details {
+      display: none;
+      margin-top: 10px;
+      font-size: 13px;
+      color: #4d5156;
+      line-height: 1.5;
+    }
+    .more-details.is-open {
+      display: block;
+    }
+    #search {
+      margin-top: 8px;
+    }
+    .g {
+      margin-bottom: 28px;
+    }
+    .g h3 {
+      font-size: 20px;
+      color: #1a0dab;
+      margin-bottom: 4px;
+      cursor: pointer;
+    }
+    .g .url {
+      font-size: 12px;
+      color: #202124;
+      margin-bottom: 4px;
+    }
+    .g p {
+      font-size: 14px;
+      line-height: 1.5;
+      color: #4d5156;
+    }
+    /* RHS existing elements */
+    .knowledge-panel {
+      background: #ffffff;
+      border: 1px solid #dadce0;
+      border-radius: 8px;
+      padding: 16px;
+      margin-bottom: 16px;
+    }
+    .ad-card {
+      background: #f8f9fa;
+      border: 1px solid #e8eaed;
+      border-radius: 8px;
+      padding: 12px;
+      font-size: 13px;
+    }
+  
+    /* Custom answer modules (mirrors live q=weather+tokyo: no AI Overview, no #rhs) */
+    .ULSxyf {
+      border: 1px solid #dadce0;
+      border-radius: 8px;
+      padding: 16px;
+      margin-bottom: 24px;
+    }
+    .weather-now {
+      font-size: 32px;
+    }
+    .paa-question {
+      cursor: pointer;
+      padding: 8px 0;
+      border-bottom: 1px solid #ebebeb;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <input type="text" class="search-input" value="weather tokyo" aria-label="Search">
+  </header>
+
+  <div id="rcnt">
+    <div id="center_col">
+      <div id="search">
+        <div id="rso">
+          <div class="ULSxyf" id="weather-block">
+            <h2 role="heading">Weather Result</h2>
+            <div class="weather-now">82&deg;F Sunny</div>
+          </div>
+          <div class="MjjYud"></div>
+          <div class="MjjYud"><div class="tF2Cxc" data-snc="1">
+            <div class="url">https://www.accuweather.com &rsaquo; tokyo</div>
+            <a href="#accuweather"><h3>Tokyo, Japan Weather Forecast</h3></a>
+            <cite>accuweather.com</cite>
+          </div></div>
+          <div>
+            <div class="ULSxyf" id="paa-block">
+              <h2 role="heading">People also ask</h2>
+              <div class="paa-question" id="paa-question-1" jsaction="click:toggle" aria-expanded="false">Is it rainy season in Tokyo now?</div>
+              <div id="paa-answer-1" hidden>No, the rainy season runs from early June to mid-July.</div>
+            </div>
+            <div class="MjjYud"><div class="tF2Cxc" data-snc="1">
+              <div class="url">https://weather.com &rsaquo; tokyo</div>
+              <a href="#weathercom"><h3>10-Day Weather Forecast for Tokyo</h3></a>
+              <cite>weather.com</cite>
+            </div></div>
+          </div>
+          <div class="MjjYud"><div class="tF2Cxc" data-snc="1">
+            <div class="url">https://www.bbc.com &rsaquo; weather</div>
+            <a href="#bbc"><h3>Tokyo - BBC Weather</h3></a>
+            <cite>bbc.com</cite>
+          </div></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // Emulates jsaction: one delegated listener, so moved modules keep working wherever they live
+    document.addEventListener("click", (event) => {
+      const question = event.target.closest('[jsaction="click:toggle"]');
+      if (!question) {
+        return;
+      }
+      const open = question.getAttribute("aria-expanded") !== "true";
+      question.setAttribute("aria-expanded", String(open));
+      document.getElementById("paa-answer-1").hidden = !open;
+    });
+  </script>
+</body>
+</html>

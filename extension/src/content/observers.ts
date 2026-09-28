@@ -11,6 +11,7 @@ export class DetectionObservers {
   private lastSectionScrollY = typeof window !== "undefined" ? window.scrollY : 0;
   private originalPushState: typeof history.pushState | null = null;
   private originalReplaceState: typeof history.replaceState | null = null;
+  private running = false;
 
   private readonly onResize = (): void => {
     if (typeof window !== "undefined") {
@@ -88,13 +89,40 @@ export class DetectionObservers {
     }
 
     const element = node as Element;
-    return Boolean(
-      element.closest("[data-myspace-assistant]") ||
-        element.closest("[data-myspace-assistant-debug]"),
-    );
+    if (
+      element.hasAttribute("data-myspace-assistant") ||
+      element.hasAttribute("data-myspace-assistant-debug") ||
+      element.hasAttribute("data-myspace-managed") ||
+      element.classList?.contains("myspace-ai-rail")
+    ) {
+      return true;
+    }
+
+    if (typeof element.closest === "function") {
+      try {
+        return Boolean(
+          element.closest(
+            "[data-myspace-assistant], [data-myspace-assistant-debug], [data-myspace-managed], .myspace-ai-rail",
+          ),
+        );
+      } catch {
+        return false;
+      }
+    }
+
+    return false;
   }
 
   private hasUrgentMutation(records: MutationRecord[]): boolean {
+    const isGoogle =
+      typeof window !== "undefined" &&
+      Boolean(
+        window.location.hostname === "www.google.com" ||
+          window.location.hostname.endsWith(".google.com") ||
+          window.location.hostname === "localhost" ||
+          window.location.hostname === "127.0.0.1",
+      );
+
     for (const record of records) {
       if (record.type === "childList") {
         for (const node of Array.from(record.addedNodes)) {
@@ -103,22 +131,29 @@ export class DetectionObservers {
           }
           const el = node as Element;
           if (
-            el.id === "Odp5De" ||
-            el.id === "search" ||
-            el.id === "rcnt" ||
             el.id === "ai-overview-block" ||
-            el.classList?.contains("hdzaWe") ||
-            el.classList?.contains("M8OgIe") ||
-            el.classList?.contains("GcKpu") ||
             el.classList?.contains("ai-overview-container") ||
-            el.getAttribute?.("data-attrid") === "AIOverview" ||
-            Boolean(
-              el.querySelector?.(
-                '#Odp5De, #ai-overview-block, .ai-overview-container, .hdzaWe, .M8OgIe, .GcKpu, [data-attrid="AIOverview"], [data-attnms], #search',
-              ),
-            )
+            el.getAttribute?.("data-attrid") === "AIOverview"
           ) {
             return true;
+          }
+
+          if (isGoogle) {
+            if (
+              el.id === "Odp5De" ||
+              el.id === "search" ||
+              el.id === "rcnt" ||
+              el.classList?.contains("hdzaWe") ||
+              el.classList?.contains("M8OgIe") ||
+              el.classList?.contains("GcKpu") ||
+              Boolean(
+                el.querySelector?.(
+                  '#Odp5De, #ai-overview-block, .ai-overview-container, .hdzaWe, .M8OgIe, .GcKpu, [data-attrid="AIOverview"], [data-attnms]',
+                ),
+              )
+            ) {
+              return true;
+            }
           }
         }
       }
@@ -157,10 +192,16 @@ export class DetectionObservers {
   }
 
   start(): void {
+    if (this.running || this.mutationObserver !== null) {
+      this.stop();
+    }
+
     const root = document.documentElement || document.body;
     if (!root) {
       return;
     }
+
+    this.running = true;
 
     if (typeof window !== "undefined") {
       this.lastUrl = window.location.href;
@@ -217,6 +258,7 @@ export class DetectionObservers {
   }
 
   stop(): void {
+    this.running = false;
     if (this.mutationObserver) {
       this.mutationObserver.disconnect();
       this.mutationObserver = null;

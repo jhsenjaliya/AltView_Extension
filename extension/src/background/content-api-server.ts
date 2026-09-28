@@ -10,6 +10,7 @@ import type {
 } from "../shared/types";
 
 export const REQUEST_TIMEOUT_MS = 450;
+export const MAX_QUEUE_SIZE = 20;
 
 interface QueuedRequest {
   payload: ContentRequestPayload;
@@ -405,6 +406,10 @@ export class ContentApiServer {
     const existing = this.inflightByKey.get(key);
     if (existing) {
       return existing;
+    }
+
+    if (this.queue.length >= MAX_QUEUE_SIZE) {
+      return Promise.resolve(this.buildLocalResponse(payload));
     }
 
     const promise = new Promise<ContentResponsePayload>((resolve, reject) => {

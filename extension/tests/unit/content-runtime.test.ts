@@ -17,10 +17,26 @@ function installChrome(sendMessage: Mock): void {
   vi.stubGlobal("chrome", {
     runtime: {
       sendMessage,
-      onMessage: { addListener: vi.fn() },
+      onMessage: { addListener: vi.fn(), removeListener: vi.fn() },
     },
     storage: {
-      onChanged: { addListener: vi.fn() },
+      onChanged: { addListener: vi.fn(), removeListener: vi.fn() },
+      sync: {
+        get: vi.fn((_keys: unknown, cb?: (res: Record<string, unknown>) => void) =>
+          cb ? cb({}) : Promise.resolve({}),
+        ),
+        set: vi.fn((_val: unknown, cb?: () => void) =>
+          cb ? cb() : Promise.resolve(),
+        ),
+      },
+      local: {
+        get: vi.fn((_keys: unknown, cb?: (res: Record<string, unknown>) => void) =>
+          cb ? cb({}) : Promise.resolve({}),
+        ),
+        set: vi.fn((_val: unknown, cb?: () => void) =>
+          cb ? cb() : Promise.resolve(),
+        ),
+      },
     },
   } as unknown as typeof chrome);
 }
@@ -221,5 +237,74 @@ describe("ContentRuntime multi-section placement lifecycle", () => {
 
     runtime.destroy();
   });
+
+  it("unbinds chrome storage and runtime message listeners when destroy() is called", async () => {
+    const sendMessage = vi.fn();
+    installChrome(sendMessage);
+
+    const { ContentRuntime } = await import("../../src/content/index");
+    const runtime = new ContentRuntime();
+    await runtime.start();
+
+    expect(chrome.storage.onChanged.addListener).toHaveBeenCalledTimes(1);
+    expect(chrome.runtime.onMessage.addListener).toHaveBeenCalledTimes(1);
+
+    runtime.destroy();
+
+    expect(chrome.storage.onChanged.removeListener).toHaveBeenCalledTimes(1);
+    expect(chrome.runtime.onMessage.removeListener).toHaveBeenCalledTimes(1);
+  });
 });
 
+
+describe("page lifecycle (back/forward cache)", () => {
+  const pageTransition = (type: "pagehide" | "pageshow", persisted: boolean): Event =>
+    Object.assign(new Event(type), { persisted });
+
+  it("keeps the runtime alive when the page enters the back/forward cache and resumes it on restore", async () => {
+    // Dynamic import is required to hold this side-effect module at readyState=loading.
+    const { installPageLifecycle } = await import("../../src/content/index");
+    const target = new EventTarget() as unknown as Window;
+    const runtime = { destroy: vi.fn(), resume: vi.fn() };
+    installPageLifecycle(runtime, target);
+
+    // Leaving for Google AI Mode: the results page is cached, not discarded
+    target.dispatchEvent(pageTransition("pagehide", true));
+    expect(runtime.destroy).not.toHaveBeenCalled();
+
+    // Pressing Back restores the same document without re-running content scripts
+    target.dispatchEvent(pageTransition("pageshow", true));
+    expect(runtime.resume).toHaveBeenCalledTimes(1);
+  });
+
+  it("destroys the runtime when the page is really discarded, and ignores a normal first pageshow", async () => {
+    const { installPageLifecycle } = await import("../../src/content/index");
+    const target = new EventTarget() as unknown as Window;
+    const runtime = { destroy: vi.fn(), resume: vi.fn() };
+    installPageLifecycle(runtime, target);
+
+    target.dispatchEvent(pageTransition("pageshow", false));
+    expect(runtime.resume).not.toHaveBeenCalled();
+
+    target.dispatchEvent(pageTransition("pagehide", false));
+    expect(runtime.destroy).toHaveBeenCalledTimes(1);
+  });
+
+  it("resume() re-syncs a live runtime but is a no-op once destroyed", async () => {
+    installChrome(vi.fn().mockResolvedValue({ ok: true }));
+    const { ContentRuntime } = await import("../../src/content/index");
+    const runtime = new ContentRuntime() as unknown as RuntimeContract & {
+      resume(): void;
+      refreshPreferences(): Promise<void>;
+    };
+    const refresh = vi.spyOn(runtime, "refreshPreferences").mockResolvedValue();
+    runtime.started = true;
+
+    runtime.resume();
+    expect(refresh).toHaveBeenCalledTimes(1);
+
+    runtime.destroy();
+    runtime.resume();
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+});

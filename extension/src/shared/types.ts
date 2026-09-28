@@ -262,6 +262,8 @@ export interface AdapterProbeResult {
   status: AdapterProbeStatus;
   reason: AdapterDecisionReason;
   target?: HTMLElement;
+  /** When set, every node to relocate (in page order, `target` first) instead of `target` alone. */
+  targets?: HTMLElement[];
 }
 
 export interface SiteAdapter {
@@ -272,5 +274,6 @@ export interface SiteAdapter {
   apply(doc: Document, probeResult: AdapterProbeResult): boolean;
   restore(): void;
   isTransformed(): boolean;
+  ensureShowMoreWatcher?(doc: Document): void;
 }
 

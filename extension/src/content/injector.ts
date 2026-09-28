@@ -24,6 +24,7 @@ interface PanelDomRefs {
   compactLabel: HTMLElement | null;
   closeButton: HTMLButtonElement | null;
   resizeHandleBottom: HTMLButtonElement | null;
+  resizeHandleTop?: HTMLButtonElement | null;
 }
 
 interface PanelHostEntry {
@@ -160,8 +161,6 @@ function styles(): string {
 
     .panel-resize {
       position: absolute;
-      bottom: 2px;
-      right: 2px;
       width: 16px;
       height: 16px;
       border: 0;
@@ -170,13 +169,25 @@ function styles(): string {
       margin: 0;
       color: var(--myspace-panel-text, #1f2937);
       opacity: 0.3;
-      cursor: nwse-resize;
       transition: opacity 120ms ease;
       display: flex;
       align-items: center;
       justify-content: center;
-      border-radius: 0 0 8px 0;
       z-index: 10;
+    }
+
+    .panel-resize.resize-bottom {
+      bottom: 2px;
+      right: 2px;
+      cursor: nwse-resize;
+      border-radius: 0 0 8px 0;
+    }
+
+    .panel-resize.resize-top {
+      top: 2px;
+      right: 28px;
+      cursor: ns-resize;
+      border-radius: 4px;
     }
 
     .panel:hover .panel-resize,
@@ -659,6 +670,7 @@ export class PanelInjector {
 
   private debugHost: HTMLDivElement | null = null;
   private debugShadowRootNode: ShadowRoot | null = null;
+  private activeDragCleanup: (() => void) | null = null;
 
   constructor(
     private readonly onManualResize?: (payload: ManualResizePayload) => void,
@@ -673,6 +685,7 @@ export class PanelInjector {
   private attachResizeBehavior(
     entry: PanelHostEntry,
     handle: HTMLButtonElement,
+    isTop = false,
   ): void {
     if (!this.onManualResize) {
       handle.hidden = true;
@@ -691,7 +704,15 @@ export class PanelInjector {
       const startLeft = entry.host.offsetLeft;
       const startTop = entry.host.offsetTop;
 
-      const onPointerMove = (moveEvent: PointerEvent) => {
+      let rAF = 0;
+      let lastMoveEvent: PointerEvent | null = null;
+
+      const update = () => {
+        rAF = 0;
+        if (!lastMoveEvent) {
+          return;
+        }
+        const moveEvent = lastMoveEvent;
         const deltaX = moveEvent.clientX - startX;
         const deltaY = moveEvent.clientY - startY;
 
@@ -700,11 +721,14 @@ export class PanelInjector {
 
         const width = Math.max(
           FLEX_MIN_PANEL_WIDTH,
-          Math.min(Math.round(startWidth + deltaX), maxWidth),
+          Math.min(Math.round(startWidth + (isTop ? 0 : deltaX)), maxWidth),
         );
         const height = Math.max(
           FLEX_MIN_PANEL_HEIGHT,
-          Math.min(Math.round(startHeight + deltaY), maxHeight),
+          Math.min(
+            Math.round(isTop ? startHeight - deltaY : startHeight + deltaY),
+            maxHeight,
+          ),
         );
 
         const maxRight = window.scrollX + window.innerWidth - SAFE_VIEWPORT_MARGIN;
@@ -717,7 +741,7 @@ export class PanelInjector {
 
         const minTop = window.scrollY + SAFE_VIEWPORT_MARGIN;
         const maxBottom = window.scrollY + window.innerHeight - SAFE_VIEWPORT_MARGIN;
-        let nextTop = startTop;
+        let nextTop = isTop ? startTop + (startHeight - height) : startTop;
         if (nextTop + height > maxBottom) {
           nextTop = maxBottom - height;
         }
@@ -741,9 +765,26 @@ export class PanelInjector {
         handle.setAttribute("aria-valuenow", String(Math.round(height)));
       };
 
-      const onPointerUp = () => {
+      const onPointerMove = (moveEvent: PointerEvent) => {
+        lastMoveEvent = moveEvent;
+        if (rAF === 0) {
+          rAF = window.requestAnimationFrame(update);
+        }
+      };
+
+      const cleanup = () => {
+        if (rAF !== 0) {
+          window.cancelAnimationFrame(rAF);
+          rAF = 0;
+        }
         window.removeEventListener("pointermove", onPointerMove);
         window.removeEventListener("pointerup", onPointerUp);
+        window.removeEventListener("pointercancel", onPointerUp);
+        this.activeDragCleanup = null;
+      };
+
+      const onPointerUp = () => {
+        cleanup();
 
         this.onManualResize?.({
           panelWidth: entry.host.offsetWidth,
@@ -751,8 +792,10 @@ export class PanelInjector {
         });
       };
 
+      this.activeDragCleanup = cleanup;
       window.addEventListener("pointermove", onPointerMove);
       window.addEventListener("pointerup", onPointerUp, { once: true });
+      window.addEventListener("pointercancel", onPointerUp, { once: true });
     });
 
     handle.setAttribute("role", "slider");
@@ -979,7 +1022,21 @@ export class PanelInjector {
         </svg>
       `;
       section.appendChild(resizeHandleBottom);
-      this.attachResizeBehavior(entry, resizeHandleBottom);
+      this.attachResizeBehavior(entry, resizeHandleBottom, false);
+
+      const resizeHandleTop = document.createElement("button");
+      resizeHandleTop.className = "panel-resize resize-top";
+      resizeHandleTop.type = "button";
+      resizeHandleTop.setAttribute("aria-label", "Resize MySpace Assistant panel from top");
+      resizeHandleTop.innerHTML = `
+        <svg viewBox="0 0 10 10" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+          <line x1="2.5" y1="8.5" x2="8.5" y2="2.5"></line>
+          <line x1="5.5" y1="8.5" x2="8.5" y2="5.5"></line>
+          <line x1="8.5" y1="8.5" x2="8.5" y2="8.5" stroke-width="2"></line>
+        </svg>
+      `;
+      section.appendChild(resizeHandleTop);
+      this.attachResizeBehavior(entry, resizeHandleTop, true);
 
       root.appendChild(section);
 
@@ -991,6 +1048,7 @@ export class PanelInjector {
         compactLabel: null,
         closeButton,
         resizeHandleBottom,
+        resizeHandleTop,
       };
     }
 
@@ -1073,6 +1131,10 @@ export class PanelInjector {
   }
 
   private clearPanels(): void {
+    if (this.activeDragCleanup) {
+      this.activeDragCleanup();
+      this.activeDragCleanup = null;
+    }
     for (const panelId of [...this.panelHosts.keys()]) {
       this.removePanelHost(panelId);
     }
@@ -1106,15 +1168,20 @@ export class PanelInjector {
   }
 
   private renderDebugOverlay(candidates: WhitespaceCandidate[], enabled: boolean): void {
-    this.ensureDebugHost();
-
-    if (!this.debugHost || !this.debugShadowRootNode) {
+    if (!enabled) {
+      if (this.debugHost) {
+        if (this.debugHost.parentElement) {
+          this.debugHost.parentElement.removeChild(this.debugHost);
+        }
+        this.debugHost = null;
+        this.debugShadowRootNode = null;
+      }
       return;
     }
 
-    if (!enabled) {
-      this.debugHost.style.display = "none";
-      this.debugShadowRootNode.innerHTML = "";
+    this.ensureDebugHost();
+
+    if (!this.debugHost || !this.debugShadowRootNode) {
       return;
     }
 
@@ -1165,10 +1232,10 @@ export class PanelInjector {
       activeIds.add(placement.id);
 
       const sampleKey = [
-        Math.round((placement.panelX - window.scrollX) / 10),
-        Math.round((placement.panelY - window.scrollY) / 10),
-        Math.round(placement.panelWidth / 12),
-        Math.round(placement.panelHeight / 12),
+        Math.round(placement.panelX / 30),
+        Math.round(placement.panelY / 30),
+        Math.round(placement.panelWidth / 24),
+        Math.round(placement.panelHeight / 24),
       ].join(":");
 
       let matchedBackground = entry.cachedSampleColor;
@@ -1241,6 +1308,10 @@ export class PanelInjector {
   }
 
   destroy(): void {
+    if (this.activeDragCleanup) {
+      this.activeDragCleanup();
+      this.activeDragCleanup = null;
+    }
     this.clearPanels();
 
     if (this.debugHost && this.debugHost.parentElement) {
