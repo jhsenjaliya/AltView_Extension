@@ -191,25 +191,38 @@ async function loadActiveTabContext(): Promise<void> {
     return;
   }
 
-  const [activeTab] = await chrome.tabs.query({
-    active: true,
-    currentWindow: true,
-  });
-
-  activeTabContext.tabId = typeof activeTab?.id === "number" ? activeTab.id : null;
-
-  const url = activeTab?.url;
-  if (!url) {
-    activeTabContext.hostname = "";
-    activeTabContext.pathname = "/";
-    return;
-  }
-
   try {
-    const parsed = new URL(url);
-    activeTabContext.hostname = parsed.hostname.toLowerCase();
-    activeTabContext.pathname = parsed.pathname || "/";
+    const queryTab = async (): Promise<chrome.tabs.Tab | undefined> => {
+      const focusedTabs = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+      if (focusedTabs.length > 0 && focusedTabs[0]) {
+        return focusedTabs[0];
+      }
+      const currentTabs = await chrome.tabs.query({ active: true, currentWindow: true });
+      return currentTabs[0];
+    };
+
+    const timeout = new Promise<undefined>((resolve) => setTimeout(resolve, 400));
+    const activeTab = await Promise.race([queryTab(), timeout]);
+
+    activeTabContext.tabId = typeof activeTab?.id === "number" ? activeTab.id : null;
+
+    const url = activeTab?.url;
+    if (!url) {
+      activeTabContext.hostname = "";
+      activeTabContext.pathname = "/";
+      return;
+    }
+
+    try {
+      const parsed = new URL(url);
+      activeTabContext.hostname = parsed.hostname.toLowerCase();
+      activeTabContext.pathname = parsed.pathname || "/";
+    } catch {
+      activeTabContext.hostname = "";
+      activeTabContext.pathname = "/";
+    }
   } catch {
+    activeTabContext.tabId = null;
     activeTabContext.hostname = "";
     activeTabContext.pathname = "/";
   }
@@ -721,7 +734,14 @@ function setupSidePreferenceTiles(): void {
 }
 
 function closeConfigSurface(): void {
-  window.close();
+  // In a popup window.close() works; in a side panel it's a no-op.
+  // Scroll to top so the user sees the saved status message.
+  try {
+    window.close();
+  } catch {
+    // ignore — side panel or full-page tab
+  }
+  window.scrollTo({ top: 0, behavior: "smooth" });
 }
 
 async function loadOptions(): Promise<void> {
@@ -824,13 +844,33 @@ async function saveOptions(): Promise<void> {
   });
 
   setStatus("Saved");
+  void broadcastPreferencesChanged();
   closeConfigSurface();
+}
+
+async function broadcastPreferencesChanged(): Promise<void> {
+  if (typeof chrome === "undefined" || !chrome.tabs?.query) {
+    return;
+  }
+  try {
+    const tabs = await chrome.tabs.query({});
+    for (const tab of tabs) {
+      if (typeof tab.id === "number") {
+        chrome.tabs.sendMessage(tab.id, {
+          type: "MYSPACE_ASSIST_PREFERENCES_CHANGED",
+        }).catch(() => undefined);
+      }
+    }
+  } catch {
+    // ignore
+  }
 }
 
 async function saveEnabledImmediately(): Promise<void> {
   const enabled = byId<HTMLInputElement>("enabled").checked;
   await saveUserPreferences({ enabled });
   setStatus(enabled ? "Extension enabled" : "Extension disabled", 1600);
+  void broadcastPreferencesChanged();
 }
 
 async function saveDomainPresetPreferenceImmediately(): Promise<void> {
@@ -899,7 +939,17 @@ function bootstrap(): void {
     renderSizePreview();
   });
 
-  void loadActiveTabContext().then(() => loadOptions());
+  // 1. Load preferences and populate all UI controls immediately (takes <5ms)
+  void loadOptions();
+
+  // 2. Query tab context asynchronously without blocking UI render
+  void loadActiveTabContext().then(() => refreshCurrentSitePresetStatus());
 }
 
-document.addEventListener("DOMContentLoaded", bootstrap);
+if (typeof document !== "undefined") {
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", bootstrap);
+  } else {
+    bootstrap();
+  }
+}

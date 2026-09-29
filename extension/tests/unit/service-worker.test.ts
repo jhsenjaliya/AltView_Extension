@@ -10,6 +10,7 @@ interface WorkerHarness {
   setBadgeText: Mock;
   setBadgeBackgroundColor: Mock;
   setTitle: Mock;
+  setPanelBehavior: Mock;
 }
 
 function installWorkerChrome(enabled: boolean): WorkerHarness {
@@ -17,6 +18,7 @@ function installWorkerChrome(enabled: boolean): WorkerHarness {
     setBadgeText: vi.fn().mockResolvedValue(undefined),
     setBadgeBackgroundColor: vi.fn().mockResolvedValue(undefined),
     setTitle: vi.fn().mockResolvedValue(undefined),
+    setPanelBehavior: vi.fn().mockResolvedValue(undefined),
   };
   const sync = {
     get: vi.fn((key: string, callback: (value: Record<string, unknown>) => void) => {
@@ -30,6 +32,10 @@ function installWorkerChrome(enabled: boolean): WorkerHarness {
       setBadgeText: harness.setBadgeText,
       setBadgeBackgroundColor: harness.setBadgeBackgroundColor,
       setTitle: harness.setTitle,
+      onClicked: { addListener: vi.fn() },
+    },
+    sidePanel: {
+      setPanelBehavior: harness.setPanelBehavior,
     },
     runtime: {
       onInstalled: {
@@ -81,8 +87,17 @@ describe("service worker action state", () => {
     await vi.waitFor(() => {
       expect(harness.setBadgeText).toHaveBeenCalledWith({ text: "OFF" });
       expect(harness.setTitle).toHaveBeenCalledWith({
-        title: "MySpace Assistant is disabled. Click to open config.",
+        title: "AltView is disabled. Click to open side panel.",
       });
+    });
+  });
+
+  it("configures the side panel to open on action click", async () => {
+    const harness = installWorkerChrome(false);
+    await import("../../src/background/service-worker");
+
+    expect(harness.setPanelBehavior).toHaveBeenCalledWith({
+      openPanelOnActionClick: true,
     });
   });
 
@@ -103,7 +118,7 @@ describe("service worker action state", () => {
     await vi.waitFor(() => {
       expect(harness.setBadgeText).toHaveBeenCalledWith({ text: "ON" });
       expect(harness.setTitle).toHaveBeenCalledWith({
-        title: "MySpace Assistant is enabled. Click to open config.",
+        title: "AltView is enabled. Click to open side panel.",
       });
     });
   });

@@ -10,7 +10,7 @@ export class SiteAdapterRegistry {
   }
 
   isAdapterEnabled(adapter: SiteAdapter, prefs: UserPreferences, hostname: string): boolean {
-    if (!prefs.siteRestructuringEnabled) {
+    if (prefs.enabled === false || !prefs.siteRestructuringEnabled) {
       return false;
     }
 

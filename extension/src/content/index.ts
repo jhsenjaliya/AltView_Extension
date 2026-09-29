@@ -482,8 +482,8 @@ export class ContentRuntime {
 
     if (typeof chrome !== "undefined" && chrome.runtime?.onMessage) {
       this.messageListener = (message, _sender, sendResponse) => {
-        if (message?.type === "MYSPACE_ASSIST_TAB_ACTIVATED") {
-          this.requestRunCycle();
+        if (message?.type === "MYSPACE_ASSIST_TAB_ACTIVATED" || message?.type === "MYSPACE_ASSIST_PREFERENCES_CHANGED") {
+          void this.refreshPreferences();
           return false;
         }
 
@@ -521,7 +521,7 @@ export class ContentRuntime {
   }
 
   private hasActiveOrMatchingAdapter(): boolean {
-    if (!this.prefs || !this.prefs.siteRestructuringEnabled) {
+    if (!this.prefs || !this.prefs.enabled || !this.prefs.siteRestructuringEnabled) {
       return false;
     }
     try {
@@ -544,7 +544,7 @@ export class ContentRuntime {
   }
 
   private shouldDisable(): boolean {
-    if (!this.prefs) {
+    if (!this.prefs || !this.prefs.enabled) {
       return true;
     }
 
@@ -552,11 +552,7 @@ export class ContentRuntime {
       return true;
     }
 
-    if (this.hasActiveOrMatchingAdapter()) {
-      return false;
-    }
-
-    return !this.prefs.enabled;
+    return false;
   }
 
   private getDisableReason(): "BLOCKED_SITE" | "PERMISSION_DISABLED" {
@@ -575,7 +571,8 @@ export class ContentRuntime {
     const activeAdapter = this.adapterRegistry.getActiveAdapter();
     if (
       activeAdapter &&
-      (!this.prefs.siteRestructuringEnabled ||
+      (!this.prefs.enabled ||
+        !this.prefs.siteRestructuringEnabled ||
         !this.adapterRegistry.isAdapterEnabled(
           activeAdapter,
           this.prefs,

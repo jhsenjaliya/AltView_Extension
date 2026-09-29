@@ -1058,12 +1058,12 @@ export class PanelInjector {
       const section = document.createElement("section");
       section.className = "panel shell";
       section.setAttribute("role", "complementary");
-      section.setAttribute("aria-label", "MySpace Assistant panel");
+      section.setAttribute("aria-label", "AltView panel");
 
       const closeButton = document.createElement("button");
       closeButton.className = "panel-close";
       closeButton.type = "button";
-      closeButton.setAttribute("aria-label", "Close MySpace Assistant");
+      closeButton.setAttribute("aria-label", "Close AltView");
       closeButton.innerHTML = `
         <svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
           <line x1="2.5" y1="2.5" x2="9.5" y2="9.5"></line>
@@ -1092,7 +1092,7 @@ export class PanelInjector {
       const resizeHandleBottom = document.createElement("button");
       resizeHandleBottom.className = "panel-resize resize-bottom";
       resizeHandleBottom.type = "button";
-      resizeHandleBottom.setAttribute("aria-label", "Resize MySpace Assistant panel");
+      resizeHandleBottom.setAttribute("aria-label", "Resize AltView panel");
       resizeHandleBottom.innerHTML = `
         <svg viewBox="0 0 10 10" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
           <line x1="8.5" y1="2.5" x2="2.5" y2="8.5"></line>
@@ -1106,7 +1106,7 @@ export class PanelInjector {
       const resizeHandleTop = document.createElement("button");
       resizeHandleTop.className = "panel-resize resize-top";
       resizeHandleTop.type = "button";
-      resizeHandleTop.setAttribute("aria-label", "Resize MySpace Assistant panel from top");
+      resizeHandleTop.setAttribute("aria-label", "Resize AltView panel from top");
       resizeHandleTop.innerHTML = `
         <svg viewBox="0 0 10 10" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
           <line x1="2.5" y1="8.5" x2="8.5" y2="2.5"></line>
@@ -1134,9 +1134,9 @@ export class PanelInjector {
     const button = document.createElement("button");
     button.className = "compact shell";
     button.type = "button";
-    button.setAttribute("aria-label", "Open MySpace Assistant");
+    button.setAttribute("aria-label", "Open AltView");
     const label = document.createElement("span");
-    label.textContent = "MySpace Assist";
+    label.textContent = "AltView";
     button.appendChild(label);
     root.appendChild(button);
 
@@ -1169,13 +1169,13 @@ export class PanelInjector {
     content: AssistContentCard | null,
   ): void {
     if (mode === "compact") {
-      if (domRefs.compactLabel && domRefs.compactLabel.textContent !== "MySpace Assist") {
-        domRefs.compactLabel.textContent = "MySpace Assist";
+      if (domRefs.compactLabel && domRefs.compactLabel.textContent !== "AltView") {
+        domRefs.compactLabel.textContent = "AltView";
       }
       return;
     }
 
-    const title = content?.title ?? "MySpace Assistant";
+    const title = content?.title ?? "AltView";
     const body = content?.body ?? "Whitespace reserved for assistive content.";
     const source =
       content && (content.source === "remote" || content.source === "api")

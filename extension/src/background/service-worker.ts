@@ -14,8 +14,8 @@ async function updateActionState(enabled: boolean): Promise<void> {
   });
   await chrome.action.setTitle({
     title: enabled
-      ? "MySpace Assistant is enabled. Click to open config."
-      : "MySpace Assistant is disabled. Click to open config.",
+      ? "AltView is enabled. Click to open side panel."
+      : "AltView is disabled. Click to open side panel.",
   });
 }
 
@@ -25,10 +25,42 @@ async function syncActionStateFromPreferences(): Promise<void> {
 }
 
 
+async function configureSidePanel(): Promise<void> {
+  if (typeof chrome !== "undefined" && chrome.sidePanel?.setPanelBehavior) {
+    try {
+      await chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true });
+    } catch (error) {
+      console.warn("[AltView] setPanelBehavior failed:", error);
+    }
+  }
+}
+
 chrome.runtime.onInstalled.addListener(() => {
   console.info("[myspace-assistant] Extension installed.");
+  void configureSidePanel();
   void syncActionStateFromPreferences();
 });
+
+chrome.runtime.onStartup.addListener(() => {
+  void configureSidePanel();
+  void syncActionStateFromPreferences();
+});
+
+// Configure side panel behavior immediately at top-level
+void configureSidePanel();
+
+// Fallback action click listener if setPanelBehavior has not yet taken effect
+if (typeof chrome !== "undefined" && chrome.action?.onClicked) {
+  chrome.action.onClicked.addListener(async (tab) => {
+    if (typeof tab?.windowId === "number" && chrome.sidePanel?.open) {
+      try {
+        await chrome.sidePanel.open({ windowId: tab.windowId });
+      } catch (error) {
+        console.warn("[AltView] sidePanel.open failed:", error);
+      }
+    }
+  });
+}
 
 chrome.tabs.onActivated.addListener((activeInfo) => {
   void chrome.tabs

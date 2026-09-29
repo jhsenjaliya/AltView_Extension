@@ -2,59 +2,27 @@ import { expect, test } from "./extension-fixture";
 
 const FIXTURE_ROOT = "http://127.0.0.1:4173/tests/fixtures";
 
-test("uses the manifest-owned config popup and never creates a detached surface", async ({ context, extensionId }) => {
+test("declares a side panel instead of a popup in the manifest", async ({ context, extensionId }) => {
   const extensionPage = await context.newPage();
   await extensionPage.goto(`chrome-extension://${extensionId}/config.html`);
-  const normalTabsBefore = context
-    .pages()
-    .filter((candidate) => /^https?:/.test(candidate.url())).length;
   const result = await extensionPage.evaluate(async () => {
     const manifest = await fetch(chrome.runtime.getURL("manifest.json")).then(
       (response) => response.json(),
-    ) as { action?: { default_popup?: string } };
+    ) as { action?: { default_popup?: string }; side_panel?: { default_path?: string } };
     return {
       manifestPopup: manifest.action?.default_popup,
-      popup: await chrome.action.getPopup({}),
+      sidePanelPath: manifest.side_panel?.default_path,
     };
   });
-  const cdp = await context.newCDPSession(extensionPage);
-  const beforeTargets = await cdp.send("Target.getTargets");
-  const beforeIds = new Set(
-    beforeTargets.targetInfos.map((target) => target.targetId),
-  );
-  await extensionPage.evaluate(async () => {
-    await chrome.action.openPopup();
-  });
-  await expect.poll(async () => {
-    const current = await cdp.send("Target.getTargets");
-    return current.targetInfos.filter(
-      (target) =>
-        !beforeIds.has(target.targetId) &&
-        target.type === "page" &&
-        target.url === `chrome-extension://${extensionId}/config.html`,
-    ).length;
-  }).toBe(1);
-  const afterTargets = await cdp.send("Target.getTargets");
-  const actionTarget = afterTargets.targetInfos.find(
-    (target) =>
-      !beforeIds.has(target.targetId) &&
-      target.type === "page" &&
-      target.url === `chrome-extension://${extensionId}/config.html`,
-  );
-
-  expect(result.manifestPopup).toBe("config.html");
-  expect(result.popup).toContain("config.html");
-  expect(actionTarget?.url).toBe(`chrome-extension://${extensionId}/config.html`);
-  expect(
-    context.pages().filter((candidate) => /^https?:/.test(candidate.url())),
-  ).toHaveLength(normalTabsBefore);
+  expect(result.manifestPopup).toBeUndefined();
+  expect(result.sidePanelPath).toBe("config.html");
 });
 
-test("has zero horizontal overflow at supported popup widths", async ({ context, extensionId }) => {
+test("opens config.html as an extension page without layout overflow", async ({ context, extensionId }) => {
   const extensionPage = await context.newPage();
-  for (const width of [480, 540, 560]) {
+  for (const width of [360, 400, 540]) {
     await extensionPage.setViewportSize({ width, height: 720 });
-    await extensionPage.goto(`chrome-extension://${extensionId}/config.html?width=${width}`);
+    await extensionPage.goto(`chrome-extension://${extensionId}/config.html`);
     await expect(extensionPage.locator("#saveButton")).toBeVisible();
     const dimensions = await extensionPage.evaluate(() => ({
       scrollWidth: document.documentElement.scrollWidth,
@@ -67,7 +35,7 @@ test("has zero horizontal overflow at supported popup widths", async ({ context,
 test("supports keyboard-only config handles and reduced motion", async ({ context, extensionId }) => {
   const extensionPage = await context.newPage();
   await extensionPage.emulateMedia({ reducedMotion: "reduce" });
-  await extensionPage.setViewportSize({ width: 540, height: 720 });
+  await extensionPage.setViewportSize({ width: 400, height: 720 });
   await extensionPage.goto(`chrome-extension://${extensionId}/config.html`);
 
   const panelHandle = extensionPage.locator("#panelCornerHandle");
@@ -155,7 +123,7 @@ test("restores a persisted exact-page size override", async ({ page, context, ex
 
 test("resizes the preview with the mouse and ends the drag on release", async ({ context, extensionId }) => {
   const extensionPage = await context.newPage();
-  await extensionPage.setViewportSize({ width: 540, height: 600 });
+  await extensionPage.setViewportSize({ width: 400, height: 600 });
   await extensionPage.goto(`chrome-extension://${extensionId}/config.html`);
   const occupancy = extensionPage.locator("#panelOccupancyPercent");
   await expect(occupancy).toHaveValue("50");
@@ -180,7 +148,7 @@ test("resizes the preview with the mouse and ends the drag on release", async ({
 
 test("saves settings while a stale endpoint sits in the hidden remote field", async ({ context, extensionId }) => {
   const extensionPage = await context.newPage();
-  await extensionPage.setViewportSize({ width: 540, height: 600 });
+  await extensionPage.setViewportSize({ width: 400, height: 600 });
   await extensionPage.goto(`chrome-extension://${extensionId}/config.html`);
   await expect(extensionPage.locator("#remoteEndpointGroup")).toBeHidden();
   await extensionPage.locator("#remoteEndpoint").evaluate((input) => {
@@ -188,10 +156,9 @@ test("saves settings while a stale endpoint sits in the hidden remote field", as
   });
   await extensionPage.click('[data-panel-side="left"]');
 
-  await Promise.all([
-    extensionPage.waitForEvent("close"),
-    extensionPage.click("#saveButton"),
-  ]);
+  // Side panel doesn't close on save, so just click and wait for status.
+  await extensionPage.click("#saveButton");
+  await expect(extensionPage.locator("#status")).toHaveText("Saved");
 
   const reader = await context.newPage();
   await reader.goto(`chrome-extension://${extensionId}/config.html`);

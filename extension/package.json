@@ -1,12 +1,22 @@
 {
-  "name": "myspace-whitespace-assistant",
+  "name": "altview",
   "version": "0.1.0",
-  "description": "Chrome extension that detects whitespace and injects assistive panel",
-  "private": "true",
+  "description": "Smart web companion turning unused webpage whitespace into an assistive workspace with productivity widgets and restructured AI search views.",
+  "homepage": "https://github.com/jhsenjaliya/XSpace",
+  "keywords": [
+    "chrome-extension",
+    "productivity",
+    "whitespace-assistant",
+    "search-restructuring",
+    "ai-overview",
+    "manifest-v3"
+  ],
+  "private": true,
   "type": "commonjs",
   "scripts": {
     "clean": "rm -rf dist",
     "build": "node ./scripts/build.mjs",
+    "package": "node ./scripts/build.mjs && node ./scripts/package.mjs",
     "typecheck": "tsc --noEmit",
     "test": "run-s test:unit test:integration test:contract",
     "test:unit": "vitest run tests/unit",

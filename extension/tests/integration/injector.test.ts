@@ -67,7 +67,7 @@ describe("PanelInjector", () => {
     expect(host?.style.height).toBe("640px");
 
     const rootMarkup = host?.shadowRoot?.textContent ?? "";
-    expect(rootMarkup).toContain("MySpace Assistant");
+    expect(rootMarkup).toContain("AltView");
 
     injector.destroy();
   });

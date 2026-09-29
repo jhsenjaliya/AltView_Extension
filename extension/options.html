@@ -3,8 +3,8 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>MySpace Assistant Config</title>
-    <script src="options.js"></script>
+    <title>AltView Config</title>
+    <script src="options.js" defer></script>
     <style>
       :root {
         color-scheme: light;
@@ -36,18 +36,19 @@
       html,
       body {
         margin: 0;
-        width: 540px;
-        min-width: 480px;
-        max-width: 560px;
-        height: 600px;
-        min-height: 600px;
-        max-height: 600px;
+        width: 100%;
+        min-width: 320px;
+        max-width: 100%;
+        height: 100%;
+        min-height: 100vh;
+        max-height: none;
       }
 
       body {
         font-family: "SF Pro Text", "Segoe UI", -apple-system, BlinkMacSystemFont, sans-serif;
         color: var(--text);
-        overflow: hidden;
+        overflow-y: auto;
+        overflow-x: hidden;
         background:
           radial-gradient(120% 80% at 10% -12%, #ffffff 0%, transparent 58%),
           linear-gradient(165deg, var(--bg-a), var(--bg-b));
@@ -55,9 +56,10 @@
 
       .config-shell {
         width: 100%;
-        height: 100%;
+        min-height: 100%;
         margin: 0 auto;
         padding: 8px;
+        padding-bottom: 16px;
       }
 
       .card {
@@ -68,7 +70,7 @@
         background: var(--surface);
         box-shadow: 0 14px 36px rgba(24, 40, 75, 0.14);
         overflow: hidden;
-        height: 100%;
+        min-height: 100%;
       }
 
       .header {
@@ -524,19 +526,9 @@
         color: var(--success);
       }
 
+      /* Full-page options tab (wider than a side panel) */
       @media (min-width: 700px) {
-        html,
         body {
-          width: 100% !important;
-          min-width: 100% !important;
-          max-width: none !important;
-          height: 100% !important;
-          min-height: 100% !important;
-          max-height: none !important;
-        }
-
-        body {
-          overflow: auto;
           padding: 16px;
         }
 
@@ -545,13 +537,7 @@
           min-height: calc(100vh - 32px);
         }
 
-        .card {
-          height: auto;
-          max-height: none;
-        }
-
         .form {
-          min-height: auto;
           overflow: visible;
         }
       }
@@ -576,7 +562,7 @@
               <span class="switch-track"><span class="switch-thumb"></span></span>
             </label>
           </div>
-          <p class="eyebrow">MySpace Assistant</p>
+          <p class="eyebrow">AltView</p>
           <h1 class="title">Configuration Center</h1>
           <p class="subtitle">
             Set panel size visually, choose content tiles, and control placement side with direct controls.

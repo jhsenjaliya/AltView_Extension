@@ -1,0 +1,37 @@
+import { execFileSync } from "node:child_process";
+import { readFileSync, rmSync, existsSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const root = path.resolve(__dirname, "..");
+const dist = path.join(root, "dist");
+const manifestPath = path.join(root, "manifest.json");
+
+const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+const version = manifest.version || "0.1.0";
+const zipName = `altview-v${version}.zip`;
+const zipPath = path.join(root, zipName);
+
+console.log(`Packaging AltView v${version} for Chrome Web Store...`);
+
+if (existsSync(zipPath)) {
+  rmSync(zipPath);
+}
+
+// Create clean zip from dist directory, excluding source maps and system artifacts
+try {
+  execFileSync(
+    "zip",
+    ["-r", "-q", zipPath, ".", "-x", "*.map", "-x", "*.DS_Store*", "-x", "*__MACOSX*"],
+    {
+      cwd: dist,
+    },
+  );
+  console.log(`Successfully created launch package: ${zipName}`);
+  console.log(`Path: ${zipPath}`);
+} catch (error) {
+  console.error("Failed to create zip package:", error);
+  process.exit(1);
+}

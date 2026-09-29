@@ -1,27 +1,31 @@
 {
   "manifest_version": 3,
-  "name": "MySpace Whitespace Assistant",
+  "name": "AltView",
   "version": "0.1.0",
-  "description": "Detects safe webpage whitespace and injects an assistive panel.",
+  "description": "Transforms unused webpage whitespace into a clean assistive workspace with productivity widgets and restructured AI search views.",
+  "author": "AltView Team",
+  "homepage_url": "https://github.com/jhsenjaliya/XSpace",
   "icons": {
-    "16": "assets/icons/assist-orb/16.png",
-    "32": "assets/icons/assist-orb/32.png",
-    "48": "assets/icons/assist-orb/48.png",
-    "128": "assets/icons/assist-orb/128.png"
+    "16": "assets/icons/altview/16.png",
+    "32": "assets/icons/altview/32.png",
+    "48": "assets/icons/altview/48.png",
+    "128": "assets/icons/altview/128.png"
   },
-  "permissions": ["storage", "tabs"],
+  "permissions": ["storage", "tabs", "sidePanel"],
   "host_permissions": ["http://*/*", "https://*/*"],
   "background": {
     "service_worker": "background.js"
   },
   "action": {
-    "default_title": "MySpace Assistant",
-    "default_popup": "config.html",
+    "default_title": "AltView",
     "default_icon": {
-      "16": "assets/icons/assist-orb/16.png",
-      "32": "assets/icons/assist-orb/32.png",
-      "48": "assets/icons/assist-orb/48.png"
+      "16": "assets/icons/altview/16.png",
+      "32": "assets/icons/altview/32.png",
+      "48": "assets/icons/altview/48.png"
     }
+  },
+  "side_panel": {
+    "default_path": "config.html"
   },
   "options_page": "config.html",
   "content_scripts": [

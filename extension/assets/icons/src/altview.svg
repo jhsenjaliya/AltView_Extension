@@ -1,0 +1,56 @@
+<svg xmlns='http://www.w3.org/2000/svg' width='128' height='128' viewBox='0 0 128 128'>
+  <defs>
+    <linearGradient id='bg' x1='0' y1='0' x2='0.6' y2='1'>
+      <stop offset='0%' stop-color='#4338CA'/>
+      <stop offset='100%' stop-color='#2563EB'/>
+    </linearGradient>
+    <filter id='glow'>
+      <feGaussianBlur stdDeviation='3' result='blur'/>
+      <feMerge>
+        <feMergeNode in='blur'/>
+        <feMergeNode in='SourceGraphic'/>
+      </feMerge>
+    </filter>
+  </defs>
+
+  <!-- Background rounded square -->
+  <rect x='4' y='4' width='120' height='120' rx='26' fill='url(#bg)'/>
+
+  <!-- Left side: webpage text lines -->
+  <rect x='18' y='34' width='34' height='5' rx='2.5' fill='#fff' opacity='0.9'/>
+  <rect x='18' y='46' width='28' height='5' rx='2.5' fill='#fff' opacity='0.7'/>
+  <rect x='18' y='58' width='32' height='5' rx='2.5' fill='#fff' opacity='0.9'/>
+  <rect x='18' y='70' width='24' height='5' rx='2.5' fill='#fff' opacity='0.7'/>
+  <rect x='18' y='82' width='30' height='5' rx='2.5' fill='#fff' opacity='0.9'/>
+
+  <!-- Center divider -->
+  <rect x='60' y='28' width='2' height='72' rx='1' fill='#fff' opacity='0.5'/>
+
+  <!-- Right side: widget cards with glow -->
+  <g filter='url(#glow)'>
+    <rect x='72' y='30' width='36' height='18' rx='5' fill='#fff' opacity='0.95'/>
+    <rect x='72' y='54' width='36' height='18' rx='5' fill='#fff' opacity='0.95'/>
+    <rect x='72' y='78' width='36' height='18' rx='5' fill='#fff' opacity='0.95'/>
+  </g>
+
+  <!-- Widget card inner details -->
+  <!-- Card 1: mini calendar grid -->
+  <rect x='76' y='34' width='3' height='3' rx='0.5' fill='#4338CA' opacity='0.6'/>
+  <rect x='81' y='34' width='3' height='3' rx='0.5' fill='#4338CA' opacity='0.4'/>
+  <rect x='86' y='34' width='3' height='3' rx='0.5' fill='#4338CA' opacity='0.6'/>
+  <rect x='91' y='34' width='3' height='3' rx='0.5' fill='#4338CA' opacity='0.4'/>
+  <rect x='76' y='39' width='3' height='3' rx='0.5' fill='#4338CA' opacity='0.4'/>
+  <rect x='81' y='39' width='3' height='3' rx='0.5' fill='#2563EB' opacity='0.8'/>
+  <rect x='86' y='39' width='3' height='3' rx='0.5' fill='#4338CA' opacity='0.4'/>
+  <rect x='91' y='39' width='3' height='3' rx='0.5' fill='#4338CA' opacity='0.6'/>
+
+  <!-- Card 2: mini text lines (news) -->
+  <rect x='76' y='59' width='22' height='3' rx='1.5' fill='#4338CA' opacity='0.5'/>
+  <rect x='76' y='64' width='16' height='3' rx='1.5' fill='#4338CA' opacity='0.35'/>
+
+  <!-- Card 3: mini chart line -->
+  <polyline points='76,92 81,88 86,90 91,84 96,86 101,82' fill='none' stroke='#2563EB' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' opacity='0.6'/>
+
+  <!-- Sparkle accent -->
+  <path d='M112 20l1.5 4 4 1.5-4 1.5-1.5 4-1.5-4-4-1.5 4-1.5z' fill='#dce8ff' opacity='0.8'/>
+</svg>

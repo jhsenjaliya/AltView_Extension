@@ -27,6 +27,9 @@ const GOOGLE_ANSWER_CLAMP = ".h7Tj7e";
 const GOOGLE_CUSTOM_ANSWER = ".ULSxyf";
 const GOOGLE_WEB_RESULT = ".tF2Cxc, [data-snc]";
 
+// Whitespace padding separating left content pane and right rail content from the dividing line
+const PANE_WHITESPACE_PADDING = "40px";
+
 export class GoogleSearchAdapter implements SiteAdapter {
   readonly id = "google-search-ai-overview";
   readonly version = 1;
@@ -228,6 +231,35 @@ export class GoogleSearchAdapter implements SiteAdapter {
       const targetHeight = (isDirectRcntChild ? aiUnit : target)?.offsetHeight ?? 360;
       const sepHeight = Math.min(Math.max(targetHeight - 40, 240), 480);
 
+      // Relocate search suggestions ("These are results for...", "Search instead for...")
+      // that might be wrapped inside aiUnit, target, or as direct children of rcnt, so they
+      // strictly remain on the left side in #center_col.
+      const rcntDirectSuggestions = Array.from(rcnt.children).filter(
+        (child): child is HTMLElement =>
+          child !== centerCol &&
+          child !== (isDirectRcntChild ? aiUnit : target) &&
+          child.id !== "rhs" &&
+          this.isSearchSuggestion(child as HTMLElement),
+      );
+      const suggestionsToRelocate = [
+        ...rcntDirectSuggestions,
+        ...this.findSearchSuggestionElements(isDirectRcntChild ? aiUnit : target),
+      ];
+
+      if (centerCol && suggestionsToRelocate.length > 0) {
+        const insertionPoint: Node | null = centerCol.firstChild;
+        for (const suggestion of suggestionsToRelocate) {
+          this.ledger.recordNodeRelocation(suggestion);
+          this.ledger.recordStyle(suggestion);
+          suggestion.setAttribute("data-myspace-managed", "true");
+          suggestion.style.setProperty("width", "100%", "important");
+          suggestion.style.setProperty("box-sizing", "border-box", "important");
+          suggestion.style.setProperty("display", "block", "important");
+          suggestion.style.setProperty("margin-bottom", "16px", "important");
+          centerCol.insertBefore(suggestion, insertionPoint);
+        }
+      }
+
       if (isDirectRcntChild) {
         // Case A: Modern Google Search (aiUnit is a direct child of #rcnt, e.g. .bzXtMb holding SafeSearch + AI Overview)
         // Left Column: #center_col (Organic Search Results remain in primary position)
@@ -243,7 +275,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
           centerCol.style.setProperty("float", "left", "important");
           centerCol.style.setProperty("width", isGrid ? "100%" : "652px", "important");
           centerCol.style.setProperty("max-width", "652px", "important");
-          centerCol.style.setProperty("padding-right", "24px", "important");
+          centerCol.style.setProperty("padding-right", PANE_WHITESPACE_PADDING, "important");
           centerCol.style.setProperty("box-sizing", "border-box", "important");
           centerCol.style.setProperty("position", "relative", "important");
           centerCol.style.setProperty("clear", "none", "important");
@@ -271,7 +303,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
         aiUnit.style.setProperty("background-repeat", "no-repeat", "important");
         aiUnit.style.setProperty("background-position", "0px 16px", "important");
         aiUnit.style.setProperty("background-size", `1px ${sepHeight}px`, "important");
-        aiUnit.style.setProperty("padding-left", "24px", "important");
+        aiUnit.style.setProperty("padding-left", PANE_WHITESPACE_PADDING, "important");
         aiUnit.style.setProperty("box-sizing", "border-box", "important");
         aiUnit.style.setProperty("position", "relative", "important");
         aiUnit.style.setProperty("clear", "none", "important");
@@ -330,7 +362,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
           centerCol.style.setProperty("float", "left", "important");
           centerCol.style.setProperty("width", isGrid ? "100%" : "652px", "important");
           centerCol.style.setProperty("max-width", "652px", "important");
-          centerCol.style.setProperty("padding-right", "24px", "important");
+          centerCol.style.setProperty("padding-right", PANE_WHITESPACE_PADDING, "important");
           centerCol.style.setProperty("box-sizing", "border-box", "important");
         }
 
@@ -356,7 +388,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
         rhs.style.setProperty("background-repeat", "no-repeat", "important");
         rhs.style.setProperty("background-position", "0px 16px", "important");
         rhs.style.setProperty("background-size", `1px ${sepHeight}px`, "important");
-        rhs.style.setProperty("padding-left", "24px", "important");
+        rhs.style.setProperty("padding-left", PANE_WHITESPACE_PADDING, "important");
         rhs.style.setProperty("box-sizing", "border-box", "important");
         rhs.style.position = "relative";
         rhs.style.clear = "none";
@@ -498,6 +530,10 @@ export class GoogleSearchAdapter implements SiteAdapter {
       }
 
       if (parent.querySelector(".YNk70c") || parent.querySelector(".EjQTId")) {
+        break;
+      }
+
+      if (this.isSearchSuggestion(parent)) {
         break;
       }
 
@@ -645,6 +681,10 @@ export class GoogleSearchAdapter implements SiteAdapter {
       if (block.parentElement?.closest(GOOGLE_CUSTOM_ANSWER) || block.querySelector(GOOGLE_WEB_RESULT)) {
         return false;
       }
+      // Never treat search or spelling suggestions as custom answers; they belong on the left with general search
+      if (this.isSearchSuggestion(block)) {
+        return false;
+      }
       if (win && typeof win.getComputedStyle === "function") {
         const style = win.getComputedStyle(block);
         if (style.display === "none" || style.visibility === "hidden") {
@@ -655,6 +695,109 @@ export class GoogleSearchAdapter implements SiteAdapter {
         (block.textContent || "").trim() || block.querySelector("img, svg, canvas, video"),
       );
     });
+  }
+
+  // Identifies Google search suggestions, corrections, and spell-check banners
+  // such as "These are results for ...", "Search instead for ...", "Showing results for ...", etc.
+  private isSearchSuggestion(element: Element): boolean {
+    const doc = element.ownerDocument;
+    if (
+      element === doc.body ||
+      element === doc.documentElement ||
+      element.id === "rcnt" ||
+      element.id === "center_col" ||
+      element.id === "search" ||
+      element.id === "rso"
+    ) {
+      return false;
+    }
+
+    // Never classify an element that is or contains an AI Overview or organic web result as a search suggestion
+    if (
+      element.id === "Odp5De" ||
+      element.id === "ai-overview-block" ||
+      element.classList.contains("ai-overview-container") ||
+      element.classList.contains("hdzaWe") ||
+      element.getAttribute("data-attrid") === "AIOverview" ||
+      Boolean(element.querySelector(GOOGLE_WEB_RESULT)) ||
+      Boolean(
+        element.querySelector(
+          "#Odp5De, #ai-overview-block, .ai-overview-container, .hdzaWe, [data-attrid='AIOverview']",
+        ),
+      )
+    ) {
+      return false;
+    }
+
+    if (element.id === "topstuff" || element.id === "taw") {
+      return true;
+    }
+
+    if (
+      element.classList.contains("spell") ||
+      element.classList.contains("spell_orig")
+    ) {
+      return true;
+    }
+
+    const aria = (element.getAttribute("aria-label") || "").toLowerCase();
+    const text = (element.textContent || "").toLowerCase();
+    const combined = `${aria} ${text}`;
+
+    return (
+      combined.includes("these are results for") ||
+      combined.includes("search instead for") ||
+      combined.includes("showing results for") ||
+      combined.includes("did you mean") ||
+      combined.includes("including results for")
+    );
+  }
+
+  // Finds search suggestion elements nested inside an ancestor container (e.g. aiUnit or target)
+  private findSearchSuggestionElements(root: HTMLElement): HTMLElement[] {
+    const found: HTMLElement[] = [];
+    const candidates = Array.from(
+      root.querySelectorAll<HTMLElement>(
+        '#topstuff, #taw, .spell, .spell_orig, [data-async-context*="spell"], div, p, span, a',
+      ),
+    );
+
+    for (const candidate of candidates) {
+      // Skip anything inside the actual AI overview or answers
+      if (
+        candidate.closest(
+          "#Odp5De, #ai-overview-block, .ai-overview-container, .hdzaWe, [data-attrid='AIOverview'], [data-component='uni-ai-generated-summary']",
+        )
+      ) {
+        continue;
+      }
+
+      if (this.isSearchSuggestion(candidate)) {
+        // Find the outermost container within root that only encompasses suggestions
+        let container: HTMLElement = candidate;
+        while (
+          container.parentElement &&
+          container.parentElement !== root &&
+          !container.parentElement.querySelector(
+            "#Odp5De, #ai-overview-block, .ai-overview-container, .hdzaWe, [data-attrid='AIOverview']",
+          ) &&
+          this.isSearchSuggestion(container.parentElement)
+        ) {
+          container = container.parentElement;
+        }
+
+        const existingIdx = found.findIndex(
+          (el) => el.contains(container) || container.contains(el),
+        );
+        if (existingIdx === -1) {
+          found.push(container);
+        } else if (container.contains(found[existingIdx]!)) {
+          found[existingIdx] = container;
+        }
+      }
+    }
+
+    return found;
   }
 
   private isGoogleAiAnswer(element: HTMLElement): boolean {
@@ -1119,7 +1262,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
     this.lastClickedHost = overviewRoot.contains(host) ? host : targetToClick;
 
     try {
-      console.log("[MySpace Assistant] Clicking AI Overview 'Show more' button:", {
+      console.log("[AltView] Clicking AI Overview 'Show more' button:", {
         tag: targetToClick.tagName,
         className: targetToClick.className,
         text: targetToClick.textContent?.trim(),
@@ -1192,7 +1335,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
     const root = container ?? target;
 
     try {
-      console.log("[MySpace Assistant] Starting AI Overview 'Show more' watcher...");
+      console.log("[AltView] Starting AI Overview 'Show more' watcher...");
     } catch {}
 
     // Check immediately first

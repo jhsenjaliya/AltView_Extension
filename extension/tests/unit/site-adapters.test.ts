@@ -95,8 +95,8 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
     // Vertical divider and breathing room
     expect(rhs?.style.backgroundImage).toContain("linear-gradient");
     expect(rhs?.style.backgroundSize).toContain("1px");
-    expect(rhs?.style.paddingLeft).toBe("24px");
-    expect(centerCol?.style.paddingRight).toBe("24px");
+    expect(rhs?.style.paddingLeft).toBe("40px");
+    expect(centerCol?.style.paddingRight).toBe("40px");
 
     // Existing right-side divs should be hidden
     const kp = document.getElementById("knowledge-panel");
@@ -174,10 +174,10 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
     const bz = document.querySelector(".bzXtMb") as HTMLElement;
     const centerCol = document.getElementById("center_col") as HTMLElement;
 
-    expect(centerCol.style.paddingRight).toBe("24px");
+    expect(centerCol.style.paddingRight).toBe("40px");
     expect(bz.style.backgroundImage).toContain("linear-gradient");
     expect(bz.style.backgroundSize).toContain("1px");
-    expect(bz.style.paddingLeft).toBe("24px");
+    expect(bz.style.paddingLeft).toBe("40px");
 
     adapter.restore();
     expect(centerCol.style.paddingRight).toBe("");
@@ -200,6 +200,12 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
       siteRestructuringEnabled: false,
     };
     expect(registry.isAdapterEnabled(matching!, disabledPrefs, "www.google.com")).toBe(false);
+
+    const masterDisabledPrefs = {
+      ...DEFAULT_PREFERENCES,
+      enabled: false,
+    };
+    expect(registry.isAdapterEnabled(matching!, masterDisabledPrefs, "www.google.com")).toBe(false);
 
     const adapterDisabledPrefs = {
       ...DEFAULT_PREFERENCES,
@@ -1165,6 +1171,179 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
     expect(probe.reason).toBe("route-mismatch");
 
     activeTab.remove();
+  });
+
+  it("does not move 'These are results for' or 'Search instead for' to right rail in modern grid layout (Case A)", () => {
+    document.body.innerHTML = `
+      <div id="rcnt" style="display: grid;">
+        <div class="bzXtMb M8OgIe dRpWwb">
+          <div id="taw">
+            <div id="topstuff">
+              <div class="card-section">
+                <span>These are results for <b>react</b></span>
+                <div>Search instead for <a href="/search?q=reacct">reacct</a></div>
+              </div>
+            </div>
+          </div>
+          <div class="YNk70c EjQTId"><span>SafeSearch: Filter</span></div>
+          <div id="Odp5De">
+            <div class="Kevs9">AI Overview Content</div>
+          </div>
+        </div>
+        <div id="center_col">
+          <div id="search">Organic Search Results</div>
+        </div>
+      </div>
+    `;
+
+    const probe = adapter.probe(document);
+    expect(probe.status).toBe("eligible");
+    const applied = adapter.apply(document, probe);
+    expect(applied).toBe(true);
+
+    const bz = document.querySelector(".bzXtMb") as HTMLElement;
+    const centerCol = document.getElementById("center_col") as HTMLElement;
+    const taw = document.getElementById("taw") as HTMLElement;
+    const topstuff = document.getElementById("topstuff") as HTMLElement;
+    const odp = document.getElementById("Odp5De") as HTMLElement;
+
+    // Search suggestions are kept on the left in #center_col
+    expect(centerCol.contains(taw)).toBe(true);
+    expect(centerCol.contains(topstuff)).toBe(true);
+    expect(bz.contains(taw)).toBe(false);
+    expect(bz.contains(topstuff)).toBe(false);
+
+    // AI Overview remains on the right rail inside .bzXtMb
+    expect(bz.contains(odp)).toBe(true);
+    expect(centerCol.contains(odp)).toBe(false);
+
+    // Whitespace padding is 40px on both sides of divider line
+    expect(centerCol.style.paddingRight).toBe("40px");
+    expect(bz.style.paddingLeft).toBe("40px");
+
+    // Restore puts suggestions back into .bzXtMb before Odp5De
+    adapter.restore();
+    expect(bz.contains(taw)).toBe(true);
+    expect(bz.contains(topstuff)).toBe(true);
+    expect(centerCol.contains(taw)).toBe(false);
+    expect(centerCol.style.paddingRight).toBe("");
+    expect(bz.style.paddingLeft).toBe("");
+  });
+
+  it("excludes 'These are results for' and 'Search instead for' from custom answers and leaves them on left", () => {
+    document.body.innerHTML = `
+      <div id="rcnt">
+        <div id="center_col">
+          <div id="search">
+            <div id="rso">
+              <div class="ULSxyf" id="spell-block">
+                <div id="topstuff">
+                  <span>These are results for <b>react</b></span>
+                  <div>Search instead for <a href="/search?q=reacct">reacct</a></div>
+                </div>
+              </div>
+              <div class="ULSxyf" id="weather-block">
+                <h2>Weather Result</h2>
+                <div>82&deg;F Sunny</div>
+              </div>
+              <div class="MjjYud">
+                <div class="tF2Cxc" data-snc="1">
+                  <h3>React Documentation</h3>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    const probe = adapter.probe(document);
+    expect(probe.status).toBe("eligible");
+    expect(probe.targets?.map((t) => t.id)).toEqual(["weather-block"]);
+
+    const applied = adapter.apply(document, probe);
+    expect(applied).toBe(true);
+
+    const rhs = document.getElementById("rhs") as HTMLElement;
+    const centerCol = document.getElementById("center_col") as HTMLElement;
+    const spellBlock = document.getElementById("spell-block") as HTMLElement;
+    const weatherBlock = document.getElementById("weather-block") as HTMLElement;
+
+    // Weather is relocated to right rail
+    expect(rhs.contains(weatherBlock)).toBe(true);
+
+    // Spell suggestions strictly remain on the left in #center_col / #rso
+    expect(centerCol.contains(spellBlock)).toBe(true);
+    expect(rhs.contains(spellBlock)).toBe(false);
+
+    // Whitespace padding between panes
+    expect(centerCol.style.paddingRight).toBe("40px");
+    expect(rhs.style.paddingLeft).toBe("40px");
+
+    adapter.restore();
+    expect(document.getElementById("rso")?.contains(weatherBlock)).toBe(true);
+  });
+
+  it("does not treat a lone search suggestion block as a custom answer (avoids unwanted two-column split)", () => {
+    document.body.innerHTML = `
+      <div id="rcnt">
+        <div id="center_col">
+          <div id="search">
+            <div id="rso">
+              <div class="ULSxyf" id="spell-block">
+                <div class="card-section">
+                  <span>These are results for <b>react</b></span>
+                  <div>Search instead for <a href="/search?q=reacct">reacct</a></div>
+                </div>
+              </div>
+              <div class="MjjYud">
+                <div class="tF2Cxc" data-snc="1">
+                  <h3>React Documentation</h3>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    const probe = adapter.probe(document);
+    // Since the only non-web block is a search suggestion, no custom answers exist
+    expect(probe.status).toBe("ineligible");
+    expect(probe.reason).toBe("target-missing");
+    expect(document.getElementById("rhs")).toBeNull();
+  });
+
+  it("relocates direct #rcnt search suggestion children to #center_col", () => {
+    document.body.innerHTML = `
+      <div id="rcnt" style="display: grid;">
+        <div id="topstuff">
+          <span>These are results for <b>react</b></span>
+          <div>Search instead for <a href="/search?q=reacct">reacct</a></div>
+        </div>
+        <div class="bzXtMb M8OgIe dRpWwb">
+          <div id="Odp5De">AI Overview Content</div>
+        </div>
+        <div id="center_col">
+          <div id="search">Organic Results</div>
+        </div>
+      </div>
+    `;
+
+    const probe = adapter.probe(document);
+    expect(probe.status).toBe("eligible");
+    const applied = adapter.apply(document, probe);
+    expect(applied).toBe(true);
+
+    const centerCol = document.getElementById("center_col") as HTMLElement;
+    const topstuff = document.getElementById("topstuff") as HTMLElement;
+    const rcnt = document.getElementById("rcnt") as HTMLElement;
+
+    expect(centerCol.contains(topstuff)).toBe(true);
+    expect(Array.from(rcnt.children).includes(topstuff)).toBe(false);
+
+    adapter.restore();
+    expect(Array.from(rcnt.children).includes(topstuff)).toBe(true);
   });
 });
 
