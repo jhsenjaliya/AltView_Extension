@@ -101,5 +101,6 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   debugShowAllWhitespace: false,
   siteRestructuringEnabled: true,
   disabledSiteAdapters: [],
+  heroCompanionPlacementEnabled: true,
 };
 

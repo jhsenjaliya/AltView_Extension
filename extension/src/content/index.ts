@@ -410,6 +410,9 @@ export class ContentRuntime {
     (panelId) => {
       this.handleDismissPanel(panelId);
     },
+    (payload) => {
+      this.handleManualMove(payload.panelId, payload.panelX, payload.panelY);
+    },
   );
   private readonly observers = new DetectionObservers(() => this.requestRunCycle());
   private readonly adapterRegistry = new SiteAdapterRegistry();
@@ -689,6 +692,31 @@ export class ContentRuntime {
     });
   }
 
+  private handleManualMove(panelId: string, panelX: number, panelY: number): void {
+    const placement = this.stablePlacements.find((p) => p.id === panelId);
+    if (placement) {
+      placement.panelX = panelX;
+      placement.panelY = panelY;
+      placement.userMoved = true;
+    }
+    const rendered = this.lastRenderedPlacements.find((p) => p.id === panelId);
+    if (rendered) {
+      rendered.panelX = panelX;
+      rendered.panelY = panelY;
+      rendered.userMoved = true;
+    }
+
+    if (panelId === "primary" || this.stablePlacements[0]?.id === panelId) {
+      const panelWidth = placement?.panelWidth ?? 300;
+      this.anchoredSide =
+        panelX > window.innerWidth * 0.5
+          ? "right"
+          : panelX + panelWidth < window.innerWidth * 0.5
+            ? "left"
+            : "center";
+    }
+  }
+
   private handleDismissPanel(panelId: string): void {
     this.dismissedPlacementIds.add(panelId);
     this.stablePlacements = this.stablePlacements.filter((p) => p.id !== panelId);
@@ -948,7 +976,8 @@ export class ContentRuntime {
     }
 
     const maxBoxes = Math.max(1, Math.min(5, this.prefs?.maxAssistBoxes ?? 1));
-    if (maxBoxes === 1) {
+    // When hero-companion strategy placed a box beside a focal element, strictly keep to single-flank to avoid lattice crowding
+    if (maxBoxes === 1 || decision.strategyId === "hero-companion") {
       return [toAbsolutePlacement(primary)];
     }
 
@@ -1283,6 +1312,10 @@ export class ContentRuntime {
     }
 
     if (decision.mode !== "panel") {
+      // Once placed, consider panels as part of the page: do not collapse them into compact mode on micro-moves
+      if (this.stablePlacements.length > 0) {
+        return this.stablePlacements;
+      }
       this.stablePlacements = nextPlacements;
       return nextPlacements;
     }
@@ -1316,11 +1349,16 @@ export class ContentRuntime {
     );
 
     if (nearPlacements.length > 0) {
-      // Existing placement(s) in this section: adapt size while preserving document panelY
+      // Existing placement(s) in this section: preserve document anchor, resist jitter on micro page moves
       const adaptedPlacements: PanelPlacement[] = [];
 
       for (const existing of this.stablePlacements) {
         if (!isPlacementNearCurrentViewport(existing)) {
+          adaptedPlacements.push(existing);
+          continue;
+        }
+
+        if (existing.userMoved) {
           adaptedPlacements.push(existing);
           continue;
         }
@@ -1343,19 +1381,28 @@ export class ContentRuntime {
         }) ?? nextPlacements[0];
 
         if (matchingCandidate) {
-          const adapted: PanelPlacement = {
-            ...existing,
-            panelX: matchingCandidate.panelX,
-            panelWidth: matchingCandidate.panelWidth,
-            panelHeight: matchingCandidate.panelHeight,
-            // panelY stays strictly locked to the initial static document anchor
-            panelY: existing.panelY,
-          };
+          const widthDelta = Math.abs(existing.panelWidth - matchingCandidate.panelWidth);
+          const heightDelta = Math.abs(existing.panelHeight - matchingCandidate.panelHeight);
+          const xDelta = Math.abs(existing.panelX - matchingCandidate.panelX);
 
-          if (isPlacementClearInViewport(adapted, MIN_CONTENT_CLEARANCE_PX)) {
-            adaptedPlacements.push(adapted);
-          } else {
+          // Once placed, consider that as part of the page: do not change on micro page moves (< 32px)
+          if (widthDelta < 32 && heightDelta < 32 && xDelta < 32) {
             adaptedPlacements.push(existing);
+          } else {
+            const adapted: PanelPlacement = {
+              ...existing,
+              panelX: matchingCandidate.panelX,
+              panelWidth: matchingCandidate.panelWidth,
+              panelHeight: matchingCandidate.panelHeight,
+              // panelY stays strictly locked to the initial static document anchor
+              panelY: existing.panelY,
+            };
+
+            if (isPlacementClearInViewport(adapted, MIN_CONTENT_CLEARANCE_PX)) {
+              adaptedPlacements.push(adapted);
+            } else {
+              adaptedPlacements.push(existing);
+            }
           }
         } else {
           adaptedPlacements.push(existing);
@@ -1363,6 +1410,32 @@ export class ContentRuntime {
       }
 
       this.stablePlacements = adaptedPlacements;
+
+      // As page moves and new whitespace becomes available, add new boxes below up to maxBoxes
+      if (this.stablePlacements.length < maxBoxes) {
+        for (const candidate of nextPlacements) {
+          if (this.stablePlacements.length >= maxBoxes) {
+            break;
+          }
+          if (!isPlacementClearInViewport(candidate)) {
+            continue;
+          }
+          const overlaps = this.stablePlacements.some(
+            (p) =>
+              intersectionRatio(p, candidate) >= 0.1 ||
+              Math.abs(p.panelY - candidate.panelY) < 100,
+          );
+          if (overlaps) {
+            continue;
+          }
+          const id = `panel-section-${Math.round(candidate.panelY)}`;
+          this.stablePlacements.push({
+            ...candidate,
+            id,
+          });
+        }
+      }
+
       return this.stablePlacements;
     }
 

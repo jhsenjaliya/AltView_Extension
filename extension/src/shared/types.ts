@@ -96,6 +96,15 @@ export interface PlacementFit {
   reason: "ok" | "unverified" | "overlap" | "clearance" | "surface" | "style";
 }
 
+export interface FocalLandmark {
+  id?: string;
+  rect: Rect;
+  aspectRatio: number;
+  borderRadius?: number;
+  type: "video" | "article" | "media" | "canvas";
+  selector?: string;
+}
+
 export interface ViewportSnapshot {
   timestamp: string;
   viewportWidth: number;
@@ -103,6 +112,7 @@ export interface ViewportSnapshot {
   whitespaceRatio: number;
   candidateRects: WhitespaceCandidate[];
   dominantCard?: DominantCardSize | null;
+  focalLandmark?: FocalLandmark | null;
   pageStyle?: PageStyleProfile | null;
 }
 
@@ -110,6 +120,7 @@ export interface DetectionResult {
   snapshot: ViewportSnapshot;
   candidates: WhitespaceCandidate[];
   dominantCard?: DominantCardSize | null;
+  focalLandmark?: FocalLandmark | null;
 }
 
 export interface PlacementDecision {
@@ -126,6 +137,8 @@ export interface PlacementDecision {
     | "SUCCESS"
     | "PERMISSION_DISABLED";
   fit?: PlacementFit;
+  strategyId?: string;
+  shapeMatched?: boolean;
 }
 
 export interface PanelPlacement {
@@ -135,6 +148,7 @@ export interface PanelPlacement {
   panelY: number;
   panelWidth: number;
   panelHeight: number;
+  userMoved?: boolean;
 }
 
 export interface PageContext {
@@ -291,6 +305,7 @@ export interface UserPreferences {
   debugShowAllWhitespace: boolean;
   siteRestructuringEnabled: boolean;
   disabledSiteAdapters: string[];
+  heroCompanionPlacementEnabled: boolean;
 }
 
 export type AdapterDecisionReason =

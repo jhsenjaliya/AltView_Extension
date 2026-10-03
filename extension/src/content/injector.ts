@@ -48,9 +48,16 @@ interface PanelHostEntry {
   cachedSampleColor: string;
 }
 
-interface ManualResizePayload {
+export interface ManualResizePayload {
+  panelId?: string;
   panelWidth: number;
   panelHeight: number;
+}
+
+export interface ManualMovePayload {
+  panelId: string;
+  panelX: number;
+  panelY: number;
 }
 
 interface ThemeTokens {
@@ -106,6 +113,12 @@ function styles(): string {
       box-shadow: var(--myspace-panel-shadow, 0 2px 8px rgba(15, 23, 42, 0.05));
       font-family: inherit;
       pointer-events: auto;
+      touch-action: none;
+    }
+
+    .shell.is-dragging {
+      cursor: grabbing !important;
+      user-select: none !important;
     }
 
     .panel {
@@ -748,6 +761,7 @@ export class PanelInjector {
   constructor(
     private readonly onManualResize?: (payload: ManualResizePayload) => void,
     private readonly onClose?: (panelId: string) => void,
+    private readonly onManualMove?: (payload: ManualMovePayload) => void,
   ) {}
 
   private isRightAnchored(entry: PanelHostEntry): boolean {
@@ -967,9 +981,222 @@ export class PanelInjector {
       entry.host.style.height = `${Math.round(nextHeight)}px`;
       handle.setAttribute("aria-valuenow", String(Math.round(nextHeight)));
       this.onManualResize?.({
+        panelId: entry.panelId,
         panelWidth: nextWidth,
         panelHeight: nextHeight,
       });
+    });
+  }
+
+  private attachDragBehavior(
+    entry: PanelHostEntry,
+    section: HTMLElement,
+  ): void {
+    if (!this.onManualMove) {
+      return;
+    }
+
+    const BORDER_GRAB_PX = 18;
+
+    const isInteractive = (target: EventTarget | null): boolean => {
+      if (!target || !(target instanceof Element)) {
+        return false;
+      }
+      return Boolean(
+        target.closest(
+          ".panel-close, .panel-resize, a, button, input, textarea, select, [contenteditable='true']",
+        ),
+      );
+    };
+
+    const isInBorderZone = (
+      clientX: number,
+      clientY: number,
+      target: EventTarget | null,
+    ): boolean => {
+      if (isInteractive(target)) {
+        return false;
+      }
+      if (target === section) {
+        return true;
+      }
+      const rect = section.getBoundingClientRect();
+      const relX = clientX - rect.left;
+      const relY = clientY - rect.top;
+      return (
+        relX <= BORDER_GRAB_PX ||
+        relX >= rect.width - BORDER_GRAB_PX ||
+        relY <= BORDER_GRAB_PX ||
+        relY >= rect.height - BORDER_GRAB_PX
+      );
+    };
+
+    const onSectionPointerMove = (event: PointerEvent) => {
+      if (this.activeDragCleanup) {
+        return;
+      }
+      if (isInBorderZone(event.clientX, event.clientY, event.target)) {
+        section.style.cursor = "grab";
+      } else {
+        section.style.cursor = "";
+      }
+    };
+
+    const onSectionPointerLeave = () => {
+      if (!this.activeDragCleanup) {
+        section.style.cursor = "";
+      }
+    };
+
+    section.addEventListener("pointermove", onSectionPointerMove);
+    section.addEventListener("pointerleave", onSectionPointerLeave);
+
+    section.addEventListener("pointerdown", (event: PointerEvent) => {
+      if (event.button !== 0) {
+        return;
+      }
+      if (!isInBorderZone(event.clientX, event.clientY, event.target)) {
+        return;
+      }
+
+      event.preventDefault();
+      event.stopPropagation();
+
+      const startX = event.clientX;
+      const startY = event.clientY;
+      const startLeft = entry.host.offsetLeft;
+      const startTop = entry.host.offsetTop;
+      const width = Math.max(1, entry.host.offsetWidth);
+      const height = Math.max(1, entry.host.offsetHeight);
+
+      let lastValidLeft = startLeft;
+      let lastValidTop = startTop;
+
+      const previousUserSelect = document.body ? document.body.style.userSelect : "";
+      const previousCursor = document.body ? document.body.style.cursor : "";
+
+      if (document.body) {
+        document.body.style.userSelect = "none";
+        document.body.style.cursor = "grabbing";
+      }
+      section.classList.add("is-dragging");
+      section.style.cursor = "grabbing";
+
+      let rAF = 0;
+      let lastMoveEvent: PointerEvent | null = null;
+
+      const update = () => {
+        rAF = 0;
+        if (!lastMoveEvent) {
+          return;
+        }
+
+        const deltaX = lastMoveEvent.clientX - startX;
+        const deltaY = lastMoveEvent.clientY - startY;
+
+        let proposedLeft = startLeft + deltaX;
+        let proposedTop = startTop + deltaY;
+
+        const minLeft = window.scrollX + SAFE_VIEWPORT_MARGIN;
+        const maxRight = window.scrollX + window.innerWidth - SAFE_VIEWPORT_MARGIN - width;
+        const minTop = window.scrollY + SAFE_VIEWPORT_MARGIN;
+        const maxBottom =
+          window.scrollY +
+          Math.max(document.documentElement?.scrollHeight ?? 0, window.innerHeight) -
+          SAFE_VIEWPORT_MARGIN -
+          height;
+
+        if (maxRight >= minLeft) {
+          proposedLeft = Math.max(minLeft, Math.min(maxRight, proposedLeft));
+        }
+        if (maxBottom >= minTop) {
+          proposedTop = Math.max(minTop, Math.min(maxBottom, proposedTop));
+        }
+
+        const proposedViewportRect = {
+          x: proposedLeft - window.scrollX,
+          y: proposedTop - window.scrollY,
+          width,
+          height,
+        };
+
+        if (panelRectIsClear(proposedViewportRect, HELD_PLACEMENT_MIN_CLEARANCE_PX)) {
+          lastValidLeft = proposedLeft;
+          lastValidTop = proposedTop;
+        } else {
+          // Slide horizontally if horizontal motion alone is clear
+          const horizontalOnlyRect = {
+            x: proposedLeft - window.scrollX,
+            y: lastValidTop - window.scrollY,
+            width,
+            height,
+          };
+          if (panelRectIsClear(horizontalOnlyRect, HELD_PLACEMENT_MIN_CLEARANCE_PX)) {
+            lastValidLeft = proposedLeft;
+          } else {
+            // Slide vertically if vertical motion alone is clear
+            const verticalOnlyRect = {
+              x: lastValidLeft - window.scrollX,
+              y: proposedTop - window.scrollY,
+              width,
+              height,
+            };
+            if (panelRectIsClear(verticalOnlyRect, HELD_PLACEMENT_MIN_CLEARANCE_PX)) {
+              lastValidTop = proposedTop;
+            }
+          }
+        }
+
+        entry.host.style.left = `${Math.round(lastValidLeft)}px`;
+        entry.host.style.top = `${Math.round(lastValidTop)}px`;
+      };
+
+      const onPointerMove = (moveEvent: PointerEvent) => {
+        lastMoveEvent = moveEvent;
+        if (rAF === 0) {
+          rAF = window.requestAnimationFrame(update);
+        }
+      };
+
+      const cleanup = () => {
+        if (rAF !== 0) {
+          window.cancelAnimationFrame(rAF);
+          rAF = 0;
+        }
+        window.removeEventListener("pointermove", onPointerMove);
+        window.removeEventListener("pointerup", onPointerUp);
+        window.removeEventListener("pointercancel", onPointerUp);
+        if (document.body) {
+          document.body.style.userSelect = previousUserSelect;
+          document.body.style.cursor = previousCursor;
+        }
+        section.classList.remove("is-dragging");
+        section.style.cursor = "";
+        this.activeDragCleanup = null;
+      };
+
+      const onPointerUp = () => {
+        cleanup();
+
+        entry.host.style.left = `${Math.round(lastValidLeft)}px`;
+        entry.host.style.top = `${Math.round(lastValidTop)}px`;
+
+        if (
+          Math.abs(lastValidLeft - startLeft) > 2 ||
+          Math.abs(lastValidTop - startTop) > 2
+        ) {
+          this.onManualMove?.({
+            panelId: entry.panelId,
+            panelX: Math.round(lastValidLeft),
+            panelY: Math.round(lastValidTop),
+          });
+        }
+      };
+
+      this.activeDragCleanup = cleanup;
+      window.addEventListener("pointermove", onPointerMove);
+      window.addEventListener("pointerup", onPointerUp, { once: true });
+      window.addEventListener("pointercancel", onPointerUp, { once: true });
     });
   }
 
@@ -1116,6 +1343,7 @@ export class PanelInjector {
       `;
       section.appendChild(resizeHandleTop);
       this.attachResizeBehavior(entry, resizeHandleTop, true);
+      this.attachDragBehavior(entry, section);
 
       root.appendChild(section);
 

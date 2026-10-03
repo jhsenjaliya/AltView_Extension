@@ -750,6 +750,8 @@ async function loadOptions(): Promise<void> {
   byId<HTMLInputElement>("enabled").checked = prefs.enabled;
   byId<HTMLInputElement>("siteRestructuringEnabled").checked =
     prefs.siteRestructuringEnabled;
+  byId<HTMLInputElement>("heroCompanionPlacementEnabled").checked =
+    prefs.heroCompanionPlacementEnabled;
   byId<HTMLInputElement>("preferDomainPlacementPresets").checked =
     prefs.preferDomainPlacementPresets;
   byId<HTMLTextAreaElement>("blockedDomains").value = prefs.blockedDomains.join("\n");
@@ -841,6 +843,7 @@ async function saveOptions(): Promise<void> {
     ).checked,
     debugShowAllWhitespace: byId<HTMLInputElement>("debugShowAllWhitespace").checked,
     siteRestructuringEnabled: byId<HTMLInputElement>("siteRestructuringEnabled").checked,
+    heroCompanionPlacementEnabled: byId<HTMLInputElement>("heroCompanionPlacementEnabled").checked,
   });
 
   setStatus("Saved");

@@ -326,6 +326,63 @@ describe("ContentRuntime multi-section placement lifecycle", () => {
     expect(chrome.storage.onChanged.removeListener).toHaveBeenCalledTimes(1);
     expect(chrome.runtime.onMessage.removeListener).toHaveBeenCalledTimes(1);
   });
+
+  it("preserves manually dragged positions on subsequent resolveStablePlacements cycles", async () => {
+    const { ContentRuntime } = await import("../../src/content/index");
+    const runtime = new ContentRuntime() as unknown as RuntimeContract & {
+      handleManualMove(panelId: string, panelX: number, panelY: number): void;
+      resolveStablePlacements(
+        decision: { mode: "panel" } & Record<string, unknown>,
+        next: PanelPlacement[],
+      ): PanelPlacement[];
+    };
+    runtime.prefs = DEFAULT_PREFERENCES;
+    const initial: PanelPlacement = {
+      id: "primary",
+      mode: "panel",
+      panelX: 1000,
+      panelY: 100,
+      panelWidth: 320,
+      panelHeight: 400,
+    };
+    runtime.stablePlacements = [initial];
+
+    // User drags the panel to (700, 150)
+    runtime.handleManualMove("primary", 700, 150);
+    expect(runtime.stablePlacements[0].panelX).toBe(700);
+    expect(runtime.stablePlacements[0].panelY).toBe(150);
+    expect(runtime.stablePlacements[0].userMoved).toBe(true);
+
+    // Next cycle produces a candidate at the original 1000 position
+    const candidate: PanelPlacement = {
+      id: "primary",
+      mode: "panel",
+      panelX: 1000,
+      panelY: 100,
+      panelWidth: 320,
+      panelHeight: 400,
+    };
+
+    const resolved = runtime.resolveStablePlacements(
+      {
+        mode: "panel",
+        selectedCandidateId: "cand-1",
+        panelX: 1000,
+        panelY: 100,
+        panelWidth: 320,
+        panelHeight: 400,
+        reasonCode: "SUCCESS",
+      },
+      [candidate],
+    );
+
+    // Must preserve the user's manual drag position
+    expect(resolved).toHaveLength(1);
+    expect(resolved[0].panelX).toBe(700);
+    expect(resolved[0].panelY).toBe(150);
+
+    runtime.destroy();
+  });
 });
 
 

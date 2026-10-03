@@ -431,4 +431,232 @@ describe("PanelInjector", () => {
       expect(tokens(host).bg).toContain("241");
     });
   });
+
+  describe("movable panel drag-and-drop", () => {
+    let originalRAF: typeof window.requestAnimationFrame;
+
+    beforeEach(() => {
+      originalRAF = window.requestAnimationFrame;
+      window.requestAnimationFrame = (cb: FrameRequestCallback) => {
+        cb(performance.now());
+        return 1;
+      };
+      if (typeof (window as any).PointerEvent === "undefined") {
+        (window as any).PointerEvent = class extends MouseEvent {
+          readonly button: number;
+          constructor(type: string, init?: any) {
+            super(type, init);
+            this.button = init?.button ?? 0;
+          }
+        };
+      }
+    });
+
+    afterEach(() => {
+      window.requestAnimationFrame = originalRAF;
+      document.getElementById("myspace-assist-host")?.remove();
+      document.body.innerHTML = "";
+    });
+
+    it("changes cursor to grab when hovering border space and resets on leave", () => {
+      const injector = new PanelInjector(
+        undefined,
+        undefined,
+        () => {},
+      );
+      injector.render(panelDecision(), {
+        placements: [
+          {
+            id: "primary",
+            mode: "panel",
+            panelX: 100,
+            panelY: 100,
+            panelWidth: 300,
+            panelHeight: 400,
+          },
+        ],
+      });
+
+      const host = document.getElementById("myspace-assist-host") as HTMLDivElement;
+      expect(host).toBeTruthy();
+      const shell = host.shadowRoot?.querySelector(".panel.shell") as HTMLElement;
+      expect(shell).toBeTruthy();
+
+      shell.getBoundingClientRect = () =>
+        ({
+          left: 100,
+          top: 100,
+          width: 300,
+          height: 400,
+          right: 400,
+          bottom: 500,
+          x: 100,
+          y: 100,
+          toJSON: () => ({}),
+        }) as DOMRect;
+
+      // Hover on top border (y = 105, which is relY = 5 < 18)
+      shell.dispatchEvent(
+        new PointerEvent("pointermove", {
+          clientX: 200,
+          clientY: 105,
+          bubbles: true,
+        }),
+      );
+      expect(shell.style.cursor).toBe("grab");
+
+      // Hover on right border (x = 395, which is relX = 295 >= 300 - 18)
+      shell.dispatchEvent(
+        new PointerEvent("pointermove", {
+          clientX: 395,
+          clientY: 300,
+          bubbles: true,
+        }),
+      );
+      expect(shell.style.cursor).toBe("grab");
+
+      // Pointer leaves
+      shell.dispatchEvent(new PointerEvent("pointerleave", { bubbles: true }));
+      expect(shell.style.cursor).toBe("");
+
+      injector.destroy();
+    });
+
+    it("drags panel on border space and notifies onManualMove on release", () => {
+      let movedPayload: any = null;
+      const injector = new PanelInjector(
+        undefined,
+        undefined,
+        (payload) => {
+          movedPayload = payload;
+        },
+      );
+
+      injector.render(panelDecision(), {
+        placements: [
+          {
+            id: "primary",
+            mode: "panel",
+            panelX: 100,
+            panelY: 100,
+            panelWidth: 300,
+            panelHeight: 400,
+          },
+        ],
+      });
+
+      const host = document.getElementById("myspace-assist-host") as HTMLDivElement;
+      const shell = host.shadowRoot?.querySelector(".panel.shell") as HTMLElement;
+
+      Object.defineProperty(host, "offsetLeft", { value: 100, configurable: true, writable: true });
+      Object.defineProperty(host, "offsetTop", { value: 100, configurable: true, writable: true });
+      Object.defineProperty(host, "offsetWidth", { value: 300, configurable: true, writable: true });
+      Object.defineProperty(host, "offsetHeight", { value: 400, configurable: true, writable: true });
+
+      shell.getBoundingClientRect = () =>
+        ({
+          left: 100,
+          top: 100,
+          width: 300,
+          height: 400,
+          right: 400,
+          bottom: 500,
+          x: 100,
+          y: 100,
+          toJSON: () => ({}),
+        }) as DOMRect;
+
+      // Pointerdown on top border (clientY = 105 -> relY = 5 < 18)
+      shell.dispatchEvent(
+        new PointerEvent("pointerdown", {
+          button: 0,
+          clientX: 105,
+          clientY: 105,
+          bubbles: true,
+        }),
+      );
+      expect(shell.classList.contains("is-dragging")).toBe(true);
+
+      // Move by dx = 50, dy = 40
+      window.dispatchEvent(
+        new PointerEvent("pointermove", {
+          clientX: 155,
+          clientY: 145,
+          bubbles: true,
+        }),
+      );
+
+      // Release
+      window.dispatchEvent(
+        new PointerEvent("pointerup", {
+          clientX: 155,
+          clientY: 145,
+          bubbles: true,
+        }),
+      );
+
+      expect(shell.classList.contains("is-dragging")).toBe(false);
+      expect(movedPayload).not.toBeNull();
+      expect(movedPayload?.panelId).toBe("primary");
+      expect(movedPayload?.panelX).toBe(150);
+      expect(movedPayload?.panelY).toBe(140);
+
+      injector.destroy();
+    });
+
+    it("does not initiate drag when clicking the close button", () => {
+      let moved = false;
+      const injector = new PanelInjector(
+        undefined,
+        undefined,
+        () => {
+          moved = true;
+        },
+      );
+
+      injector.render(panelDecision(), {
+        placements: [
+          {
+            id: "primary",
+            mode: "panel",
+            panelX: 100,
+            panelY: 100,
+            panelWidth: 300,
+            panelHeight: 400,
+          },
+        ],
+      });
+
+      const host = document.getElementById("myspace-assist-host") as HTMLDivElement;
+      const shell = host.shadowRoot?.querySelector(".panel.shell") as HTMLElement;
+      const closeBtn = host.shadowRoot?.querySelector(".panel-close") as HTMLButtonElement;
+
+      shell.getBoundingClientRect = () =>
+        ({
+          left: 100,
+          top: 100,
+          width: 300,
+          height: 400,
+          right: 400,
+          bottom: 500,
+          x: 100,
+          y: 100,
+          toJSON: () => ({}),
+        }) as DOMRect;
+
+      closeBtn.dispatchEvent(
+        new PointerEvent("pointerdown", {
+          button: 0,
+          clientX: 105,
+          clientY: 105,
+          bubbles: true,
+        }),
+      );
+
+      expect(shell.classList.contains("is-dragging")).toBe(false);
+      expect(moved).toBe(false);
+
+      injector.destroy();
+    });
+  });
 });

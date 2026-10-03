@@ -11,6 +11,7 @@ import {
 import type {
   DetectionResult,
   DominantCardSize,
+  FocalLandmark,
   Rect,
   UserPreferences,
   WhitespaceCandidate,
@@ -93,10 +94,19 @@ function hasVisiblePaint(computed: CSSStyleDeclaration): boolean {
 
 function isPanelElement(element: Element): boolean {
   const html = element as HTMLElement;
+  const id = html.id || "";
   return (
-    html.id === PANEL_HOST_ID ||
+    id === PANEL_HOST_ID ||
+    id.startsWith(`${PANEL_HOST_ID}-`) ||
+    id === "myspace-assist-debug-host" ||
+    html.hasAttribute("data-myspace-assistant") ||
+    html.hasAttribute("data-myspace-assistant-debug") ||
+    html.hasAttribute("data-myspace-managed") ||
+    Boolean(html.closest(`[data-myspace-assistant]`)) ||
+    Boolean(html.closest(`[data-myspace-assistant-debug]`)) ||
+    Boolean(html.closest(`[data-myspace-managed]`)) ||
     Boolean(html.closest(`#${PANEL_HOST_ID}`)) ||
-    html.id === "myspace-assist-debug-host" ||
+    Boolean(html.closest(`[id^="${PANEL_HOST_ID}-"]`)) ||
     Boolean(html.closest("#myspace-assist-debug-host"))
   );
 }
@@ -730,6 +740,93 @@ export function detectDominantCardSize(
   };
 }
 
+export function detectFocalLandmark(
+  doc: Document = document,
+  viewportWidth = window.innerWidth,
+  viewportHeight = window.innerHeight,
+): FocalLandmark | null {
+  if (!doc || !doc.body) {
+    return null;
+  }
+
+  const videoSelectors = [
+    "ytd-reel-video-renderer[is-active] video",
+    "#shorts-player video",
+    ".reel-video-in-sequence video",
+    "ytd-reel-video-renderer video",
+    "ytd-shorts video",
+    "div[data-e2e='recommend-list-item-container'] video",
+    "article video",
+    "video.video-stream",
+    "video",
+  ];
+
+  for (const selector of videoSelectors) {
+    try {
+      const candidates = Array.from(doc.querySelectorAll(selector));
+      for (const el of candidates) {
+        if (isPanelElement(el)) continue;
+        const html = el as HTMLElement;
+        if (typeof html.getBoundingClientRect !== "function") continue;
+        const rect = html.getBoundingClientRect();
+
+        // Must be visible and prominent in viewport
+        if (
+          rect.width < 180 ||
+          rect.height < 240 ||
+          rect.bottom <= 0 ||
+          rect.top >= viewportHeight ||
+          rect.right <= 0 ||
+          rect.left >= viewportWidth
+        ) {
+          continue;
+        }
+
+        const computed = window.getComputedStyle(html);
+        if (
+          computed.display === "none" ||
+          computed.visibility === "hidden" ||
+          Number.parseFloat(computed.opacity || "1") === 0
+        ) {
+          continue;
+        }
+
+        let anchorRect = rect;
+        let anchorRadius = Number.parseFloat(computed.borderRadius) || 0;
+        const parentContainer = html.closest(
+          "#player-container, ytd-reel-video-renderer, .player-container, [class*='player']",
+        ) as HTMLElement | null;
+
+        if (parentContainer && typeof parentContainer.getBoundingClientRect === "function") {
+          const pRect = parentContainer.getBoundingClientRect();
+          if (pRect.width >= rect.width && pRect.height >= rect.height && pRect.height <= viewportHeight * 1.1) {
+            anchorRect = pRect;
+            const pComputed = window.getComputedStyle(parentContainer);
+            anchorRadius = Number.parseFloat(pComputed.borderRadius) || anchorRadius;
+          }
+        }
+
+        return {
+          rect: {
+            x: Math.round(anchorRect.left),
+            y: Math.round(anchorRect.top),
+            width: Math.round(anchorRect.width),
+            height: Math.round(anchorRect.height),
+          },
+          aspectRatio: anchorRect.width / Math.max(1, anchorRect.height),
+          borderRadius: anchorRadius,
+          type: "video",
+          selector,
+        };
+      }
+    } catch {
+      // Ignore selector errors and try the next one
+    }
+  }
+
+  return null;
+}
+
 export function detectWhitespaceCandidates(
   preferences: UserPreferences,
 ): DetectionResult {
@@ -789,6 +886,7 @@ export function detectWhitespaceCandidates(
   );
 
   const dominantCard = detectDominantCardSize(document, viewportWidth, viewportHeight);
+  const focalLandmark = detectFocalLandmark(document, viewportWidth, viewportHeight);
   const pageStyle = derivePageStyle(contentMap);
 
   return {
@@ -799,10 +897,12 @@ export function detectWhitespaceCandidates(
       whitespaceRatio,
       candidateRects: candidates,
       dominantCard,
+      focalLandmark,
       pageStyle,
     },
     candidates,
     dominantCard,
+    focalLandmark,
   };
 }
 

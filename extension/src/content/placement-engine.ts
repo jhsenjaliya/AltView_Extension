@@ -20,6 +20,7 @@ import {
   requiredClearancePx,
   styleMatchConfidence,
 } from "./placement-fit";
+import { defaultStrategyEngine } from "./placement-strategies/strategy-engine";
 import type {
   DominantCardSize,
   PanelSidePreference,
@@ -784,6 +785,19 @@ export function decidePlacement(
     return buildHidden("PERMISSION_DISABLED");
   }
 
+  const sizingModel = deriveSizingModel(prefs);
+
+  // Pluggable placement strategies (e.g. HeroCompanionStrategy for YouTube Shorts/Reels/focal media)
+  const strategyDecision = defaultStrategyEngine.evaluateStrategies({
+    snapshot,
+    candidates,
+    prefs,
+    sizingModel,
+  });
+  if (strategyDecision && strategyDecision.mode !== "hidden") {
+    return strategyDecision;
+  }
+
   // With no card style or typography to copy, any box would look foreign on this page.
   if (
     snapshot.pageStyle !== undefined &&
@@ -793,7 +807,6 @@ export function decidePlacement(
     return buildHidden("LOW_CONFIDENCE");
   }
 
-  const sizingModel = deriveSizingModel(prefs);
   let lowConfidence = false;
   const effectiveWidthRatio = Math.max(
     0.2,

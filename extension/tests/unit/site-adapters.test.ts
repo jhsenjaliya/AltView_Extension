@@ -313,7 +313,7 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
     expect(probe.target?.id).toBe("Odp5De");
   });
 
-  it("styles #rhs with float: left, margin-left: 36px, and width: 360px when applied", () => {
+  it("styles #rhs with float: left, margin-left: 36px, expanded width, and right padding when applied", () => {
     const probe = adapter.probe(document);
     expect(probe.status).toBe("eligible");
 
@@ -324,7 +324,10 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
     expect(rhs.style.visibility).toBe("visible");
     expect(rhs.style.float).toBe("left");
     expect(rhs.style.marginLeft).toBe("36px");
-    expect(rhs.style.width).toBe("360px");
+    expect(rhs.style.width).toBe("calc(100% - 688px)");
+    expect(rhs.style.minWidth).toBe("360px");
+    expect(rhs.style.maxWidth).toBe("none");
+    expect(rhs.style.paddingRight).toBe("40px");
     expect(rhs.style.clear).toBe("none");
   });
 

@@ -424,6 +424,10 @@ function sanitizePreferences(input: StoredUserPreferences): UserPreferences {
           (value): value is string => typeof value === "string" && Boolean(value.trim()),
         )
       : DEFAULT_PREFERENCES.disabledSiteAdapters,
+    heroCompanionPlacementEnabled:
+      typeof input.heroCompanionPlacementEnabled === "boolean"
+        ? input.heroCompanionPlacementEnabled
+        : DEFAULT_PREFERENCES.heroCompanionPlacementEnabled,
   };
 }
 

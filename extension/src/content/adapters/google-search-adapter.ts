@@ -30,6 +30,9 @@ const GOOGLE_WEB_RESULT = ".tF2Cxc, [data-snc]";
 // Whitespace padding separating left content pane and right rail content from the dividing line
 const PANE_WHITESPACE_PADDING = "40px";
 
+// Whitespace padding on the right edge so right rail content leaves white space before the browser border
+const RIGHT_EDGE_WHITESPACE_PADDING = "40px";
+
 export class GoogleSearchAdapter implements SiteAdapter {
   readonly id = "google-search-ai-overview";
   readonly version = 1;
@@ -181,10 +184,21 @@ export class GoogleSearchAdapter implements SiteAdapter {
         doc.body;
 
       const win = doc.defaultView ?? (typeof window !== "undefined" ? window : null);
-      const isGrid =
+      const computedDisplay =
         win && typeof win.getComputedStyle === "function"
-          ? win.getComputedStyle(rcnt)?.display === "grid"
-          : false;
+          ? win.getComputedStyle(rcnt)?.display
+          : "";
+      const isGrid = computedDisplay === "grid";
+      const isFlex = computedDisplay === "flex" || computedDisplay === "inline-flex";
+
+      // Allow main results container to leverage available viewport width
+      if (rcnt && rcnt !== doc.body) {
+        this.ledger.recordStyle(rcnt);
+        rcnt.setAttribute("data-myspace-managed", "true");
+        rcnt.style.setProperty("width", "100%", "important");
+        rcnt.style.setProperty("max-width", "100%", "important");
+        rcnt.style.setProperty("box-sizing", "border-box", "important");
+      }
 
       // 1. Determine if target (or an ancestor holding SafeSearch + AI Overview) is a direct child of rcnt
       let aiUnit: HTMLElement = target;
@@ -275,6 +289,9 @@ export class GoogleSearchAdapter implements SiteAdapter {
           centerCol.style.setProperty("float", "left", "important");
           centerCol.style.setProperty("width", isGrid ? "100%" : "652px", "important");
           centerCol.style.setProperty("max-width", "652px", "important");
+          if (isFlex) {
+            centerCol.style.setProperty("flex", "0 0 652px", "important");
+          }
           centerCol.style.setProperty("padding-right", PANE_WHITESPACE_PADDING, "important");
           centerCol.style.setProperty("box-sizing", "border-box", "important");
           centerCol.style.setProperty("position", "relative", "important");
@@ -292,8 +309,18 @@ export class GoogleSearchAdapter implements SiteAdapter {
         aiUnit.style.setProperty("align-self", "start", "important");
         aiUnit.style.setProperty("float", "left", "important");
         aiUnit.style.setProperty("margin-left", isGrid ? "0px" : "20px", "important");
-        aiUnit.style.setProperty("width", isGrid ? "100%" : "652px", "important");
-        aiUnit.style.setProperty("max-width", "652px", "important");
+        if (isFlex) {
+          aiUnit.style.setProperty("flex", "1 1 auto", "important");
+          aiUnit.style.setProperty("min-width", "360px", "important");
+          aiUnit.style.setProperty("width", "auto", "important");
+        } else if (isGrid) {
+          aiUnit.style.setProperty("width", "100%", "important");
+        } else {
+          aiUnit.style.setProperty("width", "calc(100% - 688px)", "important");
+          aiUnit.style.setProperty("min-width", "360px", "important");
+        }
+        aiUnit.style.removeProperty("max-width");
+        aiUnit.style.setProperty("max-width", "none", "important");
         aiUnit.style.setProperty("border-left", "none", "important");
         aiUnit.style.setProperty(
           "background-image",
@@ -304,24 +331,10 @@ export class GoogleSearchAdapter implements SiteAdapter {
         aiUnit.style.setProperty("background-position", "0px 16px", "important");
         aiUnit.style.setProperty("background-size", `1px ${sepHeight}px`, "important");
         aiUnit.style.setProperty("padding-left", PANE_WHITESPACE_PADDING, "important");
+        aiUnit.style.setProperty("padding-right", RIGHT_EDGE_WHITESPACE_PADDING, "important");
         aiUnit.style.setProperty("box-sizing", "border-box", "important");
         aiUnit.style.setProperty("position", "relative", "important");
         aiUnit.style.setProperty("clear", "none", "important");
-
-        // Restrict internal sub-grid widths in aiUnit so that Google's 20-column grid does not overflow horizontally.
-        // Google lays the overview out on its own copy of the page grid (.YNk70c); in the rail that grid stays
-        // page-wide (~1100px), so max-width resolves against the grid cell and the overview spills past the rail,
-        // pushing its sources panel off-screen. Flatten it whether or not #Odp5De wraps it.
-        const wideSubs = aiUnit.querySelectorAll<HTMLElement>(".Kevs9, .SePcAf, .YNk70c, .SLPe5b");
-        for (const sub of Array.from(wideSubs)) {
-          this.ledger.recordStyle(sub);
-          sub.setAttribute("data-myspace-managed", "true");
-          sub.style.setProperty("max-width", "100%", "important");
-          sub.style.setProperty("box-sizing", "border-box", "important");
-          if (sub.classList.contains("YNk70c")) {
-            sub.style.setProperty("display", "block", "important");
-          }
-        }
       } else {
         // Case B: Fixture / Inside #center_col Layout
         // AI Overview is inside centerCol. We relocate AI Overview to #rhs on the right and keep organic search results on the left.
@@ -362,6 +375,9 @@ export class GoogleSearchAdapter implements SiteAdapter {
           centerCol.style.setProperty("float", "left", "important");
           centerCol.style.setProperty("width", isGrid ? "100%" : "652px", "important");
           centerCol.style.setProperty("max-width", "652px", "important");
+          if (isFlex) {
+            centerCol.style.setProperty("flex", "0 0 652px", "important");
+          }
           centerCol.style.setProperty("padding-right", PANE_WHITESPACE_PADDING, "important");
           centerCol.style.setProperty("box-sizing", "border-box", "important");
         }
@@ -377,8 +393,18 @@ export class GoogleSearchAdapter implements SiteAdapter {
         rhs.style.alignSelf = "start";
         rhs.style.float = "left";
         rhs.style.marginLeft = isGrid ? "0px" : "36px";
-        rhs.style.width = isGrid ? "100%" : "360px";
-        rhs.style.maxWidth = "652px";
+        if (isFlex) {
+          rhs.style.setProperty("flex", "1 1 auto", "important");
+          rhs.style.setProperty("min-width", "360px", "important");
+          rhs.style.setProperty("width", "auto", "important");
+        } else if (isGrid) {
+          rhs.style.setProperty("width", "100%", "important");
+        } else {
+          rhs.style.setProperty("width", "calc(100% - 688px)", "important");
+          rhs.style.setProperty("min-width", "360px", "important");
+        }
+        rhs.style.removeProperty("max-width");
+        rhs.style.setProperty("max-width", "none", "important");
         rhs.style.setProperty("border-left", "none", "important");
         rhs.style.setProperty(
           "background-image",
@@ -389,9 +415,31 @@ export class GoogleSearchAdapter implements SiteAdapter {
         rhs.style.setProperty("background-position", "0px 16px", "important");
         rhs.style.setProperty("background-size", `1px ${sepHeight}px`, "important");
         rhs.style.setProperty("padding-left", PANE_WHITESPACE_PADDING, "important");
+        rhs.style.setProperty("padding-right", RIGHT_EDGE_WHITESPACE_PADDING, "important");
         rhs.style.setProperty("box-sizing", "border-box", "important");
         rhs.style.position = "relative";
         rhs.style.clear = "none";
+      }
+
+      // Restrict internal sub-grid widths so that Google's 20-column grid does not overflow horizontally.
+      const railHost = isDirectRcntChild ? aiUnit : (doc.getElementById("rhs") ?? target);
+      const wideSubs = railHost.querySelectorAll<HTMLElement>(".Kevs9, .SePcAf, .YNk70c, .SLPe5b");
+      for (const sub of Array.from(wideSubs)) {
+        this.ledger.recordStyle(sub);
+        sub.setAttribute("data-myspace-managed", "true");
+        sub.style.setProperty("max-width", "100%", "important");
+        sub.style.setProperty("box-sizing", "border-box", "important");
+        if (sub.classList.contains("YNk70c")) {
+          sub.style.setProperty("display", "block", "important");
+        }
+      }
+
+      // Allow follow-up containers ("Ask anything") to expand across the full width of the card
+      const followUpBars = railHost.querySelectorAll<HTMLElement>(".lACQkd, .lACQkd > div");
+      for (const bar of Array.from(followUpBars)) {
+        this.ledger.recordStyle(bar);
+        bar.setAttribute("data-myspace-managed", "true");
+        bar.style.setProperty("max-width", "100%", "important");
       }
 
       // Start the watcher for Google's native AI Overview "Show more" button
@@ -1285,7 +1333,16 @@ export class GoogleSearchAdapter implements SiteAdapter {
   // still measured 0px). Mid-stream clicks are fine, so wait only until the clamp hides content.
   private isReadyToExpand(overviewRoot: HTMLElement): boolean {
     const clamp = overviewRoot.querySelector<HTMLElement>(GOOGLE_ANSWER_CLAMP);
-    return !clamp || clamp.scrollHeight > clamp.clientHeight;
+    if (!clamp) {
+      return true;
+    }
+    if (clamp.scrollHeight === 0) {
+      return false;
+    }
+    return (
+      clamp.scrollHeight > clamp.clientHeight ||
+      (clamp.scrollHeight > 100 && (clamp.textContent || "").trim().length > 50)
+    );
   }
 
   private markExpanded(doc: Document): void {
