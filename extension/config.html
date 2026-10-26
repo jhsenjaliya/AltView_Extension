@@ -565,11 +565,48 @@
           <p class="eyebrow">AltView</p>
           <h1 class="title">Configuration Center</h1>
           <p class="subtitle">
-            Set panel size visually, choose content tiles, and control placement side with direct controls.
+            Manage Site Views and choose where Content Boxes can appear.
           </p>
         </header>
 
         <section class="form">
+          <section class="section" aria-labelledby="siteViewsHeading">
+            <h2 class="section-title" id="siteViewsHeading">Site Views</h2>
+            <p class="section-note">Browser-side layout and lightweight functionality changes for supported sites. These controls are independent of Content Boxes.</p>
+            <div class="field toggle-field">
+              <div>
+                <label class="label" for="siteRestructuringEnabled">Enable Site Views</label>
+                <div class="hint">Google AI Overview is the first Site View: move the overview to the right rail so search results rise to the top.</div>
+              </div>
+              <input class="check" id="siteRestructuringEnabled" type="checkbox" />
+            </div>
+            <div class="field">
+              <label class="label" for="siteViewsExcludedDomains">Exclude domains from Site Views (one per line)</label>
+              <textarea id="siteViewsExcludedDomains" placeholder="google.com" aria-describedby="siteViewsExclusionsHint"></textarea>
+              <div class="hint" id="siteViewsExclusionsHint">Includes subdomains. Excluded sites keep their native layout. Content Box rules are configured separately below.</div>
+            </div>
+          </section>
+
+          <section class="section" aria-labelledby="contentBoxesHeading">
+            <h2 class="section-title" id="contentBoxesHeading">Content Boxes</h2>
+            <p class="section-note">Boxes appear only on an allowed domain or a URL matching a regex rule, when safe whitespace is available. Empty allow rules mean no Content Boxes.</p>
+            <div class="field">
+              <label class="label" for="allowedDomains">Allow Content Boxes on domains (one per line)</label>
+              <textarea id="allowedDomains" placeholder="example.com" aria-describedby="allowedDomainsHint"></textarea>
+              <div class="hint" id="allowedDomainsHint">Domains include subdomains. Placement presets do not grant permission to display boxes.</div>
+            </div>
+            <div class="field">
+              <label class="label" for="allowedUrlPatterns">Allow Content Boxes on URL regex matches (one per line)</label>
+              <textarea id="allowedUrlPatterns" placeholder="^https://docs[.]example[.]com/guides/" aria-describedby="urlPatternsHint" spellcheck="false"></textarea>
+              <div class="hint" id="urlPatternsHint">Case-sensitive JavaScript regex patterns tested against the full URL. Enter patterns without / delimiters or flags. Use ^ and $ to restrict a match. Invalid rules must be fixed before saving.</div>
+            </div>
+            <div class="field">
+              <label class="label" for="blockedDomains">Block Content Boxes on domains (one per line)</label>
+              <textarea id="blockedDomains" placeholder="private.example.com" aria-describedby="blockedDomainsHint"></textarea>
+              <div class="hint" id="blockedDomainsHint">Blocks include subdomains and override both domain and URL allow rules. They do not disable Site Views.</div>
+            </div>
+          </section>
+
           <section class="section">
             <h2 class="section-title">Placement Engine</h2>
             <p class="section-note">
@@ -631,7 +668,7 @@
           <section class="section">
             <h2 class="section-title">Content Sources</h2>
             <p class="section-note">
-              Enable one or more content types. Remote can run alongside local and social/news sources.
+              Choose what Content Boxes display on allowed pages. Remote can run alongside local and social/news sources.
             </p>
 
             <div class="field">
@@ -804,15 +841,8 @@
           </section>
 
           <section class="section">
-            <h2 class="section-title">Site Rules And Dev</h2>
+            <h2 class="section-title">Content Box Placement And Dev</h2>
 
-            <div class="field toggle-field">
-              <div>
-                <label class="label" for="siteRestructuringEnabled">Site restructuring (e.g. Google Search AI Overview)</label>
-                <div class="hint">Relocates Google AI Overview to the right rail, clearing conflicting right-side cards and letting primary search results rise to the top.</div>
-              </div>
-              <input class="check" id="siteRestructuringEnabled" type="checkbox" />
-            </div>
 
             <div class="field toggle-field">
               <div>
@@ -840,16 +870,6 @@
               </div>
             </div>
 
-            <div class="field">
-              <label class="label" for="blockedDomains">Blocked domains (one per line)</label>
-              <textarea id="blockedDomains" placeholder="example.com"></textarea>
-            </div>
-
-            <div class="field">
-              <label class="label" for="allowedDomains">Allowed domains (one per line)</label>
-              <textarea id="allowedDomains" placeholder="example.com"></textarea>
-              <div class="hint">When non-empty, only matching domains are eligible. Blocked domains always win.</div>
-            </div>
 
             <div class="field toggle-field">
               <div>

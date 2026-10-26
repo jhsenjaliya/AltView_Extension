@@ -115,7 +115,7 @@ test("meets repository-controlled success thresholds", async ({ page, context, e
   await setPreferences(context, extensionId, {
     enabled: true,
     blockedDomains: [],
-    allowedDomains: [],
+    allowedDomains: ["127.0.0.1"],
     panelOccupancyPercent: 50,
     minWhitespaceWidthPx: 380,
     minWhitespaceHeightPx: 180,
@@ -303,6 +303,7 @@ test("meets repository-controlled success thresholds", async ({ page, context, e
     await chrome.storage.sync.set({
       myspace_user_preferences: {
         enabled: true,
+        allowedDomains: ["127.0.0.1"],
         preferDomainPlacementPresets: true,
         domainPlacementPresets: [
           {

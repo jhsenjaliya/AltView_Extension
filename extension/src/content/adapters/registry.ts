@@ -1,4 +1,5 @@
 import type { SiteAdapter, UserPreferences } from "../../shared/types";
+import { matchesDomain } from "../../shared/domain-rules";
 import { GoogleSearchAdapter } from "./google-search-adapter";
 
 export class SiteAdapterRegistry {
@@ -11,6 +12,9 @@ export class SiteAdapterRegistry {
 
   isAdapterEnabled(adapter: SiteAdapter, prefs: UserPreferences, hostname: string): boolean {
     if (prefs.enabled === false || !prefs.siteRestructuringEnabled) {
+      return false;
+    }
+    if (prefs.siteViewsExcludedDomains.some((domain) => matchesDomain(hostname, domain))) {
       return false;
     }
 

@@ -1,4 +1,5 @@
 import { DEFAULT_PREFERENCES } from "./constants";
+import { validateUrlPatterns } from "./domain-rules";
 import { normalizeDomainPlacementPreset } from "./domain-placement-presets";
 import type {
   ContentSourceMode,
@@ -339,6 +340,12 @@ function sanitizePreferences(input: StoredUserPreferences): UserPreferences {
           (value): value is string => typeof value === "string" && Boolean(value.trim()),
         )
       : DEFAULT_PREFERENCES.allowedDomains,
+    allowedUrlPatterns: Array.isArray(input.allowedUrlPatterns)
+      ? input.allowedUrlPatterns.filter(
+          (value): value is string =>
+            typeof value === "string" && validateUrlPatterns([value]) === null,
+        )
+      : DEFAULT_PREFERENCES.allowedUrlPatterns,
     preferDomainPlacementPresets: input.preferDomainPlacementPresets !== false,
     domainPlacementPresets,
     panelWidthPx,
@@ -424,6 +431,11 @@ function sanitizePreferences(input: StoredUserPreferences): UserPreferences {
           (value): value is string => typeof value === "string" && Boolean(value.trim()),
         )
       : DEFAULT_PREFERENCES.disabledSiteAdapters,
+    siteViewsExcludedDomains: Array.isArray(input.siteViewsExcludedDomains)
+      ? input.siteViewsExcludedDomains.filter(
+          (value): value is string => typeof value === "string" && Boolean(value.trim()),
+        )
+      : DEFAULT_PREFERENCES.siteViewsExcludedDomains,
     heroCompanionPlacementEnabled:
       typeof input.heroCompanionPlacementEnabled === "boolean"
         ? input.heroCompanionPlacementEnabled

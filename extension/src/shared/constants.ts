@@ -72,6 +72,7 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   enabled: true,
   blockedDomains: [],
   allowedDomains: [],
+  allowedUrlPatterns: [],
   preferDomainPlacementPresets: true,
   domainPlacementPresets: [],
   panelWidthPx: 320,
@@ -100,6 +101,7 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   providerRecommendationsEnabled: true,
   debugShowAllWhitespace: false,
   siteRestructuringEnabled: true,
+  siteViewsExcludedDomains: [],
   disabledSiteAdapters: [],
   heroCompanionPlacementEnabled: true,
 };

@@ -71,6 +71,7 @@ test("restores a persisted exact-page size override", async ({ page, context, ex
     await chrome.storage.sync.set({
       myspace_user_preferences: {
         enabled: true,
+        allowedDomains: ["127.0.0.1"],
         preferDomainPlacementPresets: true,
         domainPlacementPresets: [
           {
@@ -128,6 +129,7 @@ test("resizes the preview with the mouse and ends the drag on release", async ({
   const occupancy = extensionPage.locator("#panelOccupancyPercent");
   await expect(occupancy).toHaveValue("50");
 
+  await extensionPage.locator("#panelCornerHandle").scrollIntoViewIfNeeded();
   const handle = await extensionPage.locator("#panelCornerHandle").boundingBox();
   if (!handle) {
     throw new Error("Expected the occupancy handle to be on screen");
@@ -148,6 +150,7 @@ test("resizes the preview with the mouse and ends the drag on release", async ({
 
 test("saves settings while a stale endpoint sits in the hidden remote field", async ({ context, extensionId }) => {
   const extensionPage = await context.newPage();
+  await extensionPage.addInitScript(() => { window.close = () => {}; });
   await extensionPage.setViewportSize({ width: 400, height: 600 });
   await extensionPage.goto(`chrome-extension://${extensionId}/config.html`);
   await expect(extensionPage.locator("#remoteEndpointGroup")).toBeHidden();

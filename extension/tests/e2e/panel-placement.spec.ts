@@ -3,6 +3,17 @@ import { expect, test } from "./extension-fixture";
 
 const FIXTURE_ROOT = "http://127.0.0.1:4173/tests/fixtures";
 
+test.beforeEach(async ({ context, extensionId }) => {
+  const settings = await context.newPage();
+  await settings.goto(`chrome-extension://${extensionId}/config.html`);
+  await settings.evaluate(async () => {
+    await chrome.storage.sync.set({
+      myspace_user_preferences: { allowedDomains: ["127.0.0.1"] },
+    });
+  });
+  await settings.close();
+});
+
 async function visiblePanel(page: Page): Promise<Locator> {
   const panel = page.locator("#myspace-assist-host");
   await expect(panel).toBeVisible();

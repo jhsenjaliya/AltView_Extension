@@ -22,7 +22,7 @@ async function setSyncPreferences(
   const extensionPage = await context.newPage();
   await extensionPage.goto(`chrome-extension://${extensionId}/config.html`);
   await extensionPage.evaluate(async (value) => {
-    await chrome.storage.sync.set({ myspace_user_preferences: value });
+    await chrome.storage.sync.set({ myspace_user_preferences: { allowedDomains: ["127.0.0.1"], ...value } });
   }, preferences);
   await extensionPage.close();
 }
@@ -126,7 +126,20 @@ test("cleans a failed injected host and logs only the first cycle failure", asyn
 
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(`${FIXTURE_ROOT}/right-rail.html?seed=9`);
-  await page.evaluate(() => {
+  await page.evaluate((preset) => {
+    // The manually injected main-world script needs its own explicit permission fixture.
+    Object.defineProperty(chrome, "storage", {
+      value: {
+        sync: {
+          get: (_key: string, callback: (value: Record<string, unknown>) => void) => callback({
+            myspace_user_preferences: {
+              allowedDomains: ["127.0.0.1"],
+              domainPlacementPresets: [preset],
+            },
+          }),
+        },
+      },
+    });
     document.querySelectorAll("[data-myspace-assistant], [data-myspace-assistant-debug]").forEach((node) => node.remove());
     const attachShadow = Element.prototype.attachShadow;
     Element.prototype.attachShadow = function hostileAttachShadow(init: ShadowRootInit): ShadowRoot {
@@ -135,7 +148,7 @@ test("cleans a failed injected host and logs only the first cycle failure", asyn
       }
       return attachShadow.call(this, init);
     };
-  });
+  }, RAIL_PRESET);
   await page.addScriptTag({ url: "http://127.0.0.1:4173/dist/content.js" });
   await page.waitForTimeout(2_500);
 

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Mock } from "vitest";
 import { DEFAULT_PREFERENCES } from "../../src/shared/constants";
 import type { AssistContentCard, PanelPlacement, UserPreferences } from "../../src/shared/types";
+import type { SiteAdapterRegistry } from "../../src/content/adapters/registry";
 
 interface RuntimeContract {
   runCycle(): void;
@@ -11,6 +12,7 @@ interface RuntimeContract {
   destroy(): void;
   stablePrimaryPlacement: PanelPlacement | null;
   stablePlacements: PanelPlacement[];
+  adapterRegistry: SiteAdapterRegistry;
 }
 
 function installChrome(sendMessage: Mock): void {
@@ -65,6 +67,59 @@ afterEach(() => {
 });
 
 describe("ContentRuntime request ordering", () => {
+  it("stops a pending Site View watcher when its domain is excluded before relocation", async () => {
+    installChrome(vi.fn());
+    const { ContentRuntime } = await import("../../src/content/index");
+    const runtime = new ContentRuntime() as unknown as RuntimeContract;
+    const adapter = {
+      id: "google-search-ai-overview",
+      version: 1,
+      matches: () => true,
+      probe: () => ({ status: "ineligible", reason: "target-missing" } as const),
+      apply: () => false,
+      restore: vi.fn(),
+      isTransformed: () => false,
+      ensureShowMoreWatcher: vi.fn(),
+    };
+    vi.spyOn(runtime.adapterRegistry, "findMatchingAdapter").mockReturnValue(adapter);
+    runtime.prefs = { ...DEFAULT_PREFERENCES };
+    runtime.started = true;
+    runtime.runCycle();
+    expect(adapter.ensureShowMoreWatcher).toHaveBeenCalledOnce();
+    runtime.prefs = { ...runtime.prefs, siteViewsExcludedDomains: ["localhost"] };
+    runtime.runCycle();
+    expect(adapter.restore).toHaveBeenCalledOnce();
+    expect(adapter.ensureShowMoreWatcher).toHaveBeenCalledOnce();
+    runtime.destroy();
+  });
+
+  it("does not detect, render, or request remote content without an explicit allow rule", async () => {
+    const sendMessage = vi.fn();
+    installChrome(sendMessage);
+    const { ContentRuntime } = await import("../../src/content/index");
+    const runtime = new ContentRuntime() as unknown as RuntimeContract;
+    runtime.prefs = {
+      ...DEFAULT_PREFERENCES,
+      enabledContentTypes: ["remote"],
+      contentSource: "remote",
+      remoteEndpoint: "https://provider.example/cards",
+      domainPlacementPresets: [{
+        hostnamePattern: "localhost",
+        panelXPercent: 70,
+        panelYPercent: 10,
+        panelWidthPercent: 25,
+        panelHeightPercent: 60,
+        enabled: true,
+      }],
+    };
+    runtime.started = true;
+    runtime.runCycle();
+    expect(sendMessage).not.toHaveBeenCalled();
+    expect(runtime.stablePlacements).toEqual([]);
+    expect(document.getElementById("myspace-assist-host")).toBeNull();
+    runtime.destroy();
+  });
+
   it("does not request content when no safe placement exists", async () => {
     const sendMessage = vi.fn();
     installChrome(sendMessage);
@@ -90,6 +145,7 @@ describe("ContentRuntime request ordering", () => {
     const runtime = new ContentRuntime() as unknown as RuntimeContract;
     runtime.prefs = {
       ...DEFAULT_PREFERENCES,
+      allowedDomains: ["localhost"],
       enabledContentTypes: ["remote"],
       contentSource: "remote",
       remoteEndpoint: "https://provider.example/cards",
@@ -117,6 +173,7 @@ describe("ContentRuntime request ordering", () => {
     const runtime = new ContentRuntime() as unknown as RuntimeContract;
     runtime.prefs = {
       ...DEFAULT_PREFERENCES,
+      allowedDomains: ["localhost"],
       enabledContentTypes: ["remote"],
       contentSource: "remote",
       remoteEndpoint: "https://provider.example/cards",
@@ -159,6 +216,7 @@ describe("ContentRuntime multi-section placement lifecycle", () => {
     const runtime = new ContentRuntime() as unknown as RuntimeContract;
     runtime.prefs = {
       ...DEFAULT_PREFERENCES,
+      allowedDomains: ["localhost"],
       maxAssistBoxes: 1,
       preferDomainPlacementPresets: true,
       domainPlacementPresets: [
@@ -206,6 +264,7 @@ describe("ContentRuntime multi-section placement lifecycle", () => {
     const runtime = new ContentRuntime() as unknown as RuntimeContract;
     runtime.prefs = {
       ...DEFAULT_PREFERENCES,
+      allowedDomains: ["localhost"],
       maxAssistBoxes: 3,
       preferDomainPlacementPresets: true,
       domainPlacementPresets: [

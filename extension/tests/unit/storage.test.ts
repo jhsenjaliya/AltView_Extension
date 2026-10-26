@@ -35,6 +35,50 @@ afterEach(() => {
 });
 
 describe("preference storage migration", () => {
+  it("defaults old settings to no URL grants or Site View exclusions, preserving saved preferences", async () => {
+    installStorage({
+      siteRestructuringEnabled: false,
+      disabledSiteAdapters: ["google-search-ai-overview:www.google.com"],
+      allowedDomains: ["example.com"],
+      blockedDomains: ["private.example.com"],
+      contentSource: "hybrid",
+      enabledContentTypes: ["remote", "calendar"],
+      remoteEndpoint: "https://provider.example/cards",
+      providerRecommendationsEnabled: false,
+    });
+    expect(await getUserPreferences()).toMatchObject({
+      allowedUrlPatterns: [],
+      siteViewsExcludedDomains: [],
+      siteRestructuringEnabled: false,
+      allowedDomains: ["example.com"],
+      blockedDomains: ["private.example.com"],
+      disabledSiteAdapters: ["google-search-ai-overview:www.google.com"],
+      contentSource: "hybrid",
+      enabledContentTypes: ["remote", "calendar"],
+      remoteEndpoint: "https://provider.example/cards",
+      providerRecommendationsEnabled: false,
+    });
+  });
+
+  it("rejects malformed imported rules and round-trips new settings", async () => {
+    const storage = installStorage({
+      allowedUrlPatterns: ["[", "", 12, "^https://docs[.]example/"],
+      siteViewsExcludedDomains: ["google.com", false, " "],
+    });
+    expect(await getUserPreferences()).toMatchObject({
+      allowedUrlPatterns: ["^https://docs[.]example/"],
+      siteViewsExcludedDomains: ["google.com"],
+    });
+    await saveUserPreferences({
+      allowedUrlPatterns: ["(", "^https://example[.]com/"],
+      siteViewsExcludedDomains: ["google.co.uk"],
+    });
+    expect(storage.myspace_user_preferences).toMatchObject({
+      allowedUrlPatterns: ["^https://example[.]com/"],
+      siteViewsExcludedDomains: ["google.co.uk"],
+    });
+  });
+
   it("normalizes mirrored legacy usage fields to one rounded occupancy value", async () => {
     installStorage({
       panelUsageWidthPercent: 42,

@@ -285,6 +285,7 @@ export interface UserPreferences {
   enabled: boolean;
   blockedDomains: string[];
   allowedDomains: string[];
+  allowedUrlPatterns: string[];
   preferDomainPlacementPresets: boolean;
   domainPlacementPresets: DomainPlacementPreset[];
   panelWidthPx: number;
@@ -304,6 +305,7 @@ export interface UserPreferences {
   providerRecommendationsEnabled: boolean;
   debugShowAllWhitespace: boolean;
   siteRestructuringEnabled: boolean;
+  siteViewsExcludedDomains: string[];
   disabledSiteAdapters: string[];
   heroCompanionPlacementEnabled: boolean;
 }

@@ -1,4 +1,5 @@
 import { DEFAULT_PREFERENCES } from "../shared/constants";
+import { validateUrlPatterns } from "../shared/domain-rules";
 import {
   removeDomainPreset,
   resolveDomainPlacementPreset,
@@ -756,6 +757,8 @@ async function loadOptions(): Promise<void> {
     prefs.preferDomainPlacementPresets;
   byId<HTMLTextAreaElement>("blockedDomains").value = prefs.blockedDomains.join("\n");
   byId<HTMLTextAreaElement>("allowedDomains").value = prefs.allowedDomains.join("\n");
+  byId<HTMLTextAreaElement>("allowedUrlPatterns").value = prefs.allowedUrlPatterns.join("\n");
+  byId<HTMLTextAreaElement>("siteViewsExcludedDomains").value = prefs.siteViewsExcludedDomains.join("\n");
   byId<HTMLInputElement>("providerRecommendationsEnabled").checked =
     prefs.providerRecommendationsEnabled;
   byId<HTMLInputElement>("remoteEndpoint").value = prefs.remoteEndpoint;
@@ -803,6 +806,16 @@ async function saveOptions(): Promise<void> {
 
   ensurePercentConstraints();
 
+  const urlPatternsInput = byId<HTMLTextAreaElement>("allowedUrlPatterns");
+  const allowedUrlPatterns = parseDomainLines(urlPatternsInput.value);
+  const patternError = validateUrlPatterns(allowedUrlPatterns);
+  urlPatternsInput.setCustomValidity(patternError ?? "");
+  if (patternError) {
+    urlPatternsInput.reportValidity();
+    setStatus(patternError);
+    return;
+  }
+
   const contentTypes = CONTENT_ORDER.filter((type) =>
     uiState.enabledContentTypes.has(type),
   );
@@ -833,6 +846,8 @@ async function saveOptions(): Promise<void> {
     enabledContentTypes: contentTypes,
     blockedDomains: parseDomainLines(byId<HTMLTextAreaElement>("blockedDomains").value),
     allowedDomains: parseDomainLines(byId<HTMLTextAreaElement>("allowedDomains").value),
+    allowedUrlPatterns,
+    siteViewsExcludedDomains: parseDomainLines(byId<HTMLTextAreaElement>("siteViewsExcludedDomains").value),
     fallbackMode: derivedFallbackMode(),
     contentSource: derivedContentSource(),
     remoteEndpoint,
@@ -906,6 +921,11 @@ function bootstrap(): void {
   setupBoxCountTiles();
   setupContentTypeTiles();
   setupSidePreferenceTiles();
+
+  byId<HTMLTextAreaElement>("allowedUrlPatterns").addEventListener("input", (event) => {
+    const input = event.currentTarget as HTMLTextAreaElement;
+    input.setCustomValidity(validateUrlPatterns(parseDomainLines(input.value)) ?? "");
+  });
 
   byId<HTMLInputElement>("remoteEndpoint").addEventListener("input", (event) => {
     const input = event.currentTarget as HTMLInputElement;

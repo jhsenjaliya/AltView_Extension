@@ -9,7 +9,7 @@ AltView transforms unused webpage gutters and margins into an adaptive productiv
 ## Key Features
 
 - **Adaptive Whitespace Detection**: Automatically identifies idle side margins on web pages and positions assistive panels without breaking responsive page layouts or causing layout shifts.
-- **Search Layout Restructuring**: On Google Search, moves top-heavy AI Overviews into the right rail so organic search results rise directly into primary focus.
+- **Site Views**: Browser-side layout and lightweight functionality changes, starting with Google AI Overview repositioning into the right rail. Per-domain exclusions keep selected sites native.
 - **Contextual Productivity Hub**: Embeds modular cards in margins—calendar schedules, reminders, weather, news headlines, market updates, jokes, quotes, or custom remote feeds.
 - **Daypart-Aware Content Rotation**: Rotates relevant content based on time of day (morning weather, midday headlines, evening leisure).
 - **Native Color Blending**: Samples the host webpage's background and typography to blend seamlessly into the site with multiple visual themes (Matched, Mist, Integrated, Warm, Sage, Cloud).
@@ -35,10 +35,20 @@ AltView transforms unused webpage gutters and margins into an adaptive productiv
 ### 2. Configuration
 
 Click the AltView icon in your browser toolbar to open the **Configuration Center**:
+- **Site Views**: Enable supported layout changes and exclude domains independently of Content Boxes.
+- **Content Boxes**: Explicitly allow domains or URLs matching regex rules. Empty allow rules show no boxes. Blocked domains override both kinds of allows; domain rules include subdomains.
 - **Placement Engine**: Visually test and adjust whitespace occupancy percentage and padding.
 - **Content Sources**: Toggle active cards (Calendar, Reminders, News, Weather, etc.) and configure external feeds.
 - **Visual Comfort**: Choose your preferred aesthetic theme.
-- **Site Rules**: Set custom domain allowlists, blocklists, and per-site placement overrides.
+- **Content Box Placement And Dev**: Manage per-site placement overrides and whitespace debugging. Presets only control placement on already allowed pages.
+
+URL rules use case-sensitive JavaScript regex sources, one per line, tested against
+the full HTTP(S) URL. For example, `^https://docs[.]example[.]com/guides/` allows
+that documentation path. Enter patterns without slash delimiters or flags. Invalid
+rules must be corrected before saving. Existing source settings are preserved;
+existing empty allowlists now require an explicit allow rule to display boxes.
+
+See the [Site Views PRD](specs/002-site-views/PRD.md) for rule precedence and migration behavior.
 
 ---
 

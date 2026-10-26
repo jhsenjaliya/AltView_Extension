@@ -15,7 +15,7 @@ import {
   buildDomainPresetFromPlacement,
   resolveDomainPlacementPreset,
 } from "../shared/domain-placement-presets";
-import { isDomainBlocked } from "../shared/domain-rules";
+import { isContentBoxAllowed } from "../shared/domain-rules";
 import {
   DEFAULT_PREFERENCES,
   FLEX_MIN_PANEL_HEIGHT,
@@ -547,22 +547,10 @@ export class ContentRuntime {
   }
 
   private shouldDisable(): boolean {
-    if (!this.prefs || !this.prefs.enabled) {
-      return true;
-    }
-
-    if (isDomainBlocked(window.location.hostname, this.prefs)) {
-      return true;
-    }
-
-    return false;
+    return !this.prefs?.enabled;
   }
 
   private getDisableReason(): "BLOCKED_SITE" | "PERMISSION_DISABLED" {
-    if (this.prefs && isDomainBlocked(window.location.hostname, this.prefs)) {
-      return "BLOCKED_SITE";
-    }
-
     return "PERMISSION_DISABLED";
   }
 
@@ -1093,6 +1081,8 @@ export class ContentRuntime {
           window.location.hostname,
         );
         if (isEnabled) {
+          // Own the watcher even before relocation, so exclusions and route changes stop it.
+          this.adapterRegistry.setActiveAdapter(matchingAdapter);
           // Ensure the AI Overview "Show more" watcher is running on Google Search
           matchingAdapter.ensureShowMoreWatcher?.(document);
 
@@ -1101,7 +1091,6 @@ export class ContentRuntime {
             if (!matchingAdapter.isTransformed()) {
               const applied = matchingAdapter.apply(document, probe);
               if (applied) {
-                this.adapterRegistry.setActiveAdapter(matchingAdapter);
                 this.stablePlacements = [];
                 this.renderHidden("SUCCESS");
                 return;
@@ -1129,6 +1118,15 @@ export class ContentRuntime {
         }
       } else {
         this.adapterRegistry.restoreActive();
+      }
+
+      if (!isContentBoxAllowed(window.location.href, this.prefs)) {
+        this.stablePlacements = [];
+        this.contentCard = null;
+        this.contentRequestKey = "";
+        this.contentRequestInFlight = false;
+        this.renderHidden("BLOCKED_SITE");
+        return;
       }
 
       if (!document.body) {
