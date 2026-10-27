@@ -56,3 +56,16 @@ per-domain persistence, inline descriptions/tags, add-domain validation, URL val
 source preservation, live Google restore/reapply and no box requests on denied pages.
 Run typecheck, unit/integration/contract, build, browser and acceptance suites. Preserve
 unrelated main-checkout edits, commit in the worktree, rebase, fast-forward and test main.
+
+## Validation — 2026-10-27
+
+Main passed type checking, normal build, 207 unit/integration/contract tests,
+35 Chromium E2E tests, and the repository acceptance test. The latter uses only
+repository-controlled fixtures. Focused catalog tests also reject bundles that
+include unpackaged adapters. Both configuration surfaces retain generic labels,
+show domain-specific copy, preserve legacy rules and source settings, and render
+remote descriptions as text. The actual inline section was visually inspected.
+
+The build uses bundled defaults; the user chose not to configure a live endpoint.
+Live Google DOM compatibility and a deployed catalog server were not validated.
+Pre-existing main-checkout changes were preserved separately from these commits.

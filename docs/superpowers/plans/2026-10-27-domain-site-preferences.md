@@ -88,5 +88,5 @@ loaded preferences, active domain and save/status behavior.
   domains, both surfaces, 320px layout, URL validation, old regex scopes and content-source round trips.
 - [x] Run `pnpm run typecheck`, `pnpm test`, `pnpm run test:e2e` and `pnpm run test:acceptance`.
 - [x] Rebuild without acceptance instrumentation. Update docs with actual validation and endpoint limitation.
-- [ ] Commit all scoped changes, rebase main, fast-forward main while preserving its existing dirty diff,
+- [x] Commit all scoped changes, rebase main, fast-forward main while preserving its existing dirty diff,
   then run the checks on main. Remove only this clean merged worktree and branch.

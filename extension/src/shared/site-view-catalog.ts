@@ -29,7 +29,8 @@ function isGoogleDomain(domain: string): boolean {
 }
 
 export function supportsAlternateSiteView(configuration: SiteViewConfiguration): boolean {
-  return isGoogleDomain(configuration.domain) && configuration.alternateView.adapterIds.includes(GOOGLE_ADAPTER);
+  const ids = configuration.alternateView.adapterIds;
+  return isGoogleDomain(configuration.domain) && ids.length > 0 && ids.every((id) => id === GOOGLE_ADAPTER);
 }
 
 export function getSiteViewConfiguration(hostname: string, catalog: SiteViewConfiguration[]): SiteViewConfiguration {

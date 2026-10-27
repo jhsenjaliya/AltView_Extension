@@ -11,6 +11,9 @@ describe("site view configuration catalog", () => {
     const google = getSiteViewConfiguration("www.google.com", BUNDLED_SITE_VIEW_CATALOG);
     expect(google.alternateView.tags).toEqual(["AI Overview"]);
     expect(supportsAlternateSiteView(google)).toBe(true);
+    expect(supportsAlternateSiteView({ ...google, alternateView: {
+      ...google.alternateView, adapterIds: ["google-search-ai-overview", "not-packaged-yet"],
+    } })).toBe(false);
     const youtube = getSiteViewConfiguration("youtube.com", BUNDLED_SITE_VIEW_CATALOG);
     expect(youtube.alternateView.description).not.toContain("AI");
     expect(supportsAlternateSiteView(youtube)).toBe(false);
