@@ -1,4 +1,6 @@
 import { expect, test } from "./extension-fixture";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
 
 const FIXTURE_ROOT = "http://127.0.0.1:4173/tests/fixtures";
 
@@ -68,56 +70,150 @@ test("Site Views ignore Content Box rules and restore immediately when excluded"
 });
 
 for (const surface of ["config.html", "options.html"]) {
-  test(`${surface} separates settings, rejects invalid regexes, and preserves content sources`, async ({ context, extensionId }) => {
+  test(`${surface} saves independent per-domain switches, URL limits and existing sources`, async ({ context, extensionId }) => {
     const settings = await context.newPage();
-    // Match the side panel's no-op close behavior in a normal extension tab.
     await settings.addInitScript(() => { window.close = () => {}; });
     await settings.setViewportSize({ width: 400, height: 720 });
     await settings.goto(`chrome-extension://${extensionId}/${surface}`);
     await settings.evaluate(async () => {
-      await chrome.storage.sync.set({
-        myspace_user_preferences: {
-          contentSource: "hybrid",
-          enabledContentTypes: ["calendar", "remote"],
-          remoteEndpoint: "https://provider.example/cards",
-          providerRecommendationsEnabled: false,
-        },
-      });
+      await chrome.storage.sync.set({ myspace_user_preferences: {
+        contentSource: "hybrid", enabledContentTypes: ["calendar", "remote"],
+        remoteEndpoint: "https://provider.example/cards", providerRecommendationsEnabled: false,
+      } });
     });
     await settings.reload();
-    await expect(settings.getByRole("heading", { name: "Site Views", exact: true })).toBeVisible();
-    await expect(settings.getByRole("heading", { name: "Content Boxes", exact: true })).toBeVisible();
-    await expect(settings.locator('[data-content-type="remote"]')).toHaveAttribute("aria-pressed", "true");
-
-    await settings.getByLabel("Exclude domains from Site Views (one per line)").fill("google.com");
-    await settings.getByLabel("Allow Content Boxes on domains (one per line)").fill("example.com");
-    const patterns = settings.locator("#allowedUrlPatterns");
-    await patterns.fill("^https://example[.]com/\n[");
+    const section = settings.getByRole("region", { name: "Site preferences" });
+    await expect(section.getByRole("switch")).toHaveCount(2);
+    await expect(settings.locator("#siteDomain")).toHaveValue("google.com");
+    await expect(settings.locator("#siteViewDescription")).toHaveText("Move AI summaries to the right rail.");
+    await expect(settings.locator("#siteViewTags")).toHaveText("AI Overview");
+    await expect(settings.locator("#siteViewsExcludedDomains")).toHaveCount(0);
+    await expect(settings.locator("#allowedDomains")).toHaveCount(0);
+    await settings.getByRole("switch", { name: "Alternate site view", exact: true }).uncheck();
+    await settings.click("#addSiteButton");
+    await settings.getByRole("textbox", { name: "New site domain" }).fill("youtube.com");
+    await settings.click("#confirmAddSite");
+    await expect(settings.getByRole("switch", { name: "Alternate site view", exact: true })).toBeDisabled();
+    await expect(settings.locator("#siteViewDescription")).not.toContainText("AI");
+    await expect(settings.locator("#siteViewTags")).toHaveText("");
+    await settings.getByRole("switch", { name: "Allow Content Boxes", exact: true }).check();
+    await settings.locator("#sitePageRules summary").click();
+    await settings.locator("#siteContentBoxScope").selectOption("matching");
+    const patterns = settings.locator("#siteAllowedUrlPatterns");
+    await patterns.fill("^https://youtube[.]com/\n[");
     await settings.click("#saveButton");
-    await expect(settings.locator("#status")).toContainText("rule 2 is invalid");
-    expect(await patterns.evaluate((input: HTMLTextAreaElement) => input.validity.valid)).toBe(false);
+    await expect(settings.locator("#siteRuleError")).toContainText("rule 2 is invalid");
+    await settings.locator("#siteDomain").selectOption("google.com");
+    await expect(settings.locator("#siteDomain")).toHaveValue("youtube.com");
     const beforeSave = await settings.evaluate(async () =>
-      (await chrome.storage.sync.get("myspace_user_preferences")).myspace_user_preferences,
-    );
-    expect(beforeSave).not.toHaveProperty("siteViewsExcludedDomains");
-
-    await patterns.fill("^https://docs[.]example[.]com/Guide");
+      (await chrome.storage.sync.get("myspace_user_preferences")).myspace_user_preferences);
+    expect(beforeSave).not.toHaveProperty("domainSettings");
+    await patterns.fill("^https://youtube[.]com/watch");
+    await settings.locator("#siteDomain").selectOption("google.com");
+    await expect(settings.getByRole("switch", { name: "Alternate site view", exact: true })).not.toBeChecked();
+    await expect(settings.getByRole("switch", { name: "Allow Content Boxes", exact: true })).not.toBeChecked();
     await settings.click("#saveButton");
     await expect(settings.locator("#status")).toHaveText("Saved");
     const stored = await settings.evaluate(async () =>
-      (await chrome.storage.sync.get("myspace_user_preferences")).myspace_user_preferences,
-    );
+      (await chrome.storage.sync.get("myspace_user_preferences")).myspace_user_preferences);
     expect(stored).toMatchObject({
-      siteViewsExcludedDomains: ["google.com"],
-      allowedDomains: ["example.com"],
-      allowedUrlPatterns: ["^https://docs[.]example[.]com/Guide"],
-      contentSource: "hybrid",
-      enabledContentTypes: ["calendar", "remote"],
-      remoteEndpoint: "https://provider.example/cards",
-      providerRecommendationsEnabled: false,
+      domainSettings: {
+        "google.com": { alternateViewEnabled: false },
+        "youtube.com": { contentBoxesEnabled: true, contentBoxUrlPatterns: ["^https://youtube[.]com/watch"] },
+      },
+      contentSource: "hybrid", enabledContentTypes: ["calendar", "remote"],
+      remoteEndpoint: "https://provider.example/cards", providerRecommendationsEnabled: false,
     });
     await settings.reload();
-    await expect(patterns).toHaveValue("^https://docs[.]example[.]com/Guide");
-    await expect(settings.locator("#siteViewsExcludedDomains")).toHaveValue("google.com");
+    await expect(settings.locator("#siteDomain")).toBeEnabled();
+    await settings.locator("#siteDomain").selectOption("youtube.com");
+    await expect(settings.getByRole("switch", { name: "Allow Content Boxes", exact: true })).toBeChecked();
+    await settings.locator("#sitePageRules summary").click();
+    await expect(patterns).toHaveValue("^https://youtube[.]com/watch");
   });
 }
+
+test("preserves legacy URL grants and exclusions when saving an unrelated setting", async ({ context, extensionId }) => {
+  const settings = await context.newPage();
+  await settings.addInitScript(() => { window.close = () => {}; });
+  await settings.goto(`chrome-extension://${extensionId}/config.html`);
+  await settings.evaluate(async () => {
+    await chrome.storage.sync.set({ myspace_user_preferences: {
+      siteRestructuringEnabled: false, allowedUrlPatterns: ["/guides/"],
+      blockedDomains: ["private.example.com"], siteViewsExcludedDomains: ["google.com"],
+    } });
+  });
+  await settings.reload();
+  await expect(settings.locator("#saveButton")).toBeEnabled();
+  await settings.click("#saveButton");
+  await expect(settings.locator("#status")).toHaveText("Saved");
+  const stored = await settings.evaluate(async () =>
+    (await chrome.storage.sync.get("myspace_user_preferences")).myspace_user_preferences);
+  expect(stored).toMatchObject({
+    domainSettings: {}, allowedUrlPatterns: ["/guides/"], siteRestructuringEnabled: false,
+    blockedDomains: ["private.example.com"], siteViewsExcludedDomains: ["google.com"],
+  });
+});
+
+test("renders cached site copy as text and keeps generic labels on every domain", async ({ context, extensionId }) => {
+  const settings = await context.newPage();
+  await settings.goto(`chrome-extension://${extensionId}/config.html`);
+  await settings.evaluate(async () => {
+    await chrome.storage.local.set({ myspace_site_view_catalog: {
+      version: 1, checkedAt: Date.now(), sites: [{
+        domain: "google.com", alternateView: {
+          description: "<img src=x onerror=alert(1)> Move summaries right.",
+          tags: ["AI Overview", "Search layout"], adapterIds: ["google-search-ai-overview"],
+        }, contentBoxes: { description: "Google-specific whitespace description." },
+      }],
+    } });
+  });
+  await settings.reload();
+  await expect(settings.locator("#siteViewDescription")).toContainText("<img src=x");
+  await expect(settings.locator("#siteViewDescription img")).toHaveCount(0);
+  await expect(settings.locator("#siteViewTags .site-view-tag")).toHaveCount(2);
+  await expect(settings.getByRole("switch", { name: "Alternate site view", exact: true })).toBeEnabled();
+  await expect(settings.locator("#contentBoxDescription")).toHaveText("Google-specific whitespace description.");
+  for (const width of [320, 400, 540]) {
+    await settings.setViewportSize({ width, height: 720 });
+    expect(await settings.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)).toBe(false);
+  }
+});
+
+test("the domain's alternate-view switch restores and reapplies Google without reloading", async ({ page, context, extensionId }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await context.route("https://www.google.com/**", async (route) => {
+    if (route.request().resourceType() !== "document") { await route.fulfill({ status: 204 }); return; }
+    await route.fulfill({ contentType: "text/html", body: await readFile(path.resolve("tests/fixtures/google-search-with-ai-overview.html"), "utf8") });
+  });
+  const settings = await context.newPage();
+  await settings.addInitScript(() => { window.close = () => {}; });
+  await settings.goto(`chrome-extension://${extensionId}/config.html`);
+  await page.goto("https://www.google.com/search?q=fixture");
+  await expect(page.locator("#rhs #ai-overview-block")).toBeVisible();
+  await settings.getByRole("switch", { name: "Alternate site view", exact: true }).uncheck();
+  await settings.click("#saveButton");
+  await expect(page.locator("#center_col #ai-overview-block")).toBeVisible();
+  await expect(settings.getByRole("switch", { name: "Allow Content Boxes", exact: true })).not.toBeChecked();
+  await settings.getByRole("switch", { name: "Alternate site view", exact: true }).check();
+  await settings.click("#saveButton");
+  await expect(page.locator("#rhs #ai-overview-block")).toBeVisible();
+});
+
+test("Content Boxes can be enabled and revoked on a domain without an alternate view", async ({ page, context, extensionId }) => {
+  const settings = await context.newPage();
+  await settings.addInitScript(() => { window.close = () => {}; });
+  await settings.goto(`chrome-extension://${extensionId}/config.html`);
+  await settings.click("#addSiteButton");
+  await settings.getByRole("textbox", { name: "New site domain" }).fill("127.0.0.1");
+  await settings.click("#confirmAddSite");
+  await expect(settings.getByRole("switch", { name: "Alternate site view", exact: true })).toBeDisabled();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(`${FIXTURE_ROOT}/right-rail.html`);
+  await settings.getByRole("switch", { name: "Allow Content Boxes", exact: true }).check();
+  await settings.click("#saveButton");
+  await expect(page.locator("#myspace-assist-host")).toBeVisible();
+  await settings.getByRole("switch", { name: "Allow Content Boxes", exact: true }).uncheck();
+  await settings.click("#saveButton");
+  await expect(page.locator("#myspace-assist-host")).not.toBeVisible();
+});

@@ -25,6 +25,7 @@ async function buildAll() {
     outdir: dist,
     bundle: true,
     define: {
+      __SITE_VIEW_CATALOG_URL__: JSON.stringify(process.env.ALTVIEW_SITE_CATALOG_URL ?? ""),
       __MYSPACE_ACCEPTANCE__: JSON.stringify(
         process.env.MYSPACE_ACCEPTANCE === "1",
       ),

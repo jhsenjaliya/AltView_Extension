@@ -260,6 +260,27 @@
         resize: vertical;
       }
 
+      .site-preferences { background: var(--surface); }
+      .site-picker { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px; margin: 12px 0; }
+      .site-picker > label { font-size: 12px; color: var(--muted); }
+      .site-picker .control { padding: 8px; font-size: 13px; }
+      .site-picker .ghost-btn, .site-add .ghost-btn { padding: 8px 10px; white-space: nowrap; }
+      .site-add { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
+      .site-preference-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 13px 0; border-top: 1px solid var(--line); }
+      .site-preference-row > label { min-width: 0; flex: 1; }
+      .site-description { font-size: 12px; line-height: 1.45; color: var(--muted); margin-top: 3px; overflow-wrap: anywhere; }
+      .site-view-tags { display: flex; flex-wrap: wrap; gap: 5px; }
+      .site-view-tags:not(:empty) { margin-top: 7px; }
+      .site-view-tag { font-size: 11px; color: var(--muted); background: var(--surface-soft); border-radius: 5px; padding: 2px 6px; }
+      .site-toggle { appearance: none; position: relative; width: 34px; height: 20px; flex: 0 0 34px; margin: 0; border: 1px solid var(--line-strong); border-radius: 16px; background: var(--line); }
+      .site-toggle::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--surface); }
+      .site-toggle:checked { background: var(--brand); border-color: var(--brand); }
+      .site-toggle:checked::after { left: 16px; }
+      .site-toggle:disabled { opacity: 0.45; }
+      #sitePageRules summary { font-size: 12px; color: var(--muted); cursor: pointer; }
+      #sitePageRules[open] summary { margin-bottom: 12px; }
+      #siteRuleError { font-size: 12px; color: #a32935; }
+
       .size-stage {
         border: 1px dashed var(--line-strong);
         border-radius: 12px;
@@ -565,46 +586,53 @@
           <p class="eyebrow">AltView</p>
           <h1 class="title">Configuration Center</h1>
           <p class="subtitle">
-            Manage Site Views and choose where Content Boxes can appear.
+            Choose alternate site views and Content Boxes for each website.
           </p>
         </header>
 
         <section class="form">
-          <section class="section" aria-labelledby="siteViewsHeading">
-            <h2 class="section-title" id="siteViewsHeading">Site Views</h2>
-            <p class="section-note">Browser-side layout and lightweight functionality changes for supported sites. These controls are independent of Content Boxes.</p>
-            <div class="field toggle-field">
-              <div>
-                <label class="label" for="siteRestructuringEnabled">Enable Site Views</label>
-                <div class="hint">Google AI Overview is the first Site View: move the overview to the right rail so search results rise to the top.</div>
+          <section class="section site-preferences" aria-labelledby="sitePreferencesHeading">
+            <h2 class="section-title" id="sitePreferencesHeading">Site preferences</h2>
+            <div class="site-picker">
+              <label for="siteDomain">Website</label>
+              <select class="control" id="siteDomain" disabled><option value="google.com">google.com</option></select>
+              <button class="ghost-btn" id="addSiteButton" type="button" disabled>+ Add</button>
+            </div>
+            <div class="site-add" id="addSiteField" hidden>
+              <input class="control" id="newSiteDomain" type="text" aria-label="New site domain" placeholder="example.com" autocomplete="off" spellcheck="false" />
+              <button class="ghost-btn" id="confirmAddSite" type="button">Add site</button>
+            </div>
+            <div class="site-preference-row">
+              <label for="siteAlternateViewEnabled">
+                <span class="label">Alternate site view</span>
+                <div class="site-description" id="siteViewDescription">Move AI summaries to the right rail.</div>
+                <div class="site-view-tags" id="siteViewTags"></div>
+              </label>
+              <input class="site-toggle" id="siteAlternateViewEnabled" type="checkbox" role="switch" aria-label="Alternate site view" aria-describedby="siteViewDescription" disabled />
+            </div>
+            <div class="site-preference-row">
+              <label for="siteContentBoxesEnabled">
+                <span class="label">Allow Content Boxes</span>
+                <div class="site-description" id="contentBoxDescription">Use whitespace to display content you choose.</div>
+              </label>
+              <input class="site-toggle" id="siteContentBoxesEnabled" type="checkbox" role="switch" aria-label="Allow Content Boxes" aria-describedby="contentBoxDescription" disabled />
+            </div>
+            <details id="sitePageRules" hidden>
+              <summary>Page rules</summary>
+              <div class="field">
+                <label class="label" for="siteContentBoxScope">Show Content Boxes on</label>
+                <select class="control" id="siteContentBoxScope">
+                  <option value="all">All pages on this domain</option>
+                  <option value="matching">Only URLs matching a rule</option>
+                </select>
               </div>
-              <input class="check" id="siteRestructuringEnabled" type="checkbox" />
-            </div>
-            <div class="field">
-              <label class="label" for="siteViewsExcludedDomains">Exclude domains from Site Views (one per line)</label>
-              <textarea id="siteViewsExcludedDomains" placeholder="google.com" aria-describedby="siteViewsExclusionsHint"></textarea>
-              <div class="hint" id="siteViewsExclusionsHint">Includes subdomains. Excluded sites keep their native layout. Content Box rules are configured separately below.</div>
-            </div>
-          </section>
-
-          <section class="section" aria-labelledby="contentBoxesHeading">
-            <h2 class="section-title" id="contentBoxesHeading">Content Boxes</h2>
-            <p class="section-note">Boxes appear only on an allowed domain or a URL matching a regex rule, when safe whitespace is available. Empty allow rules mean no Content Boxes.</p>
-            <div class="field">
-              <label class="label" for="allowedDomains">Allow Content Boxes on domains (one per line)</label>
-              <textarea id="allowedDomains" placeholder="example.com" aria-describedby="allowedDomainsHint"></textarea>
-              <div class="hint" id="allowedDomainsHint">Domains include subdomains. Placement presets do not grant permission to display boxes.</div>
-            </div>
-            <div class="field">
-              <label class="label" for="allowedUrlPatterns">Allow Content Boxes on URL regex matches (one per line)</label>
-              <textarea id="allowedUrlPatterns" placeholder="^https://docs[.]example[.]com/guides/" aria-describedby="urlPatternsHint" spellcheck="false"></textarea>
-              <div class="hint" id="urlPatternsHint">Case-sensitive JavaScript regex patterns tested against the full URL. Enter patterns without / delimiters or flags. Use ^ and $ to restrict a match. Invalid rules must be fixed before saving.</div>
-            </div>
-            <div class="field">
-              <label class="label" for="blockedDomains">Block Content Boxes on domains (one per line)</label>
-              <textarea id="blockedDomains" placeholder="private.example.com" aria-describedby="blockedDomainsHint"></textarea>
-              <div class="hint" id="blockedDomainsHint">Blocks include subdomains and override both domain and URL allow rules. They do not disable Site Views.</div>
-            </div>
+              <div class="field" id="siteUrlPatternField" hidden>
+                <label class="label" for="siteAllowedUrlPatterns">URL regex rules (one per line)</label>
+                <textarea id="siteAllowedUrlPatterns" placeholder="^https://docs[.]example[.]com/guides/" aria-describedby="siteUrlPatternHint siteRuleError" spellcheck="false"></textarea>
+                <div class="hint" id="siteUrlPatternHint">Case-sensitive patterns match the full URL within this domain. No / delimiters or flags. Existing URL limits stay in place until you change them.</div>
+                <div id="siteRuleError" role="alert"></div>
+              </div>
+            </details>
           </section>
 
           <section class="section">
@@ -885,7 +913,7 @@
           <div class="status" id="status" aria-live="polite"></div>
           <div class="footer-actions">
             <button class="ghost-btn" id="closeButtonFooter" type="button">Close</button>
-            <button class="save-btn" id="saveButton" type="button">Save</button>
+            <button class="save-btn" id="saveButton" type="button" disabled>Save</button>
           </div>
         </footer>
       </div>

@@ -1,5 +1,5 @@
 import { DEFAULT_PREFERENCES } from "../shared/constants";
-import { validateUrlPatterns } from "../shared/domain-rules";
+import { SitePreferencesController } from "./site-preferences";
 import {
   removeDomainPreset,
   resolveDomainPlacementPreset,
@@ -141,6 +141,8 @@ const activeTabContext: ActiveTabContext = {
   pathname: "/",
 };
 
+let sitePreferences: SitePreferencesController;
+
 function byId<T extends HTMLElement>(id: string): T {
   const element = document.getElementById(id);
   if (!element) {
@@ -157,13 +159,6 @@ function setStatus(message: string, durationMs = 1800): void {
       status.textContent = "";
     }
   }, durationMs);
-}
-
-function parseDomainLines(value: string): string[] {
-  return value
-    .split("\n")
-    .map((line) => line.trim())
-    .filter(Boolean);
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -216,6 +211,7 @@ async function loadActiveTabContext(): Promise<void> {
 
     try {
       const parsed = new URL(url);
+      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return;
       activeTabContext.hostname = parsed.hostname.toLowerCase();
       activeTabContext.pathname = parsed.pathname || "/";
     } catch {
@@ -749,16 +745,11 @@ async function loadOptions(): Promise<void> {
   const prefs = await getUserPreferences();
 
   byId<HTMLInputElement>("enabled").checked = prefs.enabled;
-  byId<HTMLInputElement>("siteRestructuringEnabled").checked =
-    prefs.siteRestructuringEnabled;
+  sitePreferences.load(prefs, activeTabContext.hostname);
   byId<HTMLInputElement>("heroCompanionPlacementEnabled").checked =
     prefs.heroCompanionPlacementEnabled;
   byId<HTMLInputElement>("preferDomainPlacementPresets").checked =
     prefs.preferDomainPlacementPresets;
-  byId<HTMLTextAreaElement>("blockedDomains").value = prefs.blockedDomains.join("\n");
-  byId<HTMLTextAreaElement>("allowedDomains").value = prefs.allowedDomains.join("\n");
-  byId<HTMLTextAreaElement>("allowedUrlPatterns").value = prefs.allowedUrlPatterns.join("\n");
-  byId<HTMLTextAreaElement>("siteViewsExcludedDomains").value = prefs.siteViewsExcludedDomains.join("\n");
   byId<HTMLInputElement>("providerRecommendationsEnabled").checked =
     prefs.providerRecommendationsEnabled;
   byId<HTMLInputElement>("remoteEndpoint").value = prefs.remoteEndpoint;
@@ -806,15 +797,7 @@ async function saveOptions(): Promise<void> {
 
   ensurePercentConstraints();
 
-  const urlPatternsInput = byId<HTMLTextAreaElement>("allowedUrlPatterns");
-  const allowedUrlPatterns = parseDomainLines(urlPatternsInput.value);
-  const patternError = validateUrlPatterns(allowedUrlPatterns);
-  urlPatternsInput.setCustomValidity(patternError ?? "");
-  if (patternError) {
-    urlPatternsInput.reportValidity();
-    setStatus(patternError);
-    return;
-  }
+  if (!sitePreferences.validate()) return;
 
   const contentTypes = CONTENT_ORDER.filter((type) =>
     uiState.enabledContentTypes.has(type),
@@ -844,10 +827,7 @@ async function saveOptions(): Promise<void> {
     maxAssistBoxes: uiState.maxAssistBoxes,
     panelSidePreference: uiState.panelSidePreference,
     enabledContentTypes: contentTypes,
-    blockedDomains: parseDomainLines(byId<HTMLTextAreaElement>("blockedDomains").value),
-    allowedDomains: parseDomainLines(byId<HTMLTextAreaElement>("allowedDomains").value),
-    allowedUrlPatterns,
-    siteViewsExcludedDomains: parseDomainLines(byId<HTMLTextAreaElement>("siteViewsExcludedDomains").value),
+    domainSettings: sitePreferences.getDomainSettings(),
     fallbackMode: derivedFallbackMode(),
     contentSource: derivedContentSource(),
     remoteEndpoint,
@@ -857,7 +837,6 @@ async function saveOptions(): Promise<void> {
       "providerRecommendationsEnabled",
     ).checked,
     debugShowAllWhitespace: byId<HTMLInputElement>("debugShowAllWhitespace").checked,
-    siteRestructuringEnabled: byId<HTMLInputElement>("siteRestructuringEnabled").checked,
     heroCompanionPlacementEnabled: byId<HTMLInputElement>("heroCompanionPlacementEnabled").checked,
   });
 
@@ -913,6 +892,7 @@ async function saveDomainPresetPreferenceImmediately(): Promise<void> {
 
 
 function bootstrap(): void {
+  sitePreferences = new SitePreferencesController((message) => setStatus(message, 5000));
   loadApiAccountInputs();
 
   attachPanelCornerDragHandle();
@@ -921,11 +901,6 @@ function bootstrap(): void {
   setupBoxCountTiles();
   setupContentTypeTiles();
   setupSidePreferenceTiles();
-
-  byId<HTMLTextAreaElement>("allowedUrlPatterns").addEventListener("input", (event) => {
-    const input = event.currentTarget as HTMLTextAreaElement;
-    input.setCustomValidity(validateUrlPatterns(parseDomainLines(input.value)) ?? "");
-  });
 
   byId<HTMLInputElement>("remoteEndpoint").addEventListener("input", (event) => {
     const input = event.currentTarget as HTMLInputElement;
@@ -951,7 +926,7 @@ function bootstrap(): void {
   });
 
   byId<HTMLButtonElement>("saveButton").addEventListener("click", () => {
-    void saveOptions();
+    void saveOptions().catch(() => setStatus("Could not save settings. Please try again.", 5000));
   });
 
   byId<HTMLButtonElement>("closeButtonFooter").addEventListener("click", () => {
@@ -963,10 +938,13 @@ function bootstrap(): void {
   });
 
   // 1. Load preferences and populate all UI controls immediately (takes <5ms)
-  void loadOptions();
+  void loadOptions().catch(() => setStatus("Could not load settings. Please reopen configuration.", 5000));
 
   // 2. Query tab context asynchronously without blocking UI render
-  void loadActiveTabContext().then(() => refreshCurrentSitePresetStatus());
+  void loadActiveTabContext().then(() => {
+    sitePreferences.selectActiveDomain(activeTabContext.hostname);
+    return refreshCurrentSitePresetStatus();
+  });
 }
 
 if (typeof document !== "undefined") {

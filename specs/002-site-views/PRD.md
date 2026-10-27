@@ -1,5 +1,9 @@
 # Site Views and explicit Content Box permissions
 
+The configuration interface in this document is superseded by the approved
+[per-domain inline design](../003-domain-site-preferences/design.md). Legacy rule
+fields remain supported as migration fallback; they are no longer separate UI blocks.
+
 ## Product behavior
 
 Site Views provide browser-side layout and lightweight functionality changes on

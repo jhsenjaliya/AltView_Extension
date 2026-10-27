@@ -35,20 +35,57 @@ AltView transforms unused webpage gutters and margins into an adaptive productiv
 ### 2. Configuration
 
 Click the AltView icon in your browser toolbar to open the **Configuration Center**:
-- **Site Views**: Enable supported layout changes and exclude domains independently of Content Boxes.
-- **Content Boxes**: Explicitly allow domains or URLs matching regex rules. Empty allow rules show no boxes. Blocked domains override both kinds of allows; domain rules include subdomains.
+- **Site preferences**: Select or add a website, then configure **Alternate site view** and **Allow Content Boxes** independently. Inline descriptions and tags explain that site's supported changes. One alternate-view switch controls the whole domain's layout bundle.
 - **Placement Engine**: Visually test and adjust whitespace occupancy percentage and padding.
 - **Content Sources**: Toggle active cards (Calendar, Reminders, News, Weather, etc.) and configure external feeds.
 - **Visual Comfort**: Choose your preferred aesthetic theme.
 - **Content Box Placement And Dev**: Manage per-site placement overrides and whitespace debugging. Presets only control placement on already allowed pages.
 
-URL rules use case-sensitive JavaScript regex sources, one per line, tested against
-the full HTTP(S) URL. For example, `^https://docs[.]example[.]com/guides/` allows
-that documentation path. Enter patterns without slash delimiters or flags. Invalid
-rules must be corrected before saving. Existing source settings are preserved;
-existing empty allowlists now require an explicit allow rule to display boxes.
+Content Boxes stay off without an explicit permission. Once enabled for a site,
+expand **Page rules** to restrict them to matching URLs. Rules use case-sensitive
+JavaScript regex sources, one per line, tested against the full HTTP(S) URL within
+that domain. Enter patterns without slash delimiters or flags. Invalid rules must
+be corrected before saving or switching sites.
 
-See the [Site Views PRD](specs/002-site-views/PRD.md) for rule precedence and migration behavior.
+The website picker starts on the current web domain when available. Unsupported
+sites retain the two generic rows, with the alternate-view switch unavailable;
+Content Boxes can still be allowed there. The packaged layout currently supports
+Google Search. YouTube tile changes shown during design exploration are not implemented.
+
+Old domain allows, blocks, URL regex grants and view exclusions remain as fallback
+for untouched permissions. Per-domain edits override only the switch you change;
+more-specific legacy Content Box blocks remain below broader allows. Content-source
+settings and placement presets are preserved. See the
+[per-domain design](specs/003-domain-site-preferences/design.md).
+
+### Site configuration catalog
+
+Descriptions and tags come from the bundled catalog. Settings can optionally load
+an updated HTTPS catalog when built with `ALTVIEW_SITE_CATALOG_URL` set. No endpoint
+is configured by default. Refresh happens when configuration is opened, at most
+once per successful refresh hour; requests time out after five seconds and responses
+are limited to 32 KiB. Failed or invalid refreshes retain the last valid local cache.
+Catalog data never changes user permissions or downloads executable adapters.
+
+Catalog payloads use this shape (one entry can describe several bundled changes):
+
+```json
+{
+  "version": 1,
+  "sites": [{
+    "domain": "google.com",
+    "alternateView": {
+      "description": "Move AI summaries to the right rail.",
+      "tags": ["AI Overview"],
+      "adapterIds": ["google-search-ai-overview"]
+    },
+    "contentBoxes": { "description": "Use whitespace to display content you choose." }
+  }]
+}
+```
+
+New layout behavior still requires a packaged adapter. Descriptions and tags are
+displayed as plain text, and user choices are stored separately from catalog data.
 
 ---
 
