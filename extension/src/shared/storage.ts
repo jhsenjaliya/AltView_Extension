@@ -1,5 +1,6 @@
 import { DEFAULT_PREFERENCES } from "./constants";
 import { validateUrlPatterns } from "./domain-rules";
+import { normalizeSiteDomain } from "./domain-settings";
 import { normalizeDomainPlacementPreset } from "./domain-placement-presets";
 import type {
   ContentSourceMode,
@@ -9,6 +10,7 @@ import type {
   PanelSidePreference,
   PanelTheme,
   UserPreferences,
+  DomainSettings,
 } from "./types";
 
 const STORAGE_KEY = "myspace_user_preferences";
@@ -222,6 +224,23 @@ function sanitizePagePanelOverride(
 }
 
 function sanitizePreferences(input: StoredUserPreferences): UserPreferences {
+  const domainSettings: Record<string, DomainSettings> = {};
+  if (input.domainSettings && typeof input.domainSettings === "object" && !Array.isArray(input.domainSettings)) {
+    for (const [key, raw] of Object.entries(input.domainSettings)) {
+      const domain = normalizeSiteDomain(key);
+      if (!domain || !raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+      const settings: DomainSettings = {};
+      if (typeof raw.alternateViewEnabled === "boolean") settings.alternateViewEnabled = raw.alternateViewEnabled;
+      if (typeof raw.contentBoxesEnabled === "boolean") settings.contentBoxesEnabled = raw.contentBoxesEnabled;
+      if (Array.isArray(raw.contentBoxUrlPatterns)) {
+        const patterns = raw.contentBoxUrlPatterns.filter((value): value is string => typeof value === "string");
+        // Dropping every invalid limit would turn a restricted grant into a domain-wide grant.
+        if (patterns.length !== raw.contentBoxUrlPatterns.length || validateUrlPatterns(patterns)) settings.contentBoxesEnabled = false;
+        else settings.contentBoxUrlPatterns = patterns;
+      } else if (raw.contentBoxUrlPatterns !== undefined) settings.contentBoxesEnabled = false;
+      domainSettings[domain] = settings;
+    }
+  }
   const fallbackMode =
     typeof input.fallbackMode === "string" &&
     ALLOWED_FALLBACK_MODES[input.fallbackMode as FallbackMode] === true
@@ -326,6 +345,7 @@ function sanitizePreferences(input: StoredUserPreferences): UserPreferences {
     : DEFAULT_PREFERENCES.remoteEndpoint;
 
   return {
+    domainSettings,
     enabled:
       typeof input.enabled === "boolean"
         ? input.enabled

@@ -281,8 +281,15 @@ export type FallbackMode =
   | "ads"
   | "none";
 
+export interface DomainSettings {
+  alternateViewEnabled?: boolean;
+  contentBoxesEnabled?: boolean;
+  contentBoxUrlPatterns?: string[];
+}
+
 export interface UserPreferences {
   enabled: boolean;
+  domainSettings: Record<string, DomainSettings>;
   blockedDomains: string[];
   allowedDomains: string[];
   allowedUrlPatterns: string[];

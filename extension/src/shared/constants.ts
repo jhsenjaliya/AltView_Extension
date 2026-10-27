@@ -70,6 +70,7 @@ export const SCROLL_REDETECT_STEP_PX = 64;
 
 export const DEFAULT_PREFERENCES: UserPreferences = {
   enabled: true,
+  domainSettings: {},
   blockedDomains: [],
   allowedDomains: [],
   allowedUrlPatterns: [],

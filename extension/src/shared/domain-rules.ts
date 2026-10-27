@@ -1,21 +1,6 @@
 import type { UserPreferences } from "./types";
-
-function normalizeDomain(domain: string): string {
-  return domain.trim().toLowerCase().replace(/^www\./, "");
-}
-
-export function matchesDomain(hostname: string, domainRule: string): boolean {
-  const normalizedHost = normalizeDomain(hostname);
-  const normalizedRule = normalizeDomain(domainRule);
-
-  if (!normalizedRule) {
-    return false;
-  }
-
-  return (
-    normalizedHost === normalizedRule || normalizedHost.endsWith(`.${normalizedRule}`)
-  );
-}
+import { getDomainPreferences } from "./domain-settings";
+export { matchesDomain } from "./domain-settings";
 
 export function validateUrlPatterns(patterns: string[]): string | null {
   for (const [index, pattern] of patterns.entries()) {
@@ -41,12 +26,10 @@ export function isContentBoxAllowed(url: string, prefs: UserPreferences): boolea
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
       return false;
     }
-    if (prefs.blockedDomains.some((domain) => matchesDomain(parsed.hostname, domain))) {
-      return false;
-    }
-    return (
-      prefs.allowedDomains.some((domain) => matchesDomain(parsed.hostname, domain)) ||
-      prefs.allowedUrlPatterns.some((pattern) => {
+    const settings = getDomainPreferences(parsed.hostname, prefs);
+    return settings.contentBoxesEnabled && (
+      settings.contentBoxUrlPatterns.length === 0 ||
+      settings.contentBoxUrlPatterns.some((pattern) => {
         try {
           return Boolean(pattern.trim()) && new RegExp(pattern).test(parsed.href);
         } catch {

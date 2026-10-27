@@ -35,6 +35,30 @@ afterEach(() => {
 });
 
 describe("preference storage migration", () => {
+  it("normalizes partial domain overrides without granting a neighboring permission", async () => {
+    installStorage({
+      allowedDomains: ["google.com"],
+      domainSettings: {
+        " WWW.Google.COM. ": { alternateViewEnabled: false },
+        "bad..domain": { contentBoxesEnabled: true },
+        "example.com": { contentBoxesEnabled: "true", alternateViewEnabled: null },
+      },
+    });
+    expect((await getUserPreferences()).domainSettings).toEqual({
+      "google.com": { alternateViewEnabled: false }, "example.com": {},
+    });
+  });
+
+  it("fails closed when imported URL limits are malformed instead of granting the entire domain", async () => {
+    installStorage({ domainSettings: {
+      "example.com": { contentBoxesEnabled: true, contentBoxUrlPatterns: ["["] },
+      "other.test": { contentBoxesEnabled: true, contentBoxUrlPatterns: ["/guides/", 12] },
+    } });
+    expect((await getUserPreferences()).domainSettings).toEqual({
+      "example.com": { contentBoxesEnabled: false }, "other.test": { contentBoxesEnabled: false },
+    });
+  });
+
   it("defaults old settings to no URL grants or Site View exclusions, preserving saved preferences", async () => {
     installStorage({
       siteRestructuringEnabled: false,

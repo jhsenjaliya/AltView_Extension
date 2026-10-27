@@ -1,5 +1,5 @@
 import type { SiteAdapter, UserPreferences } from "../../shared/types";
-import { matchesDomain } from "../../shared/domain-rules";
+import { isAlternateSiteViewEnabled } from "../../shared/domain-settings";
 import { GoogleSearchAdapter } from "./google-search-adapter";
 
 export class SiteAdapterRegistry {
@@ -11,16 +11,7 @@ export class SiteAdapterRegistry {
   }
 
   isAdapterEnabled(adapter: SiteAdapter, prefs: UserPreferences, hostname: string): boolean {
-    if (prefs.enabled === false || !prefs.siteRestructuringEnabled) {
-      return false;
-    }
-    if (prefs.siteViewsExcludedDomains.some((domain) => matchesDomain(hostname, domain))) {
-      return false;
-    }
-
-    const disabledList = prefs.disabledSiteAdapters ?? [];
-    const fullKey = `${adapter.id}:${hostname}`;
-    return !disabledList.includes(adapter.id) && !disabledList.includes(fullKey);
+    return prefs.enabled && isAlternateSiteViewEnabled(hostname, prefs, [adapter.id]);
   }
 
   getActiveAdapter(): SiteAdapter | null {
