@@ -59,6 +59,22 @@ describe("Google Tools row controls", () => {
     expect(toolbar.style.visibility).toBe("hidden");
   });
 
+  it("uses the visible Tools control when Google's old navigation containers are hidden", () => {
+    document.body.innerHTML = '<div id="top_nav" hidden><div id="hdtb"></div></div><div id="new-navigation"><a>All</a><div role="button" id="hdtb-tls">Tools</div></div>';
+    document.body.getBoundingClientRect = () => new DOMRect(0, 0, 1440, 900);
+    const tools = document.getElementById("hdtb-tls")!;
+    tools.getBoundingClientRect = () => new DOMRect(700, 180, 80, 40);
+    expect(canPlaceGoogleToolbar(document)).toBe(true);
+    const { host, order } = add("questions", 10);
+    dispose.push(attachGoogleToolbarControl(document, host, order));
+    expect(host.parentElement!.style.visibility).toBe("visible");
+    expect(host.parentElement!.style.maxWidth).toBe("620px");
+    tools.getBoundingClientRect = () => new DOMRect(1300, 180, 100, 40);
+    window.dispatchEvent(new Event("resize"));
+    expect(canPlaceGoogleToolbar(document)).toBe(false);
+    expect(host.parentElement!.style.visibility).toBe("hidden");
+  });
+
   it("repositions on scroll and removes the toolbar after the last control leaves", () => {
     const { host, order } = add("videos", 20);
     const release = attachGoogleToolbarControl(document, host, order);

@@ -1104,6 +1104,7 @@ export class ContentRuntime {
           window.location.hostname,
         );
         if (isEnabled) {
+          matchingAdapter.configure?.(this.prefs);
           // Own the watcher even before relocation, so exclusions and route changes stop it.
           this.adapterRegistry.setActiveAdapter(matchingAdapter);
           // Ensure the AI Overview "Show more" watcher is running on Google Search

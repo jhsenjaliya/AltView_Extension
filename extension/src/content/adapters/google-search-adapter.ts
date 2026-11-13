@@ -323,11 +323,11 @@ export class GoogleSearchAdapter implements SiteAdapter {
       // 1. Determine if target (or an ancestor holding SafeSearch + AI Overview) is a direct child of rcnt
       let aiUnit: HTMLElement = target;
       let curr: HTMLElement | null = target;
-      while (curr && curr.parentElement && curr.parentElement !== rcnt && curr.parentElement !== doc.body) {
+      while (curr && curr.parentElement && this.layoutParent(curr) !== rcnt && curr.parentElement !== doc.body) {
         curr = curr.parentElement;
       }
       let mixedUnit: HTMLElement | null = null;
-      if (curr && (curr.parentElement === rcnt || curr.parentElement === doc.body)) {
+      if (curr && (this.layoutParent(curr) === rcnt || curr.parentElement === doc.body)) {
         if (curr !== centerCol && curr.id !== "rhs" && !curr.contains(centerCol)) {
           if (this.containsOtherResults(curr, target)) mixedUnit = curr;
           else {
@@ -338,7 +338,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
 
       const isDirectRcntChild =
         !customAnswers &&
-        aiUnit.parentElement === rcnt &&
+        this.layoutParent(aiUnit) === rcnt &&
         aiUnit !== centerCol &&
         aiUnit.id !== "rhs";
 
@@ -599,7 +599,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
       this.mode = customAnswers ? "custom-answers" : "ai-overview";
 
       // Center the two panes, moving Google's header with them
-      if (isGrid && centerCol?.parentElement === rcnt && railHost.parentElement === rcnt && win) {
+      if (isGrid && centerCol && this.layoutParent(centerCol) === rcnt && this.layoutParent(railHost) === rcnt && win) {
         this.stopCentering();
         const recenter = () => this.centerLayout(
           doc, rcnt, overviewOnLeft ? railHost : centerCol, overviewOnLeft ? centerCol : railHost,
@@ -766,15 +766,26 @@ export class GoogleSearchAdapter implements SiteAdapter {
     }
   }
 
+  private layoutParent(element: HTMLElement): HTMLElement | null {
+    const win = element.ownerDocument.defaultView;
+    let parent = element.parentElement;
+    // display:contents wrappers do not create a box or interrupt the parent grid.
+    while (parent && win?.getComputedStyle(parent).display === "contents") parent = parent.parentElement;
+    return parent;
+  }
+
   // Grid row shared by the results column and the rail. Google stacks full-width blocks above the
   // results as #rcnt rows (an entity header, a stock chart), and pinning the panes to row 1 pushed
   // those blocks below every result. Each in-flow child ahead of the results takes at most one row;
   // a row left over collapses to zero height. Verified live on q=broadcom+stock.
   private paneRow(rcnt: HTMLElement, centerCol: HTMLElement | null, rail: HTMLElement): number {
-    const anchor = centerCol?.parentElement === rcnt ? centerCol : rail;
+    const anchor = centerCol && this.layoutParent(centerCol) === rcnt ? centerCol : rail;
     const win = rcnt.ownerDocument.defaultView;
+    const children = (parent: Element): HTMLElement[] => Array.from(parent.children).flatMap((child) =>
+      win?.getComputedStyle(child).display === "contents" ? children(child) : [child as HTMLElement],
+    );
     let row = 1;
-    for (const child of Array.from(rcnt.children)) {
+    for (const child of children(rcnt)) {
       if (child === anchor) {
         break;
       }
@@ -1010,7 +1021,8 @@ export class GoogleSearchAdapter implements SiteAdapter {
       if (!group.matches('a, button, [role="button"]')) hide(group);
     }
     for (const control of overview.querySelectorAll<HTMLElement>('button, [role="button"], a')) {
-      if (!/^show all(?: sources| results)?$/i.test((control.textContent || "").trim())) continue;
+      const label = control.getAttribute("aria-label") || control.textContent || "";
+      if (!/^show all(?: (?:related )?(?:sources|results))?$/i.test(label.trim())) continue;
       let group = control.parentElement;
       while (group && group !== overview) {
         if (group.matches(protectedContent) || group.querySelector(protectedContent)) break;
@@ -1408,10 +1420,16 @@ export class GoogleSearchAdapter implements SiteAdapter {
 
     // 2. Check closest known container ancestor
     const knownAncestor = element.closest<HTMLElement>(
-      '#Odp5De, #ai-overview-block, .ai-overview-container, [data-attrid="AIOverview"], [data-component="uni-ai-generated-summary"]',
+      '#Odp5De, #eKIzJc, #ai-overview-block, .ai-overview-container, [data-attrid="AIOverview"], [data-component="uni-ai-generated-summary"]',
     );
     if (knownAncestor) {
       return knownAncestor;
+    }
+
+    // Keep Google's answer controller and its follow-up input in the same native component.
+    const nativeAnswer = element.querySelector<HTMLElement>("#eKIzJc");
+    if (nativeAnswer && this.isValidAiOverview(nativeAnswer) && !nativeAnswer.querySelector(GOOGLE_WEB_RESULT)) {
+      return nativeAnswer;
     }
 
     // 3. Ascend safely, strictly stopping before any page/header containers

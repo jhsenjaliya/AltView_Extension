@@ -110,7 +110,8 @@ for (const side of ["left", "right"] as const) {
     await trigger.click();
     await expect(trigger).toHaveAttribute("aria-pressed", "true");
     await expect(related.locator("a").first()).toHaveAttribute("href", "/search?q=solar+batteries");
-    await page.screenshot({ path: path.resolve(process.cwd(), `test-results/google-ai-${side}-tools-dropdown.png`) });
+    // Hiding the caret mutates input style attributes before the exact restoration assertion.
+    await page.screenshot({ path: path.resolve(process.cwd(), `test-results/google-ai-${side}-tools-dropdown.png`), caret: "initial" });
     await page.keyboard.press("Escape");
     await expect(related).toBeHidden();
     await configure(false);
@@ -174,6 +175,10 @@ test("defaults AI to the left and switches sides from configuration without rewr
 });
 
 test("hides the separate AI source list and opens native videos from the edge panel", async ({ page, context, extensionId }) => {
+  await page.route(/\/(?:one|two|three)\.jpg$/, (route) => route.fulfill({
+    contentType: "image/svg+xml",
+    body: '<svg xmlns="http://www.w3.org/2000/svg" width="180" height="100"><rect width="180" height="100" fill="gray"/></svg>',
+  }));
   await page.route(`${FIXTURE_ROOT}/google-search-solar-panels.html`, async (route) => {
     const response = await route.fetch();
     const html = (await response.text())

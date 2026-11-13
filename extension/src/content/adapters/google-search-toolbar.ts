@@ -10,14 +10,15 @@ const toolbars = new WeakMap<Document, {
   destroy: () => void;
 }>();
 
-const navigation = "#top_nav, #hdtb, .crJ18e, .IUQgvd, #hdtb-msb, [role='tablist']";
+const navigation = "#top_nav, #hdtb, #hdtb-tls, .crJ18e, .IUQgvd, #hdtb-msb, [role='tablist']";
+const controls = '[role="tab"], [aria-current="page"], .hdtb-mitem, [role="link"], a, button, [role="button"]';
 
 function toolbarLayout(doc: Document) {
   const rows = Array.from(doc.querySelectorAll<HTMLElement>(navigation));
   if (!rows.length) rows.push(...doc.querySelectorAll<HTMLElement>('[role="navigation"], header'));
-  const items = [...new Set(rows.flatMap((row) => Array.from(row.querySelectorAll<HTMLElement>(
-    '[role="tab"], [aria-current="page"], .hdtb-mitem, [role="link"], a, button, [role="button"]',
-  ))))].filter((item) => !item.closest("#myspace-google-search-options"));
+  const items = [...new Set(rows.flatMap((row) => [
+    ...(row.matches(controls) ? [row] : []), ...Array.from(row.querySelectorAll<HTMLElement>(controls)),
+  ]))].filter((item) => !item.closest("#myspace-google-search-options"));
   const bounds = items.map((item) => item.getBoundingClientRect()).filter((rect) => rect.width > 0 && rect.height > 0);
   // Native wrappers may have zero height while their positioned tabs are visible.
   const row = bounds[0] ?? rows.map((node) => node.getBoundingClientRect()).find((rect) => rect.width > 0 && rect.height > 0);
