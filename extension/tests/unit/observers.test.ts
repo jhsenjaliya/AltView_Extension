@@ -51,6 +51,21 @@ describe("DetectionObservers", () => {
     observers.stop();
   });
 
+  it.each(["People also ask", "People also search for", "Related searches"])("detects %s added inside Google's managed results column", async (heading) => {
+    window.history.replaceState({}, "", "/tests/fixtures/google-search.html");
+    document.body.innerHTML = '<div id="center_col" data-myspace-managed="true"><div id="rso"></div></div>';
+    const callback = vi.fn();
+    const observers = new DetectionObservers(callback, 5);
+    observers.start();
+
+    document.getElementById("rso")!.insertAdjacentHTML("beforeend", `
+      <div class="ULSxyf"><h2>${heading}</h2><button>Why?</button></div>`);
+    await vi.advanceTimersByTimeAsync(20);
+
+    expect(callback).toHaveBeenCalledTimes(1);
+    observers.stop();
+  });
+
   it("schedules detection when scrolling into a new vertical section (> 1.25 viewports)", () => {
     const callback = vi.fn();
     const observers = new DetectionObservers(callback, 5);

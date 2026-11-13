@@ -12,6 +12,8 @@
     "test:integration": "pnpm --filter altview test:integration",
     "test:contract": "pnpm --filter altview test:contract",
     "test:e2e": "pnpm --filter altview test:e2e",
-    "test:acceptance": "pnpm --filter altview test:acceptance"
+    "test:acceptance": "pnpm --filter altview test:acceptance",
+    "agentation:server": "npx -y agentation-mcp server",
+    "agentation:doctor": "npx -y agentation-mcp doctor"
   }
 }

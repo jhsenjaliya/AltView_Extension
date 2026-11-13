@@ -459,6 +459,8 @@ export class ContentRuntime {
         sendResponse: (response?: any) => void,
       ) => boolean | void)
     | null = null;
+  private visibilityListener: (() => void) | null = null;
+  private focusListener: (() => void) | null = null;
 
   async start(): Promise<void> {
     if (this.started) {
@@ -501,6 +503,26 @@ export class ContentRuntime {
         return false;
       };
       chrome.runtime.onMessage.addListener(this.messageListener);
+    }
+
+    if (typeof document !== "undefined") {
+      this.visibilityListener = () => {
+        if (!document.hidden && this.cycleQueued) {
+          this.cycleQueued = false;
+          this.requestRunCycle(true);
+        }
+      };
+      document.addEventListener("visibilitychange", this.visibilityListener);
+    }
+
+    if (typeof window !== "undefined") {
+      this.focusListener = () => {
+        if (this.cycleQueued) {
+          this.cycleQueued = false;
+          this.requestRunCycle(true);
+        }
+      };
+      window.addEventListener("focus", this.focusListener);
     }
 
     if (this.shouldDisable()) {
@@ -570,6 +592,8 @@ export class ContentRuntime {
         ))
     ) {
       this.adapterRegistry.restoreActive();
+    } else if (activeAdapter) {
+      activeAdapter.configure?.(this.prefs);
     }
 
     if (this.shouldDisable()) {
@@ -1280,6 +1304,14 @@ export class ContentRuntime {
     if (this.messageListener && typeof chrome !== "undefined" && chrome.runtime?.onMessage) {
       chrome.runtime.onMessage.removeListener(this.messageListener);
       this.messageListener = null;
+    }
+    if (this.visibilityListener && typeof document !== "undefined") {
+      document.removeEventListener("visibilitychange", this.visibilityListener);
+      this.visibilityListener = null;
+    }
+    if (this.focusListener && typeof window !== "undefined") {
+      window.removeEventListener("focus", this.focusListener);
+      this.focusListener = null;
     }
     this.observers.stop();
     this.injector.destroy();

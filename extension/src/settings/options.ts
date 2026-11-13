@@ -828,6 +828,8 @@ async function saveOptions(): Promise<void> {
     panelSidePreference: uiState.panelSidePreference,
     enabledContentTypes: contentTypes,
     domainSettings: sitePreferences.getDomainSettings(),
+    googleSearchAiOverviewSide: sitePreferences.getAiOverviewSide(),
+    ...sitePreferences.getGoogleLayoutPreferences(),
     fallbackMode: derivedFallbackMode(),
     contentSource: derivedContentSource(),
     remoteEndpoint,
@@ -841,7 +843,7 @@ async function saveOptions(): Promise<void> {
   });
 
   setStatus("Saved");
-  void broadcastPreferencesChanged();
+  await broadcastPreferencesChanged();
   closeConfigSurface();
 }
 

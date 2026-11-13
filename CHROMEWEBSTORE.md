@@ -50,13 +50,13 @@ English
 
 | Asset | Dimensions | Status | Filename / Location |
 |-------|-----------|--------|---------------------|
-| Store Icon [REQUIRED] | 128×128 PNG | ✅ Ready | `extension/assets/icons/assist-orb/128.png` |
-| Small Icon | 16×16 PNG | ✅ Ready | `extension/assets/icons/assist-orb/16.png` |
-| Medium Icon | 32×32 PNG | ✅ Ready | `extension/assets/icons/assist-orb/32.png` |
-| Toolbar Icon | 48×48 PNG | ✅ Ready | `extension/assets/icons/assist-orb/48.png` |
-| Screenshot 1 [REQUIRED] | 1280×800 | 🟡 Source captured | `extension/test-results/google-search-restructured.png` (rescale to 1280×800) |
-| Screenshot 2 [RECOMMENDED] | 1280×800 | 🟡 Source captured | `extension/test-results/popup-real.png` (rescale to 1280×800) |
-| Screenshot 3 [RECOMMENDED] | 1280×800 | 🟡 Source captured | `extension/test-results/google-custom-answers.png` (rescale to 1280×800) |
+| Store Icon [REQUIRED] | 128×128 PNG | ✅ Ready | `extension/assets/icons/altview/128.png` |
+| Small Icon | 16×16 PNG | ✅ Ready | `extension/assets/icons/altview/16.png` |
+| Medium Icon | 32×32 PNG | ✅ Ready | `extension/assets/icons/altview/32.png` |
+| Toolbar Icon | 48×48 PNG | ✅ Ready | `extension/assets/icons/altview/48.png` |
+| Screenshot 1 [REQUIRED] | 1280×800 | ✅ Ready | `extension/assets/store-assets/screenshot-1-search-restructured-1280x800.png` |
+| Screenshot 2 [RECOMMENDED] | 1280×800 | ✅ Ready | `extension/assets/store-assets/screenshot-3-popup-1280x800.png` |
+| Screenshot 3 [RECOMMENDED] | 1280×800 | ✅ Ready | `extension/assets/store-assets/screenshot-2-custom-answers-1280x800.png` |
 | Small Promo Tile [RECOMMENDED] | 440×280 | ⬜ Not created | To design before featured promotion |
 | Marquee Promo Tile | 1400×560 | ⬜ Not created | Optional for store hero placement |
 
@@ -73,6 +73,7 @@ English
 |------------|------|--------------------------------------------------|
 | `storage` | permissions | Saves user preferences, active widget selections, visual themes, custom panel sizing overrides, and domain blocklist/allowlist rules locally on the device. |
 | `tabs` | permissions | Monitors active tab activation and URL changes to determine whether AltView should be enabled on the current site based on user domain rules, and ensures panels only update when the tab is active. |
+| `sidePanel` | permissions | Displays the AltView Configuration Center in Chrome's dedicated side panel when the toolbar action icon is clicked, allowing persistent configuration while browsing. |
 | `http://*/*` & `https://*/*` | host_permissions | Necessary to analyze rendered webpage geometry and inject the non-intrusive assistive panel into available whitespace across user-permitted websites. AltView does not read personal webpage content. |
 
 ---

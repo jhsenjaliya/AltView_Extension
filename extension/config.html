@@ -605,10 +605,43 @@
             <div class="site-preference-row">
               <label for="siteAlternateViewEnabled">
                 <span class="label">Alternate site view</span>
-                <div class="site-description" id="siteViewDescription">Move AI summaries to the right rail.</div>
+                <div class="site-description" id="siteViewDescription">Show AI Overview and search results side by side.</div>
                 <div class="site-view-tags" id="siteViewTags"></div>
               </label>
               <input class="site-toggle" id="siteAlternateViewEnabled" type="checkbox" role="switch" aria-label="Alternate site view" aria-describedby="siteViewDescription" disabled />
+            </div>
+            <div class="field" id="googleSearchLayout" hidden>
+              <label class="label" for="googleSearchAiOverviewSide">Google Search AI Overview</label>
+              <select class="control" id="googleSearchAiOverviewSide" disabled>
+                <option value="left">Left of search results (default)</option>
+                <option value="right">Right of search results</option>
+              </select>
+              <label class="label" for="googleSearchVideosPlacement">Videos</label>
+              <select class="control" id="googleSearchVideosPlacement" disabled>
+                <option value="edge">Tools row dropdown (default)</option>
+                <option value="results">Keep in search results</option>
+              </select>
+              <label class="label" for="googleSearchPeopleAlsoAskPlacement">People also ask</label>
+              <select class="control" id="googleSearchPeopleAlsoAskPlacement" disabled>
+                <option value="edge">Tools row dropdown (default)</option>
+                <option value="results">Keep in search results</option>
+              </select>
+              <label class="label" for="googleSearchRelatedSearchesPlacement">People also search for / Related searches</label>
+              <select class="control" id="googleSearchRelatedSearchesPlacement" disabled>
+                <option value="edge">Tools row dropdown (default)</option>
+                <option value="results">Keep in search results</option>
+                <option value="right-when-available">Right column when available without AI</option>
+              </select>
+              <label class="label" for="googleSearchHideAiSourceCards">AI source cards</label>
+              <select class="control" id="googleSearchHideAiSourceCards" disabled>
+                <option value="hidden">Hide separate source cards</option>
+                <option value="native">Show native source cards</option>
+              </select>
+              <label class="label" for="googleSearchResultDensity">Search result text</label>
+              <select class="control" id="googleSearchResultDensity" disabled>
+                <option value="compact">Slightly compact</option>
+                <option value="native">Native Google size</option>
+              </select>
             </div>
             <div class="site-preference-row">
               <label for="siteContentBoxesEnabled">

@@ -446,6 +446,12 @@ function sanitizePreferences(input: StoredUserPreferences): UserPreferences {
       typeof input.siteRestructuringEnabled === "boolean"
         ? input.siteRestructuringEnabled
         : DEFAULT_PREFERENCES.siteRestructuringEnabled,
+    googleSearchAiOverviewSide: input.googleSearchAiOverviewSide === "right" ? "right" : "left",
+    googleSearchVideosPlacement: input.googleSearchVideosPlacement === "results" ? "results" : "edge",
+    googleSearchPeopleAlsoAskPlacement: input.googleSearchPeopleAlsoAskPlacement === "results" ? "results" : "edge",
+    googleSearchRelatedSearchesPlacement: input.googleSearchRelatedSearchesPlacement === "results" || input.googleSearchRelatedSearchesPlacement === "right-when-available" ? input.googleSearchRelatedSearchesPlacement : "edge",
+    googleSearchHideAiSourceCards: typeof input.googleSearchHideAiSourceCards === "boolean" ? input.googleSearchHideAiSourceCards : DEFAULT_PREFERENCES.googleSearchHideAiSourceCards,
+    googleSearchResultDensity: input.googleSearchResultDensity === "native" ? "native" : "compact",
     disabledSiteAdapters: Array.isArray(input.disabledSiteAdapters)
       ? input.disabledSiteAdapters.filter(
           (value): value is string => typeof value === "string" && Boolean(value.trim()),

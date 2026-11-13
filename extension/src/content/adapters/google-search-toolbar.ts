@@ -1,0 +1,97 @@
+interface Control {
+  order: number;
+  position: () => void;
+}
+
+const toolbars = new WeakMap<Document, {
+  element: HTMLDivElement;
+  controls: Map<HTMLElement, Control>;
+  position: () => void;
+  destroy: () => void;
+}>();
+
+const navigation = "#top_nav, #hdtb, .crJ18e, .IUQgvd, #hdtb-msb, [role='tablist']";
+
+function toolbarLayout(doc: Document) {
+  const rows = Array.from(doc.querySelectorAll<HTMLElement>(navigation));
+  if (!rows.length) rows.push(...doc.querySelectorAll<HTMLElement>('[role="navigation"], header'));
+  const items = [...new Set(rows.flatMap((row) => Array.from(row.querySelectorAll<HTMLElement>(
+    '[role="tab"], [aria-current="page"], .hdtb-mitem, [role="link"], a, button, [role="button"]',
+  ))))].filter((item) => !item.closest("#myspace-google-search-options"));
+  const bounds = items.map((item) => item.getBoundingClientRect()).filter((rect) => rect.width > 0 && rect.height > 0);
+  // Native wrappers may have zero height while their positioned tabs are visible.
+  const row = bounds[0] ?? rows.map((node) => node.getBoundingClientRect()).find((rect) => rect.width > 0 && rect.height > 0);
+  if (!row) return { rows, middle: undefined, available: 0 };
+  const middle = row.top + row.height / 2;
+  const right = Math.max(0, ...bounds.filter((rect) => Math.abs(rect.top + rect.height / 2 - middle) < Math.max(8, row.height / 2)).map((rect) => rect.right));
+  return { rows, middle, available: Math.max(0, (doc.defaultView?.innerWidth ?? 1024) - 24 - (right ? right + 16 : 24)) };
+}
+
+export function canPlaceGoogleToolbar(doc: Document): boolean {
+  const layout = toolbarLayout(doc);
+  // Unmeasured documents can be probed again as their navigation renders.
+  return layout.middle === undefined ? doc.body.getBoundingClientRect().width === 0 : layout.available >= 88;
+}
+
+/** Share Google's unused Tools-row space without reparenting its native navigation. */
+export function attachGoogleToolbarControl(doc: Document, host: HTMLElement, order: number, position = () => {}): () => void {
+  let toolbar = toolbars.get(doc);
+  if (!toolbar) {
+    const element = doc.createElement("div");
+    element.id = "myspace-google-search-options";
+    element.setAttribute("data-myspace-managed", "true");
+    element.setAttribute("role", "group");
+    element.setAttribute("aria-label", "Search result options");
+    element.style.cssText = "position:fixed;right:24px;display:flex;align-items:center;gap:4px;max-width:calc(100vw - 48px);overflow-x:auto;scrollbar-width:thin;white-space:nowrap;z-index:1000;visibility:hidden;";
+    const controls = new Map<HTMLElement, Control>();
+    const win = doc.defaultView;
+    const observed = new Set<Element>();
+    const observer = typeof win?.ResizeObserver === "function" ? new win.ResizeObserver(() => update()) : null;
+    const update = () => {
+      const { rows, middle, available } = toolbarLayout(doc);
+      for (const row of [...rows, doc.body, element]) {
+        if (!observed.has(row)) {
+          observed.add(row);
+          observer?.observe(row);
+          if (rows.includes(row as HTMLElement)) mutation?.observe(row, {
+            childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["class", "style"],
+          });
+        }
+      }
+      if (middle === undefined) { element.style.visibility = "hidden"; return; }
+      element.style.maxWidth = `${available}px`;
+      element.style.top = `${middle - element.getBoundingClientRect().height / 2}px`;
+      element.style.visibility = middle > 0 && available >= 88 ? "visible" : "hidden";
+      for (const control of controls.values()) control.position();
+    };
+    doc.body.appendChild(element);
+    win?.addEventListener("resize", update, { passive: true });
+    win?.addEventListener("scroll", update, { passive: true });
+    const mutation = typeof win?.MutationObserver === "function" ? new win.MutationObserver(update) : null;
+    mutation?.observe(doc.body, { childList: true });
+    toolbar = { element, controls, position: update, destroy: () => {
+      observer?.disconnect();
+      mutation?.disconnect();
+      win?.removeEventListener("resize", update);
+      win?.removeEventListener("scroll", update);
+      element.remove();
+      toolbars.delete(doc);
+    } };
+    toolbars.set(doc, toolbar);
+  }
+  host.style.cssText = "display:inline-flex;align-items:center;flex:0 0 auto;";
+  toolbar.controls.set(host, { order, position });
+  const next = Array.from(toolbar.controls).filter(([node, control]) => node !== host && control.order > order)
+    .sort(([, a], [, b]) => a.order - b.order)[0]?.[0];
+  toolbar.element.insertBefore(host, next ?? null);
+  toolbar.position();
+  let attached = true;
+  return () => {
+    if (!attached) return;
+    attached = false;
+    toolbar.controls.delete(host);
+    host.remove();
+    if (!toolbar.controls.size) toolbar.destroy();
+    else toolbar.position();
+  };
+}

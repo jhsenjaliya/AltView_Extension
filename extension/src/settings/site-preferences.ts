@@ -5,6 +5,7 @@ import {
   BUNDLED_SITE_VIEW_CATALOG, getSiteViewConfiguration, loadSiteViewCatalog,
   supportsAlternateSiteView, type SiteViewConfiguration,
 } from "../shared/site-view-catalog";
+import { saveUserPreferences } from "../shared/storage";
 import type { DomainSettings, UserPreferences } from "../shared/types";
 
 function element<T extends HTMLElement>(id: string): T {
@@ -21,6 +22,7 @@ export class SitePreferencesController {
   private knownSites = new Set<string>(["google.com"]);
   private selectionTouched = false;
   private loaded = false;
+  private aiOverviewSide: UserPreferences["googleSearchAiOverviewSide"] = "left";
 
   constructor(private readonly status: (message: string) => void) {
     this.selector.addEventListener("change", () => {
@@ -31,10 +33,51 @@ export class SitePreferencesController {
     });
     element<HTMLInputElement>("siteAlternateViewEnabled").addEventListener("change", (event) => {
       this.update({ alternateViewEnabled: (event.currentTarget as HTMLInputElement).checked });
+      this.render();
     });
     this.boxes.addEventListener("change", () => {
       this.update({ contentBoxesEnabled: this.boxes.checked, contentBoxUrlPatterns: this.readPatterns() });
       this.render();
+    });
+    element<HTMLSelectElement>("googleSearchAiOverviewSide").addEventListener("change", async (event) => {
+      this.selectionTouched = true;
+      this.aiOverviewSide = (event.currentTarget as HTMLSelectElement).value === "right" ? "right" : "left";
+      await saveUserPreferences({ googleSearchAiOverviewSide: this.aiOverviewSide });
+      this.status(`Saved: AI Overview on ${this.aiOverviewSide}`);
+      element<HTMLButtonElement>("saveButton").disabled = false;
+      this.render();
+      if (typeof chrome !== "undefined" && chrome.tabs?.query) {
+        try {
+          const tabs = await chrome.tabs.query({});
+          for (const tab of tabs) {
+            if (typeof tab.id === "number") {
+              chrome.tabs.sendMessage(tab.id, {
+                type: "MYSPACE_ASSIST_PREFERENCES_CHANGED",
+              }).catch(() => undefined);
+            }
+          }
+        } catch {
+          // ignore
+        }
+      }
+    });
+    element<HTMLDivElement>("googleSearchLayout").addEventListener("change", async (event) => {
+      const id = (event.target as HTMLElement | null)?.id;
+      if (!["googleSearchVideosPlacement", "googleSearchPeopleAlsoAskPlacement", "googleSearchRelatedSearchesPlacement", "googleSearchHideAiSourceCards", "googleSearchResultDensity"].includes(id || "")) return;
+      this.selectionTouched = true;
+      const related = element<HTMLSelectElement>("googleSearchRelatedSearchesPlacement").value;
+      const updates: ReturnType<SitePreferencesController["getGoogleLayoutPreferences"]> = {
+        googleSearchVideosPlacement: element<HTMLSelectElement>("googleSearchVideosPlacement").value === "results" ? "results" : "edge",
+        googleSearchPeopleAlsoAskPlacement: element<HTMLSelectElement>("googleSearchPeopleAlsoAskPlacement").value === "results" ? "results" : "edge",
+        googleSearchRelatedSearchesPlacement: related === "results" || related === "right-when-available" ? related : "edge",
+        googleSearchHideAiSourceCards: element<HTMLSelectElement>("googleSearchHideAiSourceCards").value !== "native",
+        googleSearchResultDensity: element<HTMLSelectElement>("googleSearchResultDensity").value === "native" ? "native" : "compact",
+      };
+      this.prefs = { ...this.prefs, ...updates };
+      await saveUserPreferences(updates);
+      this.status("Saved Google Search layout preferences");
+      this.render(false);
+      await this.notifyGoogleTabs();
     });
     this.scope.addEventListener("change", () => {
       this.update({ contentBoxesEnabled: true, contentBoxUrlPatterns: this.readPatterns() });
@@ -67,6 +110,7 @@ export class SitePreferencesController {
 
   load(prefs: UserPreferences, activeHostname: string): void {
     this.prefs = prefs;
+    this.aiOverviewSide = prefs.googleSearchAiOverviewSide;
     this.draft = structuredClone(prefs.domainSettings);
     for (const domain of [...Object.keys(this.draft), ...prefs.allowedDomains, ...prefs.blockedDomains, ...prefs.siteViewsExcludedDomains]) {
       const normalized = normalizeSiteDomain(domain);
@@ -92,6 +136,31 @@ export class SitePreferencesController {
   }
 
   getDomainSettings(): Record<string, DomainSettings> { return this.draft; }
+  getAiOverviewSide(): UserPreferences["googleSearchAiOverviewSide"] { return this.aiOverviewSide; }
+
+  getGoogleLayoutPreferences(): Pick<UserPreferences, "googleSearchVideosPlacement" | "googleSearchPeopleAlsoAskPlacement" | "googleSearchRelatedSearchesPlacement" | "googleSearchHideAiSourceCards" | "googleSearchResultDensity"> {
+    return {
+      googleSearchVideosPlacement: this.prefs.googleSearchVideosPlacement,
+      googleSearchPeopleAlsoAskPlacement: this.prefs.googleSearchPeopleAlsoAskPlacement,
+      googleSearchRelatedSearchesPlacement: this.prefs.googleSearchRelatedSearchesPlacement,
+      googleSearchHideAiSourceCards: this.prefs.googleSearchHideAiSourceCards,
+      googleSearchResultDensity: this.prefs.googleSearchResultDensity,
+    };
+  }
+
+  private async notifyGoogleTabs(): Promise<void> {
+    if (typeof chrome === "undefined" || !chrome.tabs?.query) return;
+    try {
+      const tabs = await chrome.tabs.query({});
+      for (const tab of tabs) {
+        if (typeof tab.id === "number") {
+          chrome.tabs.sendMessage(tab.id, { type: "MYSPACE_ASSIST_PREFERENCES_CHANGED" }).catch(() => undefined);
+        }
+      }
+    } catch {
+      // Closed or inaccessible tabs do not prevent a preference from being saved.
+    }
+  }
 
   private update(settings: DomainSettings): void {
     this.selectionTouched = true;
@@ -160,6 +229,18 @@ export class SitePreferencesController {
     const alternate = element<HTMLInputElement>("siteAlternateViewEnabled");
     alternate.disabled = !supported;
     alternate.checked = supported && preferences.alternateViewEnabled;
+    element<HTMLDivElement>("googleSearchLayout").hidden = !supported;
+    const side = element<HTMLSelectElement>("googleSearchAiOverviewSide");
+    side.value = this.aiOverviewSide;
+    side.disabled = !alternate.checked;
+    element<HTMLSelectElement>("googleSearchVideosPlacement").value = this.prefs.googleSearchVideosPlacement;
+    element<HTMLSelectElement>("googleSearchPeopleAlsoAskPlacement").value = this.prefs.googleSearchPeopleAlsoAskPlacement;
+    element<HTMLSelectElement>("googleSearchRelatedSearchesPlacement").value = this.prefs.googleSearchRelatedSearchesPlacement;
+    element<HTMLSelectElement>("googleSearchHideAiSourceCards").value = this.prefs.googleSearchHideAiSourceCards ? "hidden" : "native";
+    element<HTMLSelectElement>("googleSearchResultDensity").value = this.prefs.googleSearchResultDensity;
+    for (const id of ["googleSearchVideosPlacement", "googleSearchPeopleAlsoAskPlacement", "googleSearchRelatedSearchesPlacement", "googleSearchHideAiSourceCards", "googleSearchResultDensity"]) {
+      element<HTMLSelectElement>(id).disabled = !alternate.checked;
+    }
     if (updateControls || selectedBefore !== this.selected) {
       alternate.checked = supported && preferences.alternateViewEnabled;
       this.boxes.checked = preferences.contentBoxesEnabled;

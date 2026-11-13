@@ -35,6 +35,39 @@ afterEach(() => {
 });
 
 describe("preference storage migration", () => {
+  it.each([undefined, "edge", "results", "right-when-available", "invalid", null])("validates and round-trips related-search placement %s", async (placement) => {
+    installStorage({ googleSearchRelatedSearchesPlacement: placement });
+    expect((await getUserPreferences()).googleSearchRelatedSearchesPlacement).toBe(
+      placement === "results" || placement === "right-when-available" ? placement : "edge",
+    );
+    await saveUserPreferences({ googleSearchRelatedSearchesPlacement: "results" });
+    expect((await getUserPreferences()).googleSearchRelatedSearchesPlacement).toBe("results");
+  });
+  it("migrates and validates supported Google module preferences", async () => {
+    installStorage({
+      googleSearchVideosPlacement: "right", googleSearchPeopleAlsoAskPlacement: null,
+      googleSearchHideAiSourceCards: "false", googleSearchResultDensity: "tiny",
+    });
+    expect(await getUserPreferences()).toMatchObject({
+      googleSearchVideosPlacement: "edge", googleSearchPeopleAlsoAskPlacement: "edge",
+      googleSearchHideAiSourceCards: true, googleSearchResultDensity: "compact",
+    });
+    await saveUserPreferences({
+      googleSearchVideosPlacement: "results", googleSearchPeopleAlsoAskPlacement: "results",
+      googleSearchHideAiSourceCards: false, googleSearchResultDensity: "native",
+    });
+    expect(await getUserPreferences()).toMatchObject({
+      googleSearchVideosPlacement: "results", googleSearchPeopleAlsoAskPlacement: "results",
+      googleSearchHideAiSourceCards: false, googleSearchResultDensity: "native",
+    });
+  });
+
+  it.each([undefined, "left", "right", "invalid", null])("validates the Google AI side setting %s", async (side) => {
+    installStorage({ googleSearchAiOverviewSide: side });
+    expect((await getUserPreferences()).googleSearchAiOverviewSide).toBe(side === "right" ? "right" : "left");
+    await saveUserPreferences({ googleSearchAiOverviewSide: "right" });
+    expect((await getUserPreferences()).googleSearchAiOverviewSide).toBe("right");
+  });
   it("normalizes partial domain overrides without granting a neighboring permission", async () => {
     installStorage({
       allowedDomains: ["google.com"],

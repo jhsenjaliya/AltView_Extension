@@ -146,6 +146,11 @@ export class DetectionObservers {
               el.classList?.contains("hdzaWe") ||
               el.classList?.contains("M8OgIe") ||
               el.classList?.contains("GcKpu") ||
+              [el, ...Array.from(el.querySelectorAll('h2, h3, [role="heading"]'))].some(
+                (heading) =>
+                  heading.matches('h2, h3, [role="heading"]') &&
+                  /^(?:people\s+also\s+(?:ask|search\s+for)|related\s+searches)$/i.test((heading.textContent || "").trim()),
+              ) ||
               Boolean(
                 el.querySelector?.(
                   '#Odp5De, #ai-overview-block, .ai-overview-container, .hdzaWe, .M8OgIe, .GcKpu, [data-attrid="AIOverview"], [data-attnms]',

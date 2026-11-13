@@ -17,7 +17,7 @@ export interface SiteViewConfiguration {
 export const BUNDLED_SITE_VIEW_CATALOG: SiteViewConfiguration[] = [{
   domain: "google.com",
   alternateView: {
-    description: "Move AI summaries to the right rail.",
+    description: "Show AI Overview and search results side by side, with People also ask in a popover.",
     tags: ["AI Overview"],
     adapterIds: [GOOGLE_ADAPTER],
   },

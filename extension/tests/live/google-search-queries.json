@@ -1,0 +1,358 @@
+[
+  {
+    "id": "solar",
+    "query": "how solar panels work",
+    "section": "AI Overview, Questions, supplementary Videos, AI sources",
+    "mode": "edge-videos",
+    "note": "Secondary Videos move intact; AI answer and inline citations remain.",
+    "params": {},
+    "status": "candidate"
+  },
+  {
+    "id": "cats",
+    "query": "why do cats purr",
+    "section": "People also ask",
+    "mode": "edge-questions",
+    "note": "Questions open, pin, close and restore.",
+    "params": {},
+    "status": "candidate"
+  },
+  {
+    "id": "tie",
+    "query": "how to tie a tie",
+    "section": "Videos",
+    "mode": "edge-videos",
+    "note": "Supplementary video module moves intact to edge.",
+    "params": {},
+    "status": "candidate"
+  },
+  {
+    "id": "bike",
+    "query": "how to replace a bicycle inner tube",
+    "section": "Videos",
+    "mode": "edge-videos",
+    "note": "Alternative Videos probe; absence is not a pass.",
+    "params": {},
+    "status": "candidate"
+  },
+  {
+    "id": "primary-video",
+    "query": "video tutorial how to tie a tie",
+    "section": "Videos",
+    "mode": "native-videos",
+    "note": "Explicit video intent keeps Videos in native results.",
+    "params": {},
+    "status": "candidate"
+  },
+  {
+    "id": "related",
+    "query": "ergonomic office chair",
+    "section": "People also search for / Related searches",
+    "mode": "edge-related",
+    "note": "Related searches open separately from AI; preserve native links and restore on disable.",
+    "params": {},
+    "status": "candidate"
+  },
+  {
+    "id": "related-keyboard",
+    "query": "mechanical keyboard",
+    "section": "People also search for / Related searches",
+    "mode": "edge-related",
+    "note": "Related searches open separately from AI; preserve native links and restore on disable.",
+    "params": {},
+    "status": "candidate"
+  },
+  {
+    "id": "forums",
+    "query": "best standing desk",
+    "section": "Discussions and forums",
+    "mode": "manual",
+    "note": "Require the module heading; individual Reddit links do not qualify.",
+    "params": {},
+    "status": "candidate"
+  },
+  {
+    "id": "forums-coffee",
+    "query": "best espresso machine for beginners",
+    "section": "Discussions and forums",
+    "mode": "manual",
+    "note": "Alternative forum-module probe.",
+    "params": {},
+    "status": "candidate"
+  },
+  {
+    "id": "images",
+    "query": "mid century modern living room",
+    "section": "Images block",
+    "mode": "manual",
+    "note": "Inspect image block in All, distinct from the Images tab.",
+    "params": {},
+    "status": "candidate"
+  },
+  {
+    "id": "image-diagram",
+    "query": "solar panel diagram",
+    "section": "Images block",
+    "mode": "manual",
+    "note": "Preserve native image links, carousel and controls.",
+    "params": {},
+    "status": "candidate"
+  },
+  {
+    "id": "knowledge",
+    "query": "Marie Curie",
+    "section": "Knowledge panel",
+    "mode": "manual",
+    "note": "Check existing native context card before adding auxiliary content.",
+    "params": {},
+    "status": "candidate"
+  },
+  {
+    "id": "knowledge-planet",
+    "query": "Saturn planet",
+    "section": "Knowledge panel",
+    "mode": "manual",
+    "note": "Alternative native context-card probe.",
+    "params": {},
+    "status": "candidate"
+  },
+  {
+    "id": "snippet",
+    "query": "how long is an Olympic swimming pool",
+    "section": "Featured snippet",
+    "mode": "manual",
+    "note": "Record actual response type; AI or another module may replace a snippet.",
+    "params": {},
+    "status": "candidate"
+  },
+  {
+    "id": "news",
+    "query": "NASA Artemis latest news",
+    "section": "Top stories",
+    "mode": "manual",
+    "note": "Keep native article dates, source and carousel.",
+    "params": {},
+    "status": "candidate"
+  },
+  {
+    "id": "maps",
+    "query": "coffee near Union Square San Francisco",
+    "section": "Local pack / map",
+    "mode": "manual",
+    "note": "Location and consent affect appearance; no geolocation permission needed.",
+    "params": {},
+    "status": "candidate"
+  },
+  {
+    "id": "shopping",
+    "query": "buy Sony WH-1000XM5 headphones",
+    "section": "Shopping / sponsored products",
+    "mode": "manual",
+    "note": "Preserve sponsored labels and interactions.",
+    "params": {},
+    "status": "candidate"
+  },
+  {
+    "id": "weather",
+    "query": "weather San Francisco",
+    "section": "Weather tool",
+    "mode": "manual",
+    "note": "Native weather interface must stay in place; verify interactive controls.",
+    "params": {},
+    "status": "candidate"
+  },
+  {
+    "id": "calculator",
+    "query": "17 * 23",
+    "section": "Calculator",
+    "mode": "manual",
+    "note": "Verify arithmetic controls work after any placement.",
+    "params": {},
+    "status": "candidate"
+  },
+  {
+    "id": "currency",
+    "query": "100 USD to EUR",
+    "section": "Currency converter",
+    "mode": "manual",
+    "note": "Check control behavior, not quoted financial values.",
+    "params": {},
+    "status": "candidate"
+  },
+  {
+    "id": "dictionary",
+    "query": "define serendipity",
+    "section": "Dictionary",
+    "mode": "manual",
+    "note": "Preserve pronunciation and expansion controls.",
+    "params": {},
+    "status": "candidate"
+  },
+  {
+    "id": "translate",
+    "query": "translate hello to Spanish",
+    "section": "Translation",
+    "mode": "manual",
+    "note": "Keep input, language controls and audio functional.",
+    "params": {},
+    "status": "candidate"
+  },
+  {
+    "id": "recipes",
+    "query": "banana bread recipe",
+    "section": "Recipe cards",
+    "mode": "manual",
+    "note": "Keep card links and metadata intact.",
+    "params": {},
+    "status": "candidate"
+  },
+  {
+    "id": "jobs",
+    "query": "software engineer jobs San Francisco",
+    "section": "Jobs",
+    "mode": "manual",
+    "note": "Availability varies by location and account.",
+    "params": {},
+    "status": "candidate"
+  },
+  {
+    "id": "events",
+    "query": "concerts San Francisco this weekend",
+    "section": "Events",
+    "mode": "manual",
+    "note": "Time-sensitive section; record run date.",
+    "params": {},
+    "status": "candidate"
+  },
+  {
+    "id": "flights",
+    "query": "flights SFO to JFK",
+    "section": "Flight interface",
+    "mode": "manual",
+    "note": "Preserve native task controls; no booking.",
+    "params": {},
+    "status": "candidate"
+  },
+  {
+    "id": "hotels",
+    "query": "hotels in San Francisco",
+    "section": "Hotel interface",
+    "mode": "manual",
+    "note": "Preserve native task controls; no booking.",
+    "params": {},
+    "status": "candidate"
+  },
+  {
+    "id": "sports",
+    "query": "Golden State Warriors score",
+    "section": "Sports scores",
+    "mode": "manual",
+    "note": "Record actual section, not assumed current match.",
+    "params": {},
+    "status": "candidate"
+  },
+  {
+    "id": "market",
+    "query": "GOOG stock",
+    "section": "Market card",
+    "mode": "manual",
+    "note": "UI verification only; preserve timeframe controls.",
+    "params": {},
+    "status": "candidate"
+  },
+  {
+    "id": "unknown",
+    "query": "metronome",
+    "section": "Unrecognized interactive tool",
+    "mode": "manual",
+    "note": "Must remain usable; fixture tests cover ambiguity independently.",
+    "params": {},
+    "status": "candidate"
+  },
+  {
+    "id": "no-ai",
+    "query": "github login",
+    "section": "Navigational results, possible no-AI state",
+    "mode": "manual",
+    "note": "Must observe AI absence; never assume the query guarantees it.",
+    "params": {},
+    "status": "candidate"
+  },
+  {
+    "id": "no-ai-xkcd",
+    "query": "xkcd",
+    "section": "Navigational results, possible no-AI state",
+    "mode": "manual",
+    "note": "Alternative no-AI probe; no-AI with rich modules still required.",
+    "params": {},
+    "status": "candidate"
+  },
+  {
+    "id": "rtl-ar",
+    "query": "الطقس في دبي",
+    "section": "Arabic RTL page",
+    "mode": "rtl",
+    "note": "Current phase deliberately keeps native layout.",
+    "params": {
+      "hl": "ar"
+    },
+    "status": "candidate"
+  },
+  {
+    "id": "rtl-he",
+    "query": "מזג האוויר בתל אביב",
+    "section": "Hebrew RTL page",
+    "mode": "rtl",
+    "note": "Current phase deliberately keeps native layout.",
+    "params": {
+      "hl": "he"
+    },
+    "status": "candidate"
+  },
+  {
+    "id": "images-tab",
+    "query": "solar panel diagram",
+    "section": "Images specialist route",
+    "mode": "specialist",
+    "note": "No MyView Google layout.",
+    "params": {
+      "udm": "2"
+    },
+    "status": "candidate"
+  },
+  {
+    "id": "videos-tab",
+    "query": "how to tie a tie",
+    "section": "Videos specialist route",
+    "mode": "specialist",
+    "note": "No MyView Google layout.",
+    "params": {
+      "udm": "7"
+    },
+    "status": "candidate"
+  },
+  {
+    "id": "web-tab",
+    "query": "how solar panels work",
+    "section": "Web specialist route",
+    "mode": "specialist",
+    "note": "Native route only; does not cover rich no-AI behavior.",
+    "params": {
+      "udm": "14"
+    },
+    "status": "candidate"
+  },
+  {
+    "id": "tie-layout-reported",
+    "query": "how to tie a tie",
+    "section": "AI Overview boundary, independent Images, and native no-AI fallback",
+    "mode": "manual",
+    "note": "User-reported failure at 1657 x 996. Compare AI-present, absent and unavailable states; no live reproduction claimed.",
+    "params": {
+      "newwindow": "1",
+      "biw": "1657",
+      "bih": "996"
+    },
+    "status": "candidate"
+  }
+]

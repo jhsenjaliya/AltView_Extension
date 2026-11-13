@@ -312,6 +312,12 @@ export interface UserPreferences {
   providerRecommendationsEnabled: boolean;
   debugShowAllWhitespace: boolean;
   siteRestructuringEnabled: boolean;
+  googleSearchAiOverviewSide: "left" | "right";
+  googleSearchVideosPlacement: "edge" | "results";
+  googleSearchPeopleAlsoAskPlacement: "edge" | "results";
+  googleSearchRelatedSearchesPlacement: "edge" | "results" | "right-when-available";
+  googleSearchHideAiSourceCards: boolean;
+  googleSearchResultDensity: "native" | "compact";
   siteViewsExcludedDomains: string[];
   disabledSiteAdapters: string[];
   heroCompanionPlacementEnabled: boolean;
@@ -341,6 +347,7 @@ export interface AdapterProbeResult {
 export interface SiteAdapter {
   id: string;
   version: number;
+  configure?(prefs: UserPreferences): void;
   matches(url: URL): boolean;
   probe(doc: Document): AdapterProbeResult;
   apply(doc: Document, probeResult: AdapterProbeResult): boolean;

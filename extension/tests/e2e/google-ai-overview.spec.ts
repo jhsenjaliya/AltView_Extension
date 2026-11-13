@@ -6,6 +6,288 @@ const EXTENSION_PATH = path.resolve(process.cwd(), "dist");
 
 const FIXTURE_ROOT = "http://127.0.0.1:4173/tests/fixtures";
 
+for (const mode of ["present", "missing", "unavailable"] as const) {
+  test(`tie query keeps Images with results and handles ${mode} AI without a false layout`, async ({ page, context, extensionId }) => {
+    const settings = await context.newPage();
+    await settings.goto(`chrome-extension://${extensionId}/config.html`);
+    const configure = async (enabled: boolean) => settings.evaluate(async (value) => {
+      await chrome.storage.sync.set({ myspace_user_preferences: {
+        enabled: value, siteRestructuringEnabled: value, googleSearchAiOverviewSide: "left",
+        googleSearchRelatedSearchesPlacement: "right-when-available",
+      } });
+    }, enabled);
+    await configure(false);
+    await page.setViewportSize({ width: 1657, height: 996 });
+    await page.route(`${FIXTURE_ROOT}/google-search-tie-boundaries.html`, async (route) => {
+      const response = await route.fetch();
+      let html = await response.text();
+      if (mode !== "present") html = html.replace(/<section id="Odp5De">[\s\S]*?<\/section>/,
+        mode === "missing" ? "" : '<section id="Odp5De"><h2>AI Overview</h2><p>AI Overview is not available for this search.</p></section>');
+      await route.fulfill({ response, body: html });
+    });
+    await page.goto(`${FIXTURE_ROOT}/google-search-tie-boundaries.html`);
+    const native = await page.evaluate(() => ({
+      body: document.body.innerHTML,
+      root: document.getElementById("rcnt")!.getAttribute("style"),
+      center: document.getElementById("center_col")!.getAttribute("style"),
+      results: document.getElementById("rso")!.getAttribute("style"),
+      imagesParent: document.getElementById("tie-images")!.parentElement!.id,
+    }));
+    await configure(true);
+    if (mode === "present") {
+      await expect(page.locator("#rhs #Odp5De")).toBeVisible();
+      await expect(page.locator("#center_col #tie-images")).toBeVisible();
+      await expect(page.locator("#rhs #tie-images")).toHaveCount(0);
+      const ai = (await page.locator("#rhs #Odp5De").boundingBox())!;
+      const image = (await page.locator("#tie-images").boundingBox())!;
+      expect(ai.x + ai.width).toBeLessThanOrEqual(image.x);
+    } else {
+      await expect(page.locator("#myspace-google-fallback #tie-related")).toBeVisible();
+      expect(await page.evaluate(() => ({
+        root: document.getElementById("rcnt")!.getAttribute("style"),
+        center: document.getElementById("center_col")!.getAttribute("style"),
+        results: document.getElementById("rso")!.getAttribute("style"),
+        imagesParent: document.getElementById("tie-images")!.parentElement!.id,
+      }))).toEqual({ root: native.root, center: native.center, results: native.results, imagesParent: native.imagesParent });
+      await expect(page.locator("#myspace-google-result-styles")).toHaveCount(0);
+      const original = (await page.locator("#center_col").boundingBox())!;
+      const fallback = (await page.locator("#myspace-google-fallback").boundingBox())!;
+      expect(fallback.x).toBeGreaterThanOrEqual(original.x + original.width + 24);
+    }
+    await page.screenshot({ path: path.resolve(process.cwd(), `test-results/tie-ai-${mode}.png`) });
+    await configure(false);
+    await expect(page.locator("#rso > #tie-related")).toBeVisible();
+    expect(await page.locator("body").innerHTML()).toBe(native.body);
+    await settings.close();
+  });
+}
+
+for (const side of ["left", "right"] as const) {
+  test(`keeps AI on the ${side} and opens result sections below the Tools row`, async ({ page, context, extensionId }) => {
+    const settings = await context.newPage();
+    await settings.goto(`chrome-extension://${extensionId}/config.html`);
+    const configure = async (enabled: boolean) => settings.evaluate(async ({ enabled, side }) => {
+      await chrome.storage.sync.set({ myspace_user_preferences: {
+        enabled, siteRestructuringEnabled: enabled, googleSearchAiOverviewSide: side,
+        googleSearchRelatedSearchesPlacement: "edge",
+      } });
+    }, { enabled, side });
+    await configure(false);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`${FIXTURE_ROOT}/google-search-ai-related.html`);
+    const nativeBody = await page.locator("body").innerHTML();
+    await configure(true);
+    const ai = page.locator("#rhs #Odp5De");
+    const results = page.locator("#center_col #rso");
+    await expect(ai).toBeVisible();
+    await expect.poll(async () => {
+      const a = (await ai.boundingBox())!;
+      const r = (await results.boundingBox())!;
+      return side === "left" ? a.x < r.x : a.x > r.x;
+    }).toBe(true);
+    await expect(page.locator("#rhs #native-related")).toHaveCount(0);
+    const toolbar = page.locator("#myspace-google-search-options");
+    await expect(toolbar).toBeVisible();
+    expect(await toolbar.locator(":scope > div").evaluateAll((nodes) => nodes.map((node) => node.id))).toEqual([
+      "myspace-google-paa", "myspace-google-videos", "myspace-google-related", "myspace-google-time-filter",
+    ]);
+    const tools = (await page.locator("#native-tools").boundingBox())!;
+    const toolbarBox = (await toolbar.boundingBox())!;
+    expect(toolbarBox.x).toBeGreaterThan(tools.x + tools.width);
+    for (const button of await toolbar.locator(":scope > div > button").all()) {
+      const box = (await button.boundingBox())!;
+      expect(Math.abs(box.y + box.height / 2 - tools.y - tools.height / 2)).toBeLessThan(1);
+    }
+    const trigger = page.getByRole("button", { name: "Related searches", exact: true });
+    const related = page.locator("#myspace-google-related-panel > #native-related");
+    await expect(related).toBeHidden();
+    await trigger.hover();
+    await expect(related).toBeVisible();
+    const triggerBox = (await trigger.boundingBox())!;
+    const panelBox = (await page.locator("#myspace-google-related-panel").boundingBox())!;
+    expect(panelBox.y).toBeGreaterThanOrEqual(triggerBox.y + triggerBox.height + 4);
+    expect(panelBox.x + panelBox.width).toBeLessThanOrEqual(1440);
+    await trigger.click();
+    await expect(trigger).toHaveAttribute("aria-pressed", "true");
+    await expect(related.locator("a").first()).toHaveAttribute("href", "/search?q=solar+batteries");
+    await page.screenshot({ path: path.resolve(process.cwd(), `test-results/google-ai-${side}-tools-dropdown.png`) });
+    await page.keyboard.press("Escape");
+    await expect(related).toBeHidden();
+    await configure(false);
+    await expect(page.locator("#rso > #native-related")).toBeVisible();
+    await expect(page.locator("#rso > #Odp5De")).toBeVisible();
+    await expect(page.locator("#myspace-google-related")).toHaveCount(0);
+    expect(await page.locator("body").innerHTML()).toBe(nativeBody);
+    await settings.close();
+  });
+}
+
+// Exercise the retained right-side option in the existing regression cases.
+test.beforeEach(async ({ context, extensionId }) => {
+  const settings = await context.newPage();
+  await settings.goto(`chrome-extension://${extensionId}/config.html`);
+  await settings.evaluate(async () => {
+    await chrome.storage.sync.set({ myspace_user_preferences: { googleSearchAiOverviewSide: "right" } });
+  });
+  await settings.close();
+});
+
+test("defaults AI to the left and switches sides from configuration without rewriting results", async ({ page, context, extensionId }) => {
+  const settings = await context.newPage();
+  await settings.addInitScript(() => { window.close = () => {}; });
+  await settings.goto(`chrome-extension://${extensionId}/config.html`);
+  await settings.evaluate(async () => {
+    await chrome.storage.sync.set({ myspace_user_preferences: {} });
+  });
+  await settings.reload();
+  const side = settings.getByLabel("Google Search AI Overview", { exact: true });
+  await expect(side).toHaveValue("left");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(`${FIXTURE_ROOT}/google-search-solar-panels.html`);
+  const ai = page.locator("#rhs #Odp5De");
+  const results = page.locator("#center_col #rso");
+  await expect(ai).toBeVisible();
+  await expect.poll(async () => (await ai.boundingBox())!.x < (await results.boundingBox())!.x).toBe(true);
+  await page.evaluate(() => {
+    (window as any).__nativeResult = document.querySelector("#rso .g");
+    (window as any).__resultMarkup = document.getElementById("rso")!.innerHTML;
+  });
+  for (const width of [1100, 1920, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect(ai).toBeVisible();
+    const aiBox = (await ai.boundingBox())!;
+    const resultsBox = (await results.boundingBox())!;
+    expect(aiBox.x + aiBox.width).toBeLessThanOrEqual(resultsBox.x);
+    expect(resultsBox.x + resultsBox.width).toBeLessThanOrEqual(width);
+  }
+  await page.screenshot({ path: path.resolve(process.cwd(), "test-results/google-ai-left.png"), fullPage: true });
+  await side.selectOption("right");
+  await settings.locator("#saveButton").click();
+  await expect.poll(async () => (await ai.boundingBox())!.x > (await results.boundingBox())!.x).toBe(true);
+  expect(await page.evaluate(() =>
+    (window as any).__nativeResult === document.querySelector("#rso .g") &&
+    (window as any).__resultMarkup === document.getElementById("rso")!.innerHTML,
+  )).toBe(true);
+  await settings.reload();
+  await expect(settings.getByLabel("Google Search AI Overview", { exact: true })).toHaveValue("right");
+  await settings.close();
+});
+
+test("hides the separate AI source list and opens native videos from the edge panel", async ({ page, context, extensionId }) => {
+  await page.route(`${FIXTURE_ROOT}/google-search-solar-panels.html`, async (route) => {
+    const response = await route.fetch();
+    const html = (await response.text())
+      .replace('<div class="ai-sources">', `<p><a id="inline-citation" href="https://www.energy.gov/solar">Solar cell reference</a></p>
+        <div id="extra-sources" style="display:grid!important">
+  <div><a href="https://www.reddit.com/r/explainlikeimfive/solar"><img src="/reddit.png">How solar panels work</a><p>Silicon doping and electron flow.</p></div>
+  <div><a href="https://www.energysage.com/solar/how-solar-panels-work/"><img src="/solar.png">Solar power explained</a><p>How panels generate electricity.</p></div>
+  <div><a href="https://www.youtube.com/watch?v=solar"><img src="/video.png">From sunlight to power</a><p>How solar panels work.</p></div>
+  <div role="button" tabindex="0">Show all</div>
+</div><div class="ai-sources">`)
+      .replace('<div id="rso">', `<div id="rso"><div class="ULSxyf" id="videos-module"><h2 style="color:blue">Videos</h2>
+  <div><a href="https://www.youtube.com/watch?v=one"><img width="180" src="/one.jpg"><h3>How solar panels work</h3></a><span>Engineering channel · Oct 8, 2023</span><p>Solar panel explanation.</p></div>
+  <div><a href="https://www.youtube.com/watch?v=two"><img width="180" src="/two.jpg"><h3>Solar energy explained</h3></a><span>Science channel · Sep 28, 2024</span></div>
+  <div><a href="https://www.youtube.com/watch?v=three"><img width="180" src="/three.jpg"><h3>The science of solar panels</h3></a><span>Learning channel · Jan 25, 2024</span></div>
+</div>`);
+    await route.fulfill({ response, body: html });
+  });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(`${FIXTURE_ROOT}/google-search-solar-panels.html`);
+  await expect(page.locator("#rhs #Odp5De")).toBeVisible();
+  await expect(page.locator("#extra-sources")).toBeHidden();
+  await expect(page.locator("#inline-citation")).toBeVisible();
+  const trigger = page.getByRole("button", { name: "Videos", exact: true });
+  await expect(trigger).toHaveText("Videos · 3");
+  await expect(page.locator("details[data-myspace-google-videos]")).toHaveCount(0);
+  const video = page.locator("#videos-module a").first();
+  await expect(video).toBeHidden();
+  await trigger.hover();
+  await expect(video).toBeVisible();
+  await trigger.click();
+  await expect(trigger).toHaveAttribute("aria-pressed", "true");
+  expect((await video.locator("img").boundingBox())!.width).toBe(180);
+  await expect(video).toHaveAttribute("href", "https://www.youtube.com/watch?v=one");
+  await page.mouse.move(1200, 850);
+  await page.waitForTimeout(1100);
+  await expect(video).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(video).toBeHidden();
+  await trigger.click();
+  await expect(video).toBeVisible();
+  await expect(page.locator("#rso .g h3").first()).toHaveCSS("font-size", "18px");
+  await page.screenshot({ path: path.resolve(process.cwd(), "test-results/google-compact-videos.png"), fullPage: true });
+
+  const settings = await context.newPage();
+  await settings.goto(`chrome-extension://${extensionId}/config.html`);
+  await settings.evaluate(async () => {
+    await chrome.storage.sync.set({ myspace_user_preferences: { enabled: false, siteRestructuringEnabled: false } });
+  });
+  await expect(page.locator("#myspace-google-videos")).toHaveCount(0);
+  await expect(page.locator("#rso #videos-module")).toBeVisible();
+  await expect(page.locator("#extra-sources")).toBeVisible();
+  await expect(video).toBeVisible();
+  await expect(page.locator("#myspace-google-result-styles")).toHaveCount(0);
+  await settings.close();
+});
+
+test("aligns Any time with tabs above the divider, including zero-height navigation wrappers", async ({ page }) => {
+  await page.route(`${FIXTURE_ROOT}/google-search-solar-panels.html`, async (route) => {
+    const response = await route.fetch();
+    const html = (await response.text()).replace(/<header>[\s\S]*?<\/header>/, `
+      <header style="height:180px;margin-bottom:0;border:none">
+        <input class="search-input" value="how solar panels work" aria-label="Search">
+      </header>
+      <div id="top_nav" style="height:0;position:relative;border-bottom:1px solid #dadce0">
+        <div id="hdtb" style="height:0">
+          <nav class="crJ18e" style="position:absolute;bottom:0;left:180px;height:56px;display:flex;gap:24px;align-items:center">
+            <a id="all-tab" role="tab" aria-selected="true" href="#all" style="display:flex;align-items:center;height:56px">All</a>
+            <a role="tab" href="#images">Images</a>
+            <a role="tab" href="#videos">Videos</a>
+          </nav>
+        </div>
+      </div>`);
+    await route.fulfill({ response, body: html });
+  });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(`${FIXTURE_ROOT}/google-search-solar-panels.html`);
+  const button = page.locator("#myspace-time-filter-button");
+  const tab = page.locator("#all-tab");
+  await expect(button).toBeVisible();
+  for (const width of [1440, 1100, 1920]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect.poll(async () => {
+      const buttonBox = (await button.boundingBox())!;
+      const tabBox = (await tab.boundingBox())!;
+      return Math.abs(buttonBox.y + buttonBox.height / 2 - tabBox.y - tabBox.height / 2);
+    }).toBeLessThan(1);
+    const buttonBox = (await button.boundingBox())!;
+    const divider = (await page.locator("#top_nav").boundingBox())!;
+    expect(buttonBox.y + buttonBox.height).toBeLessThan(divider.y);
+    expect(Math.abs(width - buttonBox.x - buttonBox.width - 24)).toBeLessThan(1);
+  }
+  await page.evaluate(() => {
+    document.body.style.position = "relative";
+    document.body.style.marginTop = "16px";
+    window.dispatchEvent(new Event("resize"));
+  });
+  await expect.poll(async () => {
+    const b = (await button.boundingBox())!;
+    const t = (await tab.boundingBox())!;
+    return Math.abs(b.y + b.height / 2 - t.y - t.height / 2);
+  }).toBeLessThan(1);
+
+  await button.click();
+  const menu = page.locator("#myspace-time-filter-menu");
+  await expect(menu).toBeVisible();
+  await expect(menu.getByRole("menuitem", { name: "Past month" })).toHaveAttribute("href", /qdr%3Am/);
+  const buttonBox = (await button.boundingBox())!;
+  const menuBox = (await menu.boundingBox())!;
+  expect(Math.abs(menuBox.y - buttonBox.y - buttonBox.height - 4)).toBeLessThan(1);
+  await page.keyboard.press("Escape");
+  await expect(menu).toBeHidden();
+  await page.screenshot({ path: path.resolve(process.cwd(), "test-results/google-time-filter-aligned.png") });
+});
+
 test("restructures Google Search: moves AI Overview to right rail and keeps search results on left", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(`${FIXTURE_ROOT}/google-search-with-ai-overview.html`);
@@ -36,9 +318,10 @@ test("restructures Google Search: moves AI Overview to right rail and keeps sear
   await expect(expandedContent).toHaveClass(/is-open/);
   await expect(expandedContent).toBeVisible();
 
-  // 5. Verify source cards in AI Overview widget remain visible and interactive
+  // 5. Source cards remain in the native DOM but the separate source list is hidden
   const sourceCards = aiOverviewInRhs.locator(".source-card");
   await expect(sourceCards).toHaveCount(3);
+  await expect(sourceCards.first()).toBeHidden();
 
   // 6. Verify generic whitespace panel was suppressed (CAP-8)
   const genericPanel = page.locator("#myspace-assist-host");
@@ -96,9 +379,10 @@ test("restructures Google Search on production DOM layout for 'how do solar pane
   const exportPopup = page.locator("#export-popup");
   await expect(exportPopup).toBeHidden();
 
-  // 5. Verify source chips in AI Overview remain visible
+  // 5. The separate source group is hidden while its native links stay intact
   const sourceCards = aiOverviewInRhs.locator(".source-chip");
   await expect(sourceCards).toHaveCount(3);
+  await expect(sourceCards.first()).toBeHidden();
 
   // 6. Capture UI screenshot for visual verification
   const screenshotPath = path.resolve(process.cwd(), "test-results/google-solar-panels-restructured.png");
@@ -429,12 +713,11 @@ test("treats an untitled AI answer inside a knowledge card as an AI Overview and
     })
     .toBe("transformed");
 
-  // 1. The AI answer (no visible "AI Overview" title) moved out of #rso into the right rail,
-  //    together with its knowledge card's entity header and pictures
+  // The AI answer moves independently of its native entity context and pictures.
   const answerInRhs = page.locator("#rhs #eKIzJc");
   await expect(answerInRhs).toBeVisible();
   await expect(page.locator("#rso #eKIzJc")).toHaveCount(0);
-  await expect(page.locator("#rhs #entity-header")).toBeVisible();
+  await expect(page.locator("#rso #entity-header")).toBeVisible();
 
   // 2. Organic results stay in the left column; the conflicting knowledge panel is cleared
   await expect(page.locator("#center_col #rso .g").first()).toBeVisible();
@@ -510,7 +793,7 @@ test("keeps working after leaving the page and returning with Back (back/forward
   }
 });
 
-test("moves custom answers to the right rail when the page has no AI Overview, keeping them interactive", async ({ page }) => {
+test("keeps native task answers in results without AI and opens Questions at the edge", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(`${FIXTURE_ROOT}/google-search-custom-answers.html`);
 
@@ -520,12 +803,8 @@ test("moves custom answers to the right rail when the page has no AI Overview, k
     })
     .toBe("transformed");
 
-  // 1. Custom answers moved into a rail the adapter created (the page has no #rhs), in page order
-  await expect
-    .poll(async () =>
-      page.evaluate(() => Array.from(document.getElementById("rhs")?.children ?? []).map((el) => el.id)),
-    )
-    .toEqual(["weather-block", "paa-block"]);
+  await expect(page.locator("#rhs")).toHaveCount(0);
+  await expect(page.locator("#rso #weather-block")).toBeVisible();
 
   // 2. Standard web results stay in the left column
   await expect(page.locator("#center_col #rso .tF2Cxc")).toHaveCount(3);
@@ -533,16 +812,73 @@ test("moves custom answers to the right rail when the page has no AI Overview, k
   // 3. Moved modules keep working: Google's delegated handlers still reach them in the rail
   const answer = page.locator("#paa-answer-1");
   await expect(answer).toBeHidden();
-  await page.locator("#rhs #paa-question-1").click();
+  await page.getByRole("button", { name: "People also ask", exact: true }).click();
+  await page.locator("#myspace-google-paa-panel #paa-question-1").click();
   await expect(answer).toBeVisible();
 
-  // 4. Layout: web results left, custom answers right
+  // Native task answers keep their original position above web results.
   const webBox = await page.locator("#center_col #rso .tF2Cxc").first().boundingBox();
-  const weatherBox = await page.locator("#rhs #weather-block").boundingBox();
-  expect(webBox && weatherBox && webBox.x < weatherBox.x).toBe(true);
+  const weatherBox = await page.locator("#rso #weather-block").boundingBox();
+  expect(webBox && weatherBox && weatherBox.y < webBox.y).toBe(true);
+  const paaBox = await page.locator("#myspace-google-paa-panel").boundingBox();
+  expect(paaBox && paaBox.x + paaBox.width <= 1440).toBe(true);
 
   await page.screenshot({
     path: path.resolve(process.cwd(), "test-results/google-custom-answers.png"),
     fullPage: true,
   });
+});
+
+test("opens late People also ask on hover and keyboard, retaining native interactions and restoring on disable", async ({ page, context, extensionId }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(`${FIXTURE_ROOT}/google-search-with-ai-overview.html`);
+  await expect(page.locator("#rhs #ai-overview-block")).toBeVisible();
+
+  await page.evaluate(() => {
+    const rso = document.getElementById("rso")!;
+    rso.insertAdjacentHTML("afterbegin", `
+      <div class="ULSxyf" id="late-paa" style="margin-top: 7px">
+        <h2>People also ask</h2>
+        <details><summary>How does it work?</summary><p id="paa-answer">It converts sunlight to electricity.</p></details>
+      </div>`);
+  });
+
+  const paa = page.locator("#myspace-google-paa-panel > #late-paa");
+  await expect(paa).toBeHidden();
+  const trigger = page.getByRole("button", { name: "People also ask", exact: true });
+  await trigger.hover();
+  await expect(paa).toBeVisible();
+  const paaBox = await paa.boundingBox();
+  expect(paaBox && paaBox.x + paaBox.width <= 1440).toBe(true);
+  await page.keyboard.press("Escape");
+  await expect(paa).toBeHidden();
+  await trigger.focus();
+  await page.keyboard.press("Enter");
+  await expect(paa).toBeVisible();
+  await expect(page.locator("#paa-answer")).toBeHidden();
+  await paa.locator("summary").focus();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#paa-answer")).toBeVisible();
+  await page.screenshot({ path: path.resolve(process.cwd(), "test-results/google-people-also-ask.png"), fullPage: true });
+
+  const configPage = await context.newPage();
+  await configPage.goto(`chrome-extension://${extensionId}/config.html`);
+  await configPage.evaluate(async () => {
+    await chrome.storage.sync.set({ myspace_user_preferences: { enabled: false, siteRestructuringEnabled: false } });
+  });
+  await expect(page.locator("#rso > #late-paa:first-child")).toBeVisible();
+  await expect(page.locator("#late-paa")).toHaveAttribute("style", "margin-top: 7px");
+  await expect(page.locator("#center_col #ai-overview-block")).toBeVisible();
+  await expect(page.locator("#myspace-google-paa")).toHaveCount(0);
+  await configPage.close();
+});
+
+test("keeps People also ask in the native results column on narrow screens", async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 900 });
+  await page.goto(`${FIXTURE_ROOT}/google-search-custom-answers.html`);
+  await expect(page.locator("#center_col #paa-block")).toBeVisible();
+  await page.waitForTimeout(500);
+  await expect(page.locator("#rhs")).toHaveCount(0);
+  await page.locator("#paa-question-1").click();
+  await expect(page.locator("#paa-answer-1")).toBeVisible();
 });

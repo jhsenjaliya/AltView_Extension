@@ -9,7 +9,7 @@ AltView transforms unused webpage gutters and margins into an adaptive productiv
 ## Key Features
 
 - **Adaptive Whitespace Detection**: Automatically identifies idle side margins on web pages and positions assistive panels without breaking responsive page layouts or causing layout shifts.
-- **Site Views**: Browser-side layout and lightweight functionality changes, starting with Google AI Overview repositioning into the right rail. Per-domain exclusions keep selected sites native.
+- **Site Views**: Google AI Overview and native search results side by side, with AI on the left by default. In Configuration Center → Site preferences → Google Search AI Overview, choose left or right. People also ask opens from a bottom-right button on hover, click, or keyboard, retaining native question expansion. Per-domain exclusions keep selected sites native.
 - **Contextual Productivity Hub**: Embeds modular cards in margins—calendar schedules, reminders, weather, news headlines, market updates, jokes, quotes, or custom remote feeds.
 - **Daypart-Aware Content Rotation**: Rotates relevant content based on time of day (morning weather, midday headlines, evening leisure).
 - **Native Color Blending**: Samples the host webpage's background and typography to blend seamlessly into the site with multiple visual themes (Matched, Mist, Integrated, Warm, Sage, Cloud).
@@ -75,7 +75,7 @@ Catalog payloads use this shape (one entry can describe several bundled changes)
   "sites": [{
     "domain": "google.com",
     "alternateView": {
-      "description": "Move AI summaries to the right rail.",
+      "description": "Show AI Overview and search results side by side, with People also ask in a popover.",
       "tags": ["AI Overview"],
       "adapterIds": ["google-search-ai-overview"]
     },
