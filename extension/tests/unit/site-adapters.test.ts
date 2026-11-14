@@ -211,7 +211,9 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
     adapter = new GoogleSearchAdapter();
     expect(adapter.apply(document, adapter.probe(document))).toBe(true);
     document.getElementById("Odp5De")!.style.display = "none";
-    expect(adapter.probe(document).status).toBe("ineligible");
+    expect(adapter.probe(document)).toMatchObject({ status: "ineligible", reason: "target-invalidated" });
+    expect(adapter.isTransformed()).toBe(true);
+    adapter.restore();
     expect(adapter.isTransformed()).toBe(false);
     expect(document.getElementById("center_col")!.hasAttribute("style")).toBe(false);
   });
@@ -933,7 +935,11 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
     if (initial === "paa") document.getElementById("weather")!.remove();
     expect(adapter.apply(document, adapter.probe(document))).toBe(true);
     document.getElementById("center_col")!.insertAdjacentHTML("beforeend", `<div id="bres">${relatedSearchesHtml}</div>`);
-    const probe = adapter.probe(document);
+    const probe = (() => {
+      expect(adapter.probe(document)).toMatchObject({ status: "ineligible", reason: "target-invalidated" });
+      adapter.restore();
+      return adapter.probe(document);
+    })();
     expect(probe.target?.id).toBe("related-searches");
     expect(adapter.apply(document, probe)).toBe(true);
     expect(document.querySelector("#myspace-google-fallback > #related-searches:first-child")).not.toBeNull();
@@ -950,7 +956,11 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
     document.getElementById("center_col")!.insertAdjacentHTML("afterbegin",
       '<div id="Odp5De"><h2>AI Overview</h2><p>Generated solar energy explanation.</p></div>');
     const ai = document.getElementById("Odp5De")!;
-    const aiProbe = adapter.probe(document);
+    const aiProbe = (() => {
+      expect(adapter.probe(document)).toMatchObject({ status: "ineligible", reason: "target-invalidated" });
+      adapter.restore();
+      return adapter.probe(document);
+    })();
     expect(aiProbe.target).toBe(ai);
     expect(aiProbe.targets).toBeUndefined();
     expect(document.querySelector("#bres > #related-searches")).not.toBeNull();
@@ -958,7 +968,11 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
     expect(document.getElementById("rhs")!.contains(ai)).toBe(true);
     expect(document.getElementById("rhs")!.style.gridColumn).toBe("2 / span 12");
     ai.remove();
-    const fallbackProbe = adapter.probe(document);
+    const fallbackProbe = (() => {
+      expect(adapter.probe(document)).toMatchObject({ status: "ineligible", reason: "target-invalidated" });
+      adapter.restore();
+      return adapter.probe(document);
+    })();
     expect(document.getElementById("Odp5De")).toBeNull();
     expect(fallbackProbe.target?.id).toBe("related-searches");
     expect(adapter.apply(document, fallbackProbe)).toBe(true);
@@ -1050,7 +1064,9 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
     document.getElementById("rso")!.insertAdjacentHTML("beforeend", `
       <div class="ULSxyf" id="late-paa"><h2>People also ask</h2><button>Why?</button></div>`);
 
-    adapter.probe(document);
+    expect(adapter.probe(document).status).toBe("eligible");
+    expect(document.querySelector("#rso > #late-paa")).not.toBeNull();
+    adapter.amend(document);
     expect(document.querySelector("#myspace-google-paa-panel > #late-paa")).not.toBeNull();
     adapter.restore();
     expect(document.querySelector("#rso > #late-paa")).not.toBeNull();
@@ -1139,7 +1155,11 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
       </div></div>`,
     );
 
-    const probe = adapter.probe(document);
+    const probe = (() => {
+      expect(adapter.probe(document)).toMatchObject({ status: "ineligible", reason: "target-invalidated" });
+      adapter.restore();
+      return adapter.probe(document);
+    })();
     expect(probe.status).toBe("eligible");
     expect(probe.target?.classList.contains("hdzaWe")).toBe(true);
     expect(probe.targets).toBeUndefined();

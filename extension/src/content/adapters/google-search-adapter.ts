@@ -1,8 +1,42 @@
-import type { AdapterProbeResult, SiteAdapter, UserPreferences } from "../../shared/types";
+import type { AdapterProbeResult, AdapterSafetyStatus, SiteAdapter, UserPreferences } from "../../shared/types";
 import { TransactionLedger, type RestoreOutcome } from "./transaction-ledger";
 import { GoogleEdgePanel } from "./google-edge-panel";
-import { attachGoogleToolbarControl, canPlaceGoogleToolbar } from "./google-search-toolbar";
-import { AI_OVERVIEW_TITLE, assessIdentity, isRendered, qualifiesAsAiOverview } from "./google-search-safety";
+import { attachGoogleToolbarControl, canPlaceGoogleToolbar, googleToolbarBoxes } from "./google-search-toolbar";
+import {
+  AI_OVERVIEW_TITLE,
+  SafetyLifecycle,
+  assessIdentity,
+  checkGeometry,
+  inheritedTerminalState,
+  interactionBlocksMove,
+  isRendered,
+  qualifiesAsAiOverview,
+  toBox,
+  writeDocumentMarker,
+  type ClipObservation,
+  type GeometryObservation,
+  type SafetyReason,
+} from "./google-search-safety";
+
+// Shortest gap between two target-state validation passes while the layout is active.
+const VERIFY_MIN_INTERVAL_MS = 250;
+
+// Validation passes after application, so layout that settles late is still checked.
+const VERIFY_SETTLE_DELAYS_MS = [0, 300, 1200];
+
+/** What the page looked like immediately before the transaction wrote to it. */
+interface BaseState {
+  horizontalOverflow: number;
+  clips: Map<Element, ClipObservation>;
+  results: HTMLElement | null;
+  resultChildren: Element[];
+  active: Element | null;
+  fields: Map<HTMLInputElement | HTMLTextAreaElement, string>;
+}
+
+// Identity of the search roots, so a declined page is evaluated again when Google replaces one.
+const rootIdentities = new WeakMap<Element, number>();
+let nextRootIdentity = 1;
 
 // Google's AI answer expander ("Show more AI Overview"). Its presence identifies the answer
 // component structurally; the adapter never activates it.
@@ -105,6 +139,19 @@ export class GoogleSearchAdapter implements SiteAdapter {
   private readonly auxiliaryModules = new Set<HTMLElement>();
   private detachAuxiliaryLayout: (() => void) | null = null;
 
+  private readonly lifecycle = new SafetyLifecycle();
+  private doc: Document | null = null;
+  private lastHref = "";
+  private lastDecline: AdapterProbeResult | null = null;
+  private invalidate: (() => void) | null = null;
+  // The two side-by-side panes of the applied layout, when it has them.
+  private panes: { results: HTMLElement; overview: HTMLElement } | null = null;
+  private baseState: BaseState | null = null;
+  private abortReason: SafetyReason = "UNSAFE_MOVEMENT_BOUNDARY";
+  private stopMonitoring: (() => void) | null = null;
+  private requestVerification: (() => void) | null = null;
+  private detachInteractionWait: (() => void) | null = null;
+
   constructor(private aiOverviewSide: "left" | "right" = "left") {}
 
   configure(prefs: UserPreferences): void {
@@ -152,89 +199,74 @@ export class GoogleSearchAdapter implements SiteAdapter {
     return (isGoogle && isSearchPath) || isFixture;
   }
 
+  setInvalidationHandler(handler: (() => void) | null): void {
+    this.invalidate = handler;
+  }
+
+  safetyStatus(): AdapterSafetyStatus {
+    return { state: this.lifecycle.state, reason: this.lifecycle.reason };
+  }
+
+  /**
+   * Read-only evaluation of the page. It decides whether a plan is justified and never writes
+   * to the document; `apply` and `amend` are the only methods that do.
+   */
   probe(doc: Document): AdapterProbeResult {
-    const win = doc.defaultView;
-    if (doc.documentElement.dir === "rtl" || win?.getComputedStyle(doc.documentElement).direction === "rtl" ||
-      (win && win.innerWidth > 0 && win.innerWidth < 1000)) {
-      return { status: "ineligible", reason: "destination-unsafe" };
-    }
-    // Check if the current page has transitioned into AI Mode via SPA navigation
-    const activeTab = doc.querySelector(
-      '[role="tab"][aria-selected="true"], [role="link"][aria-current="page"], .n6jPcf, .q3y1kd',
-    );
-    if (activeTab && /ai\s+mode/i.test(activeTab.textContent || "")) {
-      return { status: "ineligible", reason: "route-mismatch" };
+    this.enterDocument(doc);
+    if (this.lifecycle.terminal) {
+      return { status: "ineligible", reason: "disabled" };
     }
 
-    // If transformed previously, check whether currentTarget is still valid and connected
+    const unsupported = this.unsupportedSurface(doc);
     if (this.transformed && this.currentTarget) {
-      const stillPlaced = doc.contains(this.currentTarget) &&
-        (this.mode !== "ai-overview" || this.isValidAiOverview(this.currentTarget));
-      // An AI Overview that streams in after custom answers were placed takes over the rail
-      const aiOverviewArrived =
-        stillPlaced &&
-        this.mode === "custom-answers" &&
-        this.findAiOverviewContainers(doc).length > 0;
-      const relatedSearchesArrived = stillPlaced && this.mode === "custom-answers" && this.relatedPlacement === "right-when-available" && this.canUseAuxiliaryColumn(doc) &&
-        this.findRelatedSearchBlocks(doc).length > 0;
-      const auxiliaryUnsafe = this.auxiliaryHost && !this.canUseAuxiliaryColumn(doc);
-      if (stillPlaced && !aiOverviewArrived && !relatedSearchesArrived && !auxiliaryUnsafe) {
-        this.movePeopleAlsoAsk(doc);
-        this.moveRelatedSearches(doc);
-        this.attachTimeFilter(doc);
+      if (!unsupported && this.planStillHolds(doc)) {
         return { status: "eligible", reason: "transformed", target: this.currentTarget };
       }
-      // Restore the previous layout before a new fallback or AI Overview takes over.
-      const removedTarget = doc.contains(this.currentTarget) ? null : this.currentTarget;
-      this.resultModulesObserver?.disconnect();
-      this.resultModulesObserver = null;
-      this.stopCentering();
-      this.detachTimeFilterListener?.();
-      this.detachTimeFilterListener = null;
-      this.timeFilterHost = null;
-      this.questionEdgePanel?.close();
-      this.transformed = false;
-      this.currentTarget = null;
-      this.mode = null;
-      this.restoreContent();
-      removedTarget?.remove();
+      // The runtime answers with a planned restore; the next evaluation builds a new plan.
+      if (!unsupported) this.lifecycle.countReplan();
+      return unsupported ?? { status: "ineligible", reason: "target-invalidated" };
+    }
+
+    const key = this.evaluationKey(doc);
+    if (!this.lifecycle.mayEvaluate(key)) {
+      return this.lastDecline ?? { status: "ineligible", reason: "target-missing" };
+    }
+    if (unsupported) {
+      return this.decline(key, unsupported.reason === "route-mismatch" ? "UNSUPPORTED_SURFACE" : "INSUFFICIENT_LAYOUT_SPACE", unsupported);
+    }
+    if (this.lifecycle.replansExhausted) {
+      return this.decline(key, "REPLAN_LIMIT", { status: "ineligible", reason: "target-invalidated" });
+    }
+    if (!this.lifecycle.beginEvaluation()) {
+      return this.decline(key, "EVALUATION_LIMIT", { status: "ineligible", reason: "destination-unsafe" });
+    }
+
+    const win = doc.defaultView;
+    const candidates = this.findAiOverviewContainers(doc);
+    if (candidates.length && win && win.innerWidth < TWO_COLUMN_MIN_VIEWPORT) {
+      return this.decline(key, "INSUFFICIENT_LAYOUT_SPACE", { status: "ineligible", reason: "destination-unsafe" });
+    }
+    // Uniqueness is mandatory: no marker breaks a tie between plausible components.
+    if (candidates.length > 1) {
+      return this.decline(key, "AMBIGUOUS_AI_COMPONENT", { status: "ambiguous", reason: "target-ambiguous" });
     }
 
     // Without AI, extract only supported modules. Unknown content keeps its native position.
-    let candidates = this.findAiOverviewContainers(doc);
-    if (candidates.length && win && win.innerWidth < TWO_COLUMN_MIN_VIEWPORT) {
-      return { status: "ineligible", reason: "destination-unsafe" };
-    }
+    let target = candidates[0];
     let targets: HTMLElement[] | undefined;
-    if (candidates.length === 0) {
+    if (!target) {
       const customAnswers = this.findFallbackModules(doc);
       const results = doc.getElementById("rso");
       if (!customAnswers.length && results && this.shouldExtractVideos(doc)) customAnswers.push(...this.findVideoBlocks(results));
       if (customAnswers.length === 0) {
-        return { status: "ineligible", reason: "target-missing" };
+        // The answer or its modules may still be streaming in.
+        return this.waitOrDecline(key, "NO_SUPPORTED_COMPONENT", { status: "ineligible", reason: "target-missing" });
       }
-      candidates = [customAnswers[0]!];
+      target = customAnswers[0]!;
       targets = customAnswers;
     }
 
-    // Disambiguate if multiple candidates were found
-    if (candidates.length > 1) {
-      // Priority: Element with ID #Odp5De or containing #Odp5De takes precedence
-      const odp5deCandidate = candidates.find(
-        (c) => c.id === "Odp5De" || Boolean(c.querySelector("#Odp5De")),
-      );
-      if (odp5deCandidate) {
-        candidates = [odp5deCandidate];
-      }
-    }
-
-    if (candidates.length > 1) {
-      return { status: "ambiguous", reason: "target-ambiguous" };
-    }
-
-    const target = candidates[0]!;
-
-    // 2. Verify ordinary search results or main layout containers exist
+    // Ordinary search results or main layout containers must exist.
     const hasSearchResults = Boolean(
       doc.getElementById("search") ||
         doc.getElementById("rso") ||
@@ -243,351 +275,416 @@ export class GoogleSearchAdapter implements SiteAdapter {
         doc.getElementById("center_col") ||
         doc.getElementById("rcnt"),
     );
-
     if (!hasSearchResults) {
-      return { status: "ineligible", reason: "destination-unsafe" };
+      return this.waitOrDecline(key, "NO_SUPPORTED_COMPONENT", { status: "ineligible", reason: "destination-unsafe" });
     }
 
-    // 3. Verify safe right-rail width (FR-029, SC-015): Google two-column requires standard desktop width
-    return {
-      status: "eligible",
-      reason: "transformed",
-      target,
-      targets,
-    };
+    return { status: "eligible", reason: "transformed", target, targets };
   }
 
+  /** Applies the plan `probe` justified, then verifies the resulting structure and geometry. */
   apply(doc: Document, probeResult: AdapterProbeResult): boolean {
+    this.enterDocument(doc);
     const target = probeResult.target;
-    if (!target || !target.parentElement) {
+    if (this.lifecycle.terminal || this.transformed || !target || !target.parentElement) {
       return false;
     }
     // Explicitly recognized fallback modules: related searches in the rail, Questions at the edge.
     const customAnswers = probeResult.targets?.length ? probeResult.targets : null;
 
-    try {
-      if (customAnswers) return this.applyFallback(doc, customAnswers);
-      this.moveRelatedSearches(doc);
-      // 1. Find main container (#rcnt) and center column (#center_col)
-      const centerCol = doc.getElementById("center_col") ?? target.closest("#center_col");
-      const rcnt =
-        doc.getElementById("rcnt") ??
-        centerCol?.parentElement ??
-        target.closest("#rcnt") ??
-        doc.body;
-
-      const win = doc.defaultView ?? (typeof window !== "undefined" ? window : null);
-      const computedDisplay =
-        win && typeof win.getComputedStyle === "function"
-          ? win.getComputedStyle(rcnt)?.display
-          : "";
-      const isGrid = computedDisplay === "grid";
-      const isFlex = computedDisplay === "flex" || computedDisplay === "inline-flex";
-
-      // Allow main results container to leverage available viewport width
-      if (rcnt && rcnt !== doc.body) {
-        this.ledger.setAttribute(rcnt, "data-myspace-managed", "true");
-        this.ledger.setStyle(rcnt, "width", "100%", "important");
-        this.ledger.setStyle(rcnt, "max-width", "100%", "important");
-        this.ledger.setStyle(rcnt, "box-sizing", "border-box", "important");
-      }
-
-      // 1. Determine if target (or an ancestor holding SafeSearch + AI Overview) is a direct child of rcnt
-      let aiUnit: HTMLElement = target;
-      let curr: HTMLElement | null = target;
-      while (curr && curr.parentElement && this.layoutParent(curr) !== rcnt && curr.parentElement !== doc.body) {
-        curr = curr.parentElement;
-      }
-      let mixedUnit: HTMLElement | null = null;
-      if (curr && (this.layoutParent(curr) === rcnt || curr.parentElement === doc.body)) {
-        if (curr !== centerCol && curr.id !== "rhs" && !curr.contains(centerCol)) {
-          if (this.containsOtherResults(curr, target)) mixedUnit = curr;
-          else {
-            aiUnit = curr;
-          }
-        }
-      }
-
-      const isDirectRcntChild =
-        !customAnswers &&
-        this.layoutParent(aiUnit) === rcnt &&
-        aiUnit !== centerCol &&
-        aiUnit.id !== "rhs";
-
-      // Hide conflicting right-side divs (Knowledge Panels, ads) in #rhs. Custom answers share the
-      // rail with them instead: a knowledge panel is itself a custom answer.
-      const existingRhs = doc.getElementById("rhs");
-      if (existingRhs && !customAnswers) {
-        const children = Array.from(existingRhs.children) as HTMLElement[];
-        for (const child of children) {
-          const imageModule = Array.from(child.querySelectorAll('h2, [role="heading"]')).some((heading) => /^images$/i.test((heading.textContent || "").trim()));
-          if (centerCol && imageModule && !child.contains(target) && !aiUnit.contains(child)) {
-            this.ledger.relocate(child, centerCol);
-            continue;
-          }
-          if (!child.classList.contains("myspace-ai-rail") &&
-            child !== target && !child.contains(target) && !aiUnit.contains(child)) {
-            this.ledger.hide(child);
-          }
-        }
-      }
-
-      const bodyBg =
-        win && typeof win.getComputedStyle === "function"
-          ? win.getComputedStyle(doc.body).backgroundColor
-          : "";
-      const isDark =
-        doc.documentElement.getAttribute("data-darkmode") === "true" ||
-        doc.body.getAttribute("data-darkmode") === "true" ||
-        bodyBg.includes("32, 33, 36") ||
-        bodyBg.includes("20, 21, 24") ||
-        (bodyBg === "" && Boolean(win?.matchMedia?.("(prefers-color-scheme: dark)")?.matches));
-      const dividerColor = isDark ? "#3c4043" : "#dadce0";
-
-      const targetHeight = (isDirectRcntChild ? aiUnit : target)?.offsetHeight ?? 360;
-      const sepHeight = Math.min(Math.max(targetHeight - 40, 240), 480);
-
-      // Relocate search suggestions ("These are results for...", "Search instead for...")
-      // that might be wrapped inside aiUnit, target, or as direct children of rcnt, so they
-      // strictly remain on the left side in #center_col.
-      const rcntDirectSuggestions = Array.from(rcnt.children).filter(
-        (child): child is HTMLElement =>
-          child !== centerCol &&
-          child !== (isDirectRcntChild ? aiUnit : target) &&
-          child.id !== "rhs" &&
-          this.isSearchSuggestion(child as HTMLElement),
-      );
-      const suggestionsToRelocate = [
-        ...rcntDirectSuggestions,
-        ...this.findSearchSuggestionElements(isDirectRcntChild ? aiUnit : target),
-      ];
-
-      if (centerCol && suggestionsToRelocate.length > 0) {
-        const insertionPoint: Node | null = centerCol.firstChild;
-        for (const suggestion of suggestionsToRelocate) {
-          this.ledger.setAttribute(suggestion, "data-myspace-managed", "true");
-          this.ledger.setStyle(suggestion, "width", "100%", "important");
-          this.ledger.setStyle(suggestion, "box-sizing", "border-box", "important");
-          this.ledger.setStyle(suggestion, "display", "block", "important");
-          this.ledger.setStyle(suggestion, "margin-bottom", "16px", "important");
-          this.ledger.relocate(suggestion, centerCol, insertionPoint);
-        }
-      }
-
-      if (isDirectRcntChild) {
-        // Case A: Modern Google Search (aiUnit is a direct child of #rcnt, e.g. .bzXtMb holding SafeSearch + AI Overview)
-        const paneRow = String(this.paneRow(rcnt, centerCol, aiUnit));
-        // Left Column: #center_col (Organic Search Results remain in primary position)
-        if (centerCol) {
-          this.ledger.setAttribute(centerCol, "data-myspace-managed", "true");
-          this.ledger.setStyle(centerCol, "display", "block", "important");
-          this.ledger.setStyle(centerCol, "visibility", "visible", "important");
-          this.ledger.setStyle(centerCol, "opacity", "1", "important");
-          this.ledger.setStyle(centerCol, "grid-column", "2 / span 12", "important");
-          this.ledger.setStyle(centerCol, "grid-row", paneRow, "important");
-          this.ledger.setStyle(centerCol, "align-self", "start", "important");
-          this.ledger.setStyle(centerCol, "float", "left", "important");
-          this.ledger.setStyle(centerCol, "width", isGrid ? "100%" : "652px", "important");
-          this.ledger.setStyle(centerCol, "max-width", "652px", "important");
-          if (isFlex) {
-            this.ledger.setStyle(centerCol, "flex", "0 0 652px", "important");
-          }
-          this.ledger.setStyle(centerCol, "padding-right", PANE_WHITESPACE_PADDING, "important");
-          this.ledger.setStyle(centerCol, "box-sizing", "border-box", "important");
-          this.ledger.setStyle(centerCol, "position", "relative", "important");
-          this.ledger.setStyle(centerCol, "clear", "none", "important");
-        }
-
-        // Right Column: aiUnit (AI Overview relocated to right rail)
-        this.ledger.setAttribute(aiUnit, "data-myspace-managed", "true");
-        this.ledger.setStyle(aiUnit, "display", "block", "important");
-        this.ledger.setStyle(aiUnit, "visibility", "visible", "important");
-        this.ledger.setStyle(aiUnit, "opacity", "1", "important");
-        this.ledger.setStyle(aiUnit, "grid-column", "14 / -1", "important");
-        this.ledger.setStyle(aiUnit, "grid-row", paneRow, "important");
-        this.ledger.setStyle(aiUnit, "align-self", "start", "important");
-        this.ledger.setStyle(aiUnit, "float", "left", "important");
-        this.ledger.setStyle(aiUnit, "margin-left", isGrid ? "0px" : "20px", "important");
-        if (isFlex) {
-          this.ledger.setStyle(aiUnit, "flex", "1 1 auto", "important");
-          this.ledger.setStyle(aiUnit, "min-width", "360px", "important");
-          this.ledger.setStyle(aiUnit, "width", "auto", "important");
-        } else if (isGrid) {
-          this.ledger.setStyle(aiUnit, "width", "100%", "important");
-        } else {
-          this.ledger.setStyle(aiUnit, "width", "calc(100% - 688px)", "important");
-          this.ledger.setStyle(aiUnit, "min-width", "360px", "important");
-        }
-        this.ledger.removeStyle(aiUnit, "max-width");
-        this.ledger.setStyle(aiUnit, "max-width", "none", "important");
-        this.ledger.setStyle(aiUnit, "border-left", "none", "important");
-        this.ledger.setStyle(aiUnit, 
-          "background-image",
-          `linear-gradient(to bottom, transparent, ${dividerColor} 8%, ${dividerColor} 92%, transparent)`,
-          "important"
-        );
-        this.ledger.setStyle(aiUnit, "background-repeat", "no-repeat", "important");
-        this.ledger.setStyle(aiUnit, "background-position", "0px 16px", "important");
-        this.ledger.setStyle(aiUnit, "background-size", `1px ${sepHeight}px`, "important");
-        this.ledger.setStyle(aiUnit, "padding-left", PANE_WHITESPACE_PADDING, "important");
-        this.ledger.setStyle(aiUnit, "padding-right", RIGHT_EDGE_WHITESPACE_PADDING, "important");
-        this.ledger.setStyle(aiUnit, "box-sizing", "border-box", "important");
-        this.ledger.setStyle(aiUnit, "position", "relative", "important");
-        this.ledger.setStyle(aiUnit, "clear", "none", "important");
-      } else {
-        // Case B: Fixture / Inside #center_col Layout
-        // AI Overview is inside centerCol. We relocate AI Overview to #rhs on the right and keep organic search results on the left.
-        let rhs = doc.getElementById("rhs");
-        if (!rhs) {
-          rhs = doc.createElement("div");
-          rhs.id = "rhs";
-          rhs.className = "myspace-ai-rail";
-          this.ledger.recordCreatedElement(rhs);
-          if (centerCol && centerCol.nextSibling) {
-            centerCol.parentElement?.insertBefore(rhs, centerCol.nextSibling);
-          } else if (rcnt) {
-            rcnt.appendChild(rhs);
-          }
-        }
-
-        // Relocate the AI Overview (or every custom answer block, keeping page order) to the top of #rhs
-        const railAnchor = rhs.firstChild;
-        for (const node of customAnswers ?? [target]) {
-          if (customAnswers && this.isPeopleAlsoAsk(node)) {
-            continue;
-          }
-          this.ledger.setAttribute(node, "data-myspace-managed", "true");
-          this.ledger.setStyle(node, "width", "100%", "important");
-          this.ledger.setStyle(node, "box-sizing", "border-box", "important");
-          this.ledger.relocate(node, rhs, railAnchor);
-        }
-        const paneRow = String(this.paneRow(rcnt, centerCol, rhs));
-
-        // Left Column: #center_col (organic search results)
-        if (centerCol) {
-          this.ledger.setAttribute(centerCol, "data-myspace-managed", "true");
-          this.ledger.setStyle(centerCol, "display", "block", "important");
-          this.ledger.setStyle(centerCol, "visibility", "visible", "important");
-          this.ledger.setStyle(centerCol, "opacity", "1", "important");
-          this.ledger.setStyle(centerCol, "grid-column", "2 / span 12", "important");
-          this.ledger.setStyle(centerCol, "grid-row", paneRow, "important");
-          this.ledger.setStyle(centerCol, "align-self", "start", "important");
-          this.ledger.setStyle(centerCol, "float", "left", "important");
-          this.ledger.setStyle(centerCol, "width", isGrid ? "100%" : "652px", "important");
-          this.ledger.setStyle(centerCol, "max-width", "652px", "important");
-          if (isFlex) {
-            this.ledger.setStyle(centerCol, "flex", "0 0 652px", "important");
-          }
-          this.ledger.setStyle(centerCol, "padding-right", PANE_WHITESPACE_PADDING, "important");
-          this.ledger.setStyle(centerCol, "box-sizing", "border-box", "important");
-        }
-
-        // Right Column: #rhs (containing the AI Overview)
-        this.ledger.setAttribute(rhs, "data-myspace-managed", "true");
-        this.ledger.setStyle(rhs, "display", "block", "important");
-        this.ledger.setStyle(rhs, "visibility", "visible", "important");
-        this.ledger.setStyle(rhs, "opacity", "1", "important");
-        this.ledger.setStyle(rhs, "grid-column", "14 / -1", "important");
-        this.ledger.setStyle(rhs, "grid-row", paneRow);
-        this.ledger.setStyle(rhs, "align-self", "start");
-        this.ledger.setStyle(rhs, "float", "left");
-        this.ledger.setStyle(rhs, "margin-left", isGrid ? "0px" : "36px");
-        if (isFlex) {
-          this.ledger.setStyle(rhs, "flex", "1 1 auto", "important");
-          this.ledger.setStyle(rhs, "min-width", "360px", "important");
-          this.ledger.setStyle(rhs, "width", "auto", "important");
-        } else if (isGrid) {
-          this.ledger.setStyle(rhs, "width", "100%", "important");
-        } else {
-          this.ledger.setStyle(rhs, "width", "calc(100% - 688px)", "important");
-          this.ledger.setStyle(rhs, "min-width", "360px", "important");
-        }
-        this.ledger.removeStyle(rhs, "max-width");
-        this.ledger.setStyle(rhs, "max-width", "none", "important");
-        this.ledger.setStyle(rhs, "border-left", "none", "important");
-        this.ledger.setStyle(rhs, 
-          "background-image",
-          `linear-gradient(to bottom, transparent, ${dividerColor} 8%, ${dividerColor} 92%, transparent)`,
-          "important"
-        );
-        this.ledger.setStyle(rhs, "background-repeat", "no-repeat", "important");
-        this.ledger.setStyle(rhs, "background-position", "0px 16px", "important");
-        this.ledger.setStyle(rhs, "background-size", `1px ${sepHeight}px`, "important");
-        this.ledger.setStyle(rhs, "padding-left", PANE_WHITESPACE_PADDING, "important");
-        this.ledger.setStyle(rhs, "padding-right", RIGHT_EDGE_WHITESPACE_PADDING, "important");
-        this.ledger.setStyle(rhs, "box-sizing", "border-box", "important");
-        this.ledger.setStyle(rhs, "position", "relative");
-        this.ledger.setStyle(rhs, "clear", "none");
-      }
-
-      // Restrict internal sub-grid widths so that Google's 20-column grid does not overflow horizontally.
-      const railHost = isDirectRcntChild ? aiUnit : (doc.getElementById("rhs") ?? target);
-      if (mixedUnit && centerCol && !mixedUnit.contains(centerCol)) {
-        // Keep independent native modules with results, not inside the relocated AI pane.
-        this.ledger.setStyle(mixedUnit, "width", "100%", "important");
-        this.ledger.setStyle(mixedUnit, "max-width", "100%", "important");
-        const before = Boolean(mixedUnit.compareDocumentPosition(centerCol) & 4);
-        this.ledger.relocate(mixedUnit, centerCol, before ? centerCol.firstChild : null);
-      }
-      const overviewOnLeft = !customAnswers && this.aiOverviewSide === "left" && centerCol;
-      if (overviewOnLeft) {
-        this.placeOverviewOnLeft(rcnt, centerCol, railHost, isGrid, isFlex);
-      }
-      if (isFlex && centerCol) {
-        this.ledger.setStyle(centerCol, "order", overviewOnLeft ? "1" : "0", "important");
-        this.ledger.setStyle(railHost, "order", overviewOnLeft ? "0" : "1", "important");
-      }
-      this.movePeopleAlsoAsk(doc);
-      const wideSubs = railHost.querySelectorAll<HTMLElement>(".Kevs9, .SePcAf, .YNk70c, .SLPe5b");
-      for (const sub of Array.from(wideSubs)) {
-        this.ledger.setAttribute(sub, "data-myspace-managed", "true");
-        this.ledger.setStyle(sub, "max-width", "100%", "important");
-        this.ledger.setStyle(sub, "box-sizing", "border-box", "important");
-        if (sub.classList.contains("YNk70c")) {
-          this.ledger.setStyle(sub, "display", "block", "important");
-        }
-      }
-
-      // Allow follow-up containers ("Ask anything") to expand across the full width of the card
-      const followUpBars = railHost.querySelectorAll<HTMLElement>(".lACQkd, .lACQkd > div");
-      for (const bar of Array.from(followUpBars)) {
-        this.ledger.setAttribute(bar, "data-myspace-managed", "true");
-        this.ledger.setStyle(bar, "max-width", "100%", "important");
-      }
-
-      this.mode = customAnswers ? "custom-answers" : "ai-overview";
-
-      // Center the two panes, moving Google's header with them
-      if (isGrid && centerCol && this.layoutParent(centerCol) === rcnt && this.layoutParent(railHost) === rcnt && win) {
-        this.stopCentering();
-        const recenter = () => this.centerLayout(
-          doc, rcnt, overviewOnLeft ? railHost : centerCol, overviewOnLeft ? centerCol : railHost,
-        );
-        recenter();
-        win.addEventListener("resize", recenter, { passive: true });
-        this.detachRecenterListener = () => win.removeEventListener("resize", recenter);
-      }
-
-      // Never leave an empty column while reporting a successful AI layout.
-      if (!customAnswers && !this.isValidAiOverview(target)) {
-        this.restore();
-        return false;
-      }
-      this.transformed = true;
-      this.currentTarget = target;
-      doc.documentElement.dataset.myspaceAdapterState = "transformed";
-      this.attachTimeFilter(doc);
-      this.installResultStyles(doc);
-      this.startResultModulesWatcher(doc, customAnswers ? null : railHost, doc.getElementById("rso"));
-      return true;
-    } catch (error) {
-      console.warn("[myspace-assistant] Failed to apply Google Search adapter:", error);
-      this.restore();
+    // Recheck the plan immediately before writing: the page may have changed since the probe.
+    if (!target.isConnected || target.ownerDocument !== doc || (!customAnswers && !this.isValidAiOverview(target))) {
       return false;
     }
+    const key = this.evaluationKey(doc);
+    if (!customAnswers && interactionBlocksMove(doc, [target])) {
+      if (this.lifecycle.wait("ACTIVE_INTERACTION")) this.awaitInteractionEnd(doc);
+      else this.decline(key, "WAIT_EXPIRED", { status: "ineligible", reason: "destination-unsafe" });
+      return false;
+    }
+
+    const base = this.captureBaseState(doc, target);
+    this.lifecycle.beginApplying();
+    this.abortReason = "UNSAFE_MOVEMENT_BOUNDARY";
+    let applied: boolean;
+    try {
+      applied = customAnswers ? this.applyFallback(doc, customAnswers) : this.applyOverview(doc, target);
+    } catch {
+      this.fail("APPLY_EXCEPTION");
+      return false;
+    }
+    if (!applied) {
+      // A contract turned out not to hold: undo any writes and leave the page native.
+      const outcome = this.teardown();
+      if (outcome.status !== "complete") {
+        this.latch(this.abortReason, outcome);
+      } else {
+        this.lifecycle.plannedRestore();
+        this.decline(key, this.abortReason, { status: "ineligible", reason: "destination-unsafe" });
+      }
+      return false;
+    }
+
+    this.baseState = base;
+    const violation = this.structureViolation(doc, base) ?? this.geometryViolation(doc);
+    if (violation) {
+      this.fail(violation);
+      return false;
+    }
+    this.lifecycle.activate();
+    writeDocumentMarker(doc, "transformed");
+    this.startMonitoring(doc);
+    return true;
   }
 
+  /**
+   * Adds optional modules that arrived after the layout was applied. A module that does not
+   * qualify stays native; one that does joins the same transaction and is verified with it.
+   */
+  amend(doc: Document): void {
+    if (!this.transformed || this.lifecycle.state !== "active") return;
+    this.movePeopleAlsoAsk(doc);
+    this.moveRelatedSearches(doc);
+    this.attachTimeFilter(doc);
+    this.requestVerification?.();
+  }
+
+  private applyOverview(doc: Document, target: HTMLElement): boolean {
+    const customAnswers = null as HTMLElement[] | null;
+    this.moveRelatedSearches(doc);
+    // 1. Find main container (#rcnt) and center column (#center_col)
+    const centerCol = doc.getElementById("center_col") ?? target.closest("#center_col");
+    const rcnt =
+      doc.getElementById("rcnt") ??
+      centerCol?.parentElement ??
+      target.closest("#rcnt") ??
+      doc.body;
+
+    const win = doc.defaultView ?? (typeof window !== "undefined" ? window : null);
+    const computedDisplay =
+      win && typeof win.getComputedStyle === "function"
+        ? win.getComputedStyle(rcnt)?.display
+        : "";
+    const isGrid = computedDisplay === "grid";
+    const isFlex = computedDisplay === "flex" || computedDisplay === "inline-flex";
+
+    // Allow main results container to leverage available viewport width
+    if (rcnt && rcnt !== doc.body) {
+      this.ledger.setAttribute(rcnt, "data-myspace-managed", "true");
+      this.ledger.setStyle(rcnt, "width", "100%", "important");
+      this.ledger.setStyle(rcnt, "max-width", "100%", "important");
+      this.ledger.setStyle(rcnt, "box-sizing", "border-box", "important");
+    }
+
+    // 1. Determine if target (or an ancestor holding SafeSearch + AI Overview) is a direct child of rcnt
+    let aiUnit: HTMLElement = target;
+    let curr: HTMLElement | null = target;
+    while (curr && curr.parentElement && this.layoutParent(curr) !== rcnt && curr.parentElement !== doc.body) {
+      curr = curr.parentElement;
+    }
+    let mixedUnit: HTMLElement | null = null;
+    if (curr && (this.layoutParent(curr) === rcnt || curr.parentElement === doc.body)) {
+      if (curr !== centerCol && curr.id !== "rhs" && !curr.contains(centerCol)) {
+        if (this.containsOtherResults(curr, target)) mixedUnit = curr;
+        else {
+          aiUnit = curr;
+        }
+      }
+    }
+
+    const isDirectRcntChild =
+      !customAnswers &&
+      this.layoutParent(aiUnit) === rcnt &&
+      aiUnit !== centerCol &&
+      aiUnit.id !== "rhs";
+
+    // Hide conflicting right-side divs (Knowledge Panels, ads) in #rhs. Custom answers share the
+    // rail with them instead: a knowledge panel is itself a custom answer.
+    const existingRhs = doc.getElementById("rhs");
+    if (existingRhs && !customAnswers) {
+      const children = Array.from(existingRhs.children) as HTMLElement[];
+      for (const child of children) {
+        const imageModule = Array.from(child.querySelectorAll('h2, [role="heading"]')).some((heading) => /^images$/i.test((heading.textContent || "").trim()));
+        if (centerCol && imageModule && !child.contains(target) && !aiUnit.contains(child)) {
+          this.ledger.relocate(child, centerCol);
+          continue;
+        }
+        if (!child.classList.contains("myspace-ai-rail") &&
+          child !== target && !child.contains(target) && !aiUnit.contains(child)) {
+          this.ledger.hide(child);
+        }
+      }
+    }
+
+    const bodyBg =
+      win && typeof win.getComputedStyle === "function"
+        ? win.getComputedStyle(doc.body).backgroundColor
+        : "";
+    const isDark =
+      doc.documentElement.getAttribute("data-darkmode") === "true" ||
+      doc.body.getAttribute("data-darkmode") === "true" ||
+      bodyBg.includes("32, 33, 36") ||
+      bodyBg.includes("20, 21, 24") ||
+      (bodyBg === "" && Boolean(win?.matchMedia?.("(prefers-color-scheme: dark)")?.matches));
+    const dividerColor = isDark ? "#3c4043" : "#dadce0";
+
+    const targetHeight = (isDirectRcntChild ? aiUnit : target)?.offsetHeight ?? 360;
+    const sepHeight = Math.min(Math.max(targetHeight - 40, 240), 480);
+
+    // Relocate search suggestions ("These are results for...", "Search instead for...")
+    // that might be wrapped inside aiUnit, target, or as direct children of rcnt, so they
+    // strictly remain on the left side in #center_col.
+    const rcntDirectSuggestions = Array.from(rcnt.children).filter(
+      (child): child is HTMLElement =>
+        child !== centerCol &&
+        child !== (isDirectRcntChild ? aiUnit : target) &&
+        child.id !== "rhs" &&
+        this.isSearchSuggestion(child as HTMLElement),
+    );
+    const suggestionsToRelocate = [
+      ...rcntDirectSuggestions,
+      ...this.findSearchSuggestionElements(isDirectRcntChild ? aiUnit : target),
+    ];
+
+    if (centerCol && suggestionsToRelocate.length > 0) {
+      const insertionPoint: Node | null = centerCol.firstChild;
+      for (const suggestion of suggestionsToRelocate) {
+        this.ledger.setAttribute(suggestion, "data-myspace-managed", "true");
+        this.ledger.setStyle(suggestion, "width", "100%", "important");
+        this.ledger.setStyle(suggestion, "box-sizing", "border-box", "important");
+        this.ledger.setStyle(suggestion, "display", "block", "important");
+        this.ledger.setStyle(suggestion, "margin-bottom", "16px", "important");
+        this.ledger.relocate(suggestion, centerCol, insertionPoint);
+      }
+    }
+
+    if (isDirectRcntChild) {
+      // Case A: Modern Google Search (aiUnit is a direct child of #rcnt, e.g. .bzXtMb holding SafeSearch + AI Overview)
+      const paneRow = String(this.paneRow(rcnt, centerCol, aiUnit));
+      // Left Column: #center_col (Organic Search Results remain in primary position)
+      if (centerCol) {
+        this.ledger.setAttribute(centerCol, "data-myspace-managed", "true");
+        this.ledger.setStyle(centerCol, "display", "block", "important");
+        this.ledger.setStyle(centerCol, "visibility", "visible", "important");
+        this.ledger.setStyle(centerCol, "opacity", "1", "important");
+        this.ledger.setStyle(centerCol, "grid-column", "2 / span 12", "important");
+        this.ledger.setStyle(centerCol, "grid-row", paneRow, "important");
+        this.ledger.setStyle(centerCol, "align-self", "start", "important");
+        this.ledger.setStyle(centerCol, "float", "left", "important");
+        this.ledger.setStyle(centerCol, "width", isGrid ? "100%" : "652px", "important");
+        this.ledger.setStyle(centerCol, "max-width", "652px", "important");
+        if (isFlex) {
+          this.ledger.setStyle(centerCol, "flex", "0 0 652px", "important");
+        }
+        this.ledger.setStyle(centerCol, "padding-right", PANE_WHITESPACE_PADDING, "important");
+        this.ledger.setStyle(centerCol, "box-sizing", "border-box", "important");
+        this.ledger.setStyle(centerCol, "position", "relative", "important");
+        this.ledger.setStyle(centerCol, "clear", "none", "important");
+      }
+
+      // Right Column: aiUnit (AI Overview relocated to right rail)
+      this.ledger.setAttribute(aiUnit, "data-myspace-managed", "true");
+      this.ledger.setStyle(aiUnit, "display", "block", "important");
+      this.ledger.setStyle(aiUnit, "visibility", "visible", "important");
+      this.ledger.setStyle(aiUnit, "opacity", "1", "important");
+      this.ledger.setStyle(aiUnit, "grid-column", "14 / -1", "important");
+      this.ledger.setStyle(aiUnit, "grid-row", paneRow, "important");
+      this.ledger.setStyle(aiUnit, "align-self", "start", "important");
+      this.ledger.setStyle(aiUnit, "float", "left", "important");
+      this.ledger.setStyle(aiUnit, "margin-left", isGrid ? "0px" : "20px", "important");
+      if (isFlex) {
+        this.ledger.setStyle(aiUnit, "flex", "1 1 auto", "important");
+        this.ledger.setStyle(aiUnit, "min-width", "360px", "important");
+        this.ledger.setStyle(aiUnit, "width", "auto", "important");
+      } else if (isGrid) {
+        this.ledger.setStyle(aiUnit, "width", "100%", "important");
+      } else {
+        this.ledger.setStyle(aiUnit, "width", "calc(100% - 688px)", "important");
+        this.ledger.setStyle(aiUnit, "min-width", "360px", "important");
+      }
+      this.ledger.removeStyle(aiUnit, "max-width");
+      this.ledger.setStyle(aiUnit, "max-width", "none", "important");
+      this.ledger.setStyle(aiUnit, "border-left", "none", "important");
+      this.ledger.setStyle(aiUnit, 
+        "background-image",
+        `linear-gradient(to bottom, transparent, ${dividerColor} 8%, ${dividerColor} 92%, transparent)`,
+        "important"
+      );
+      this.ledger.setStyle(aiUnit, "background-repeat", "no-repeat", "important");
+      this.ledger.setStyle(aiUnit, "background-position", "0px 16px", "important");
+      this.ledger.setStyle(aiUnit, "background-size", `1px ${sepHeight}px`, "important");
+      this.ledger.setStyle(aiUnit, "padding-left", PANE_WHITESPACE_PADDING, "important");
+      this.ledger.setStyle(aiUnit, "padding-right", RIGHT_EDGE_WHITESPACE_PADDING, "important");
+      this.ledger.setStyle(aiUnit, "box-sizing", "border-box", "important");
+      this.ledger.setStyle(aiUnit, "position", "relative", "important");
+      this.ledger.setStyle(aiUnit, "clear", "none", "important");
+    } else {
+      // Case B: Fixture / Inside #center_col Layout
+      // AI Overview is inside centerCol. We relocate AI Overview to #rhs on the right and keep organic search results on the left.
+      let rhs = doc.getElementById("rhs");
+      if (!rhs) {
+        rhs = doc.createElement("div");
+        rhs.id = "rhs";
+        rhs.className = "myspace-ai-rail";
+        this.ledger.recordCreatedElement(rhs);
+        if (centerCol && centerCol.nextSibling) {
+          centerCol.parentElement?.insertBefore(rhs, centerCol.nextSibling);
+        } else if (rcnt) {
+          rcnt.appendChild(rhs);
+        }
+      }
+
+      // Relocate the AI Overview (or every custom answer block, keeping page order) to the top of #rhs
+      const railAnchor = rhs.firstChild;
+      for (const node of customAnswers ?? [target]) {
+        if (customAnswers && this.isPeopleAlsoAsk(node)) {
+          continue;
+        }
+        this.ledger.setAttribute(node, "data-myspace-managed", "true");
+        this.ledger.setStyle(node, "width", "100%", "important");
+        this.ledger.setStyle(node, "box-sizing", "border-box", "important");
+        this.ledger.relocate(node, rhs, railAnchor);
+      }
+      const paneRow = String(this.paneRow(rcnt, centerCol, rhs));
+
+      // Left Column: #center_col (organic search results)
+      if (centerCol) {
+        this.ledger.setAttribute(centerCol, "data-myspace-managed", "true");
+        this.ledger.setStyle(centerCol, "display", "block", "important");
+        this.ledger.setStyle(centerCol, "visibility", "visible", "important");
+        this.ledger.setStyle(centerCol, "opacity", "1", "important");
+        this.ledger.setStyle(centerCol, "grid-column", "2 / span 12", "important");
+        this.ledger.setStyle(centerCol, "grid-row", paneRow, "important");
+        this.ledger.setStyle(centerCol, "align-self", "start", "important");
+        this.ledger.setStyle(centerCol, "float", "left", "important");
+        this.ledger.setStyle(centerCol, "width", isGrid ? "100%" : "652px", "important");
+        this.ledger.setStyle(centerCol, "max-width", "652px", "important");
+        if (isFlex) {
+          this.ledger.setStyle(centerCol, "flex", "0 0 652px", "important");
+        }
+        this.ledger.setStyle(centerCol, "padding-right", PANE_WHITESPACE_PADDING, "important");
+        this.ledger.setStyle(centerCol, "box-sizing", "border-box", "important");
+      }
+
+      // Right Column: #rhs (containing the AI Overview)
+      this.ledger.setAttribute(rhs, "data-myspace-managed", "true");
+      this.ledger.setStyle(rhs, "display", "block", "important");
+      this.ledger.setStyle(rhs, "visibility", "visible", "important");
+      this.ledger.setStyle(rhs, "opacity", "1", "important");
+      this.ledger.setStyle(rhs, "grid-column", "14 / -1", "important");
+      this.ledger.setStyle(rhs, "grid-row", paneRow);
+      this.ledger.setStyle(rhs, "align-self", "start");
+      this.ledger.setStyle(rhs, "float", "left");
+      this.ledger.setStyle(rhs, "margin-left", isGrid ? "0px" : "36px");
+      if (isFlex) {
+        this.ledger.setStyle(rhs, "flex", "1 1 auto", "important");
+        this.ledger.setStyle(rhs, "min-width", "360px", "important");
+        this.ledger.setStyle(rhs, "width", "auto", "important");
+      } else if (isGrid) {
+        this.ledger.setStyle(rhs, "width", "100%", "important");
+      } else {
+        this.ledger.setStyle(rhs, "width", "calc(100% - 688px)", "important");
+        this.ledger.setStyle(rhs, "min-width", "360px", "important");
+      }
+      this.ledger.removeStyle(rhs, "max-width");
+      this.ledger.setStyle(rhs, "max-width", "none", "important");
+      this.ledger.setStyle(rhs, "border-left", "none", "important");
+      this.ledger.setStyle(rhs, 
+        "background-image",
+        `linear-gradient(to bottom, transparent, ${dividerColor} 8%, ${dividerColor} 92%, transparent)`,
+        "important"
+      );
+      this.ledger.setStyle(rhs, "background-repeat", "no-repeat", "important");
+      this.ledger.setStyle(rhs, "background-position", "0px 16px", "important");
+      this.ledger.setStyle(rhs, "background-size", `1px ${sepHeight}px`, "important");
+      this.ledger.setStyle(rhs, "padding-left", PANE_WHITESPACE_PADDING, "important");
+      this.ledger.setStyle(rhs, "padding-right", RIGHT_EDGE_WHITESPACE_PADDING, "important");
+      this.ledger.setStyle(rhs, "box-sizing", "border-box", "important");
+      this.ledger.setStyle(rhs, "position", "relative");
+      this.ledger.setStyle(rhs, "clear", "none");
+    }
+
+    // Restrict internal sub-grid widths so that Google's 20-column grid does not overflow horizontally.
+    const railHost = isDirectRcntChild ? aiUnit : (doc.getElementById("rhs") ?? target);
+    if (mixedUnit && centerCol && !mixedUnit.contains(centerCol)) {
+      // Keep independent native modules with results, not inside the relocated AI pane.
+      this.ledger.setStyle(mixedUnit, "width", "100%", "important");
+      this.ledger.setStyle(mixedUnit, "max-width", "100%", "important");
+      const before = Boolean(mixedUnit.compareDocumentPosition(centerCol) & 4);
+      this.ledger.relocate(mixedUnit, centerCol, before ? centerCol.firstChild : null);
+    }
+    const overviewOnLeft = !customAnswers && this.aiOverviewSide === "left" && centerCol;
+    if (overviewOnLeft) {
+      this.placeOverviewOnLeft(rcnt, centerCol, railHost, isGrid, isFlex);
+    }
+    if (isFlex && centerCol) {
+      this.ledger.setStyle(centerCol, "order", overviewOnLeft ? "1" : "0", "important");
+      this.ledger.setStyle(railHost, "order", overviewOnLeft ? "0" : "1", "important");
+    }
+    this.movePeopleAlsoAsk(doc);
+    const wideSubs = railHost.querySelectorAll<HTMLElement>(".Kevs9, .SePcAf, .YNk70c, .SLPe5b");
+    for (const sub of Array.from(wideSubs)) {
+      this.ledger.setAttribute(sub, "data-myspace-managed", "true");
+      this.ledger.setStyle(sub, "max-width", "100%", "important");
+      this.ledger.setStyle(sub, "box-sizing", "border-box", "important");
+      if (sub.classList.contains("YNk70c")) {
+        this.ledger.setStyle(sub, "display", "block", "important");
+      }
+    }
+
+    // Allow follow-up containers ("Ask anything") to expand across the full width of the card
+    const followUpBars = railHost.querySelectorAll<HTMLElement>(".lACQkd, .lACQkd > div");
+    for (const bar of Array.from(followUpBars)) {
+      this.ledger.setAttribute(bar, "data-myspace-managed", "true");
+      this.ledger.setStyle(bar, "max-width", "100%", "important");
+    }
+
+    this.mode = customAnswers ? "custom-answers" : "ai-overview";
+
+    // Center the two panes, moving Google's header with them
+    if (isGrid && centerCol && this.layoutParent(centerCol) === rcnt && this.layoutParent(railHost) === rcnt && win) {
+      this.stopCentering();
+      const recenter = () => this.centerLayout(
+        doc, rcnt, overviewOnLeft ? railHost : centerCol, overviewOnLeft ? centerCol : railHost,
+      );
+      recenter();
+      win.addEventListener("resize", recenter, { passive: true });
+      this.detachRecenterListener = () => win.removeEventListener("resize", recenter);
+    }
+
+    // Never leave an empty column while reporting a successful AI layout.
+    if (!this.isValidAiOverview(target)) {
+      this.abortReason = "UNSAFE_MOVEMENT_BOUNDARY";
+      return false;
+    }
+    this.transformed = true;
+    this.currentTarget = target;
+    this.panes = centerCol ? { results: centerCol as HTMLElement, overview: railHost } : null;
+    this.attachTimeFilter(doc);
+    this.installResultStyles(doc);
+    this.startResultModulesWatcher(doc, railHost, doc.getElementById("rso"));
+    return true;
+  }
+
+  /** A planned restore: no safety failure, so the document may be evaluated again. */
   restore(): void {
+    const hadWrites = this.transformed || this.ledger.isActive();
+    const outcome = this.teardown();
+    if (this.lifecycle.terminal) return;
+    if (outcome.status !== "complete") {
+      // Even a planned restore that could not put everything back is a safety failure.
+      this.latch(outcome.status === "operation-failure" ? "RESTORE_OPERATION_FAILURE" : "RESTORE_OWNERSHIP_CONFLICT", outcome);
+      return;
+    }
+    this.lifecycle.plannedRestore();
+    this.lastDecline = null;
+    if (hadWrites && this.doc) writeDocumentMarker(this.doc, "restored");
+  }
+
+  /** Stops all scheduled work and runs every inverse operation whose ownership is established. */
+  private teardown(): RestoreOutcome {
+    this.stopMonitoring?.();
+    this.detachInteractionWait?.();
     this.resultModulesObserver?.disconnect();
     this.resultModulesObserver = null;
     this.questionEdgePanel?.close();
@@ -595,18 +692,272 @@ export class GoogleSearchAdapter implements SiteAdapter {
     this.detachTimeFilterListener?.();
     this.detachTimeFilterListener = null;
     this.timeFilterHost = null;
-    if (!this.transformed && !this.ledger.isActive()) {
-      return;
-    }
-
-    this.restoreContent();
+    const outcome = this.restoreContent();
     this.transformed = false;
     this.currentTarget = null;
     this.mode = null;
-    this.questionEdgePanel = null;
-    if (typeof document !== "undefined") {
-      document.documentElement.dataset.myspaceAdapterState = "restored";
+    this.panes = null;
+    this.baseState = null;
+    return outcome;
+  }
+
+  /** A safety failure after writes: restore, then disable the adapter for this document. */
+  private fail(reason: SafetyReason): void {
+    this.latch(reason, this.teardown());
+  }
+
+  private latch(reason: SafetyReason, outcome: RestoreOutcome): void {
+    if (this.lifecycle.terminal) return;
+    const state = this.lifecycle.fail(reason, outcome.status === "complete");
+    if (this.doc) writeDocumentMarker(this.doc, state);
+    // One summarized, content-free diagnostic per document.
+    console.warn(
+      `[AltView] Google layout ${state} for this page: ${reason} ` +
+      `(adapter v${this.version}, generation ${this.lifecycle.generation}, restore ${outcome.status}).`,
+    );
+    this.invalidate?.();
+  }
+
+  private decline(key: string, reason: SafetyReason, result: AdapterProbeResult): AdapterProbeResult {
+    this.lifecycle.decline(reason, key);
+    this.lastDecline = result;
+    return result;
+  }
+
+  private waitOrDecline(key: string, reason: SafetyReason, result: AdapterProbeResult): AdapterProbeResult {
+    return this.lifecycle.wait(reason) ? result : this.decline(key, "WAIT_EXPIRED", result);
+  }
+
+  /** Tracks the document: inherits a terminal state left behind, and notices navigation. */
+  private enterDocument(doc: Document): void {
+    const href = doc.location?.href ?? "";
+    if (this.doc !== doc) {
+      this.doc = doc;
+      this.lastHref = href;
+      if (!this.transformed && !this.ledger.isActive()) {
+        const inherited = inheritedTerminalState(doc);
+        if (inherited) this.lifecycle.fail("ORPHANED_STATE", inherited === "disabled");
+      }
+    } else if (href !== this.lastHref) {
+      this.lastHref = href;
+      this.lastDecline = null;
+      this.lifecycle.navigated();
     }
+  }
+
+  /** Inputs that justify evaluating a declined page again. */
+  private evaluationKey(doc: Document): string {
+    const roots = ["rcnt", "center_col", "search", "rso"].map((id) => {
+      const root = doc.getElementById(id);
+      if (!root) return 0;
+      let identity = rootIdentities.get(root);
+      if (!identity) {
+        identity = nextRootIdentity++;
+        rootIdentities.set(root, identity);
+      }
+      return identity;
+    });
+    return [doc.location?.href ?? "", doc.defaultView?.innerWidth ?? 0, doc.documentElement.dir, ...roots].join("|");
+  }
+
+  private unsupportedSurface(doc: Document): AdapterProbeResult | null {
+    const win = doc.defaultView;
+    if (doc.documentElement.dir === "rtl" || win?.getComputedStyle(doc.documentElement).direction === "rtl" ||
+      (win && win.innerWidth > 0 && win.innerWidth < 1000)) {
+      return { status: "ineligible", reason: "destination-unsafe" };
+    }
+    // The page may have moved into AI Mode through same-document navigation.
+    const activeTab = doc.querySelector(
+      '[role="tab"][aria-selected="true"], [role="link"][aria-current="page"], .n6jPcf, .q3y1kd',
+    );
+    if (activeTab && /ai\s+mode/i.test(activeTab.textContent || "")) {
+      return { status: "ineligible", reason: "route-mismatch" };
+    }
+    return null;
+  }
+
+  /** Whether the applied plan is still the one a fresh evaluation would choose. */
+  private planStillHolds(doc: Document): boolean {
+    const target = this.currentTarget;
+    if (!target || !doc.contains(target)) return false;
+    if (this.mode === "ai-overview") {
+      const width = doc.defaultView?.innerWidth ?? 0;
+      return this.isValidAiOverview(target) && !(width > 0 && width < TWO_COLUMN_MIN_VIEWPORT);
+    }
+    // An AI Overview that streams in after custom answers were placed takes over the layout.
+    if (this.findAiOverviewContainers(doc).length > 0) return false;
+    if (this.relatedPlacement === "right-when-available" && !this.auxiliaryHost && this.canUseAuxiliaryColumn(doc) &&
+      this.findRelatedSearchBlocks(doc).length > 0) return false;
+    return !(this.auxiliaryHost && !this.canUseAuxiliaryColumn(doc));
+  }
+
+  private awaitInteractionEnd(doc: Document): void {
+    if (this.detachInteractionWait) return;
+    const wake = () => {
+      this.detachInteractionWait?.();
+      this.invalidate?.();
+    };
+    doc.addEventListener("focusout", wake, true);
+    doc.addEventListener("compositionend", wake, true);
+    doc.addEventListener("selectionchange", wake);
+    this.detachInteractionWait = () => {
+      doc.removeEventListener("focusout", wake, true);
+      doc.removeEventListener("compositionend", wake, true);
+      doc.removeEventListener("selectionchange", wake);
+      this.detachInteractionWait = null;
+    };
+  }
+
+  private captureBaseState(doc: Document, target: HTMLElement): BaseState {
+    const root = doc.documentElement;
+    const clips = new Map<Element, ClipObservation>();
+    if (root.clientWidth > 0) {
+      const centerCol = doc.getElementById("center_col");
+      const measured: Element[] = centerCol ? [centerCol] : [];
+      for (let node: Element | null = target; node && node !== doc.body; node = node.parentElement) measured.push(node);
+      for (const node of measured) clips.set(node, { scrollWidth: node.scrollWidth, clientWidth: node.clientWidth });
+    }
+    const results = doc.getElementById("rso");
+    const fields = new Map<HTMLInputElement | HTMLTextAreaElement, string>();
+    for (const field of Array.from(doc.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
+      'textarea, input:not([type="hidden"])',
+    )).slice(0, 64)) {
+      fields.set(field, field.value);
+    }
+    return {
+      horizontalOverflow: root.scrollWidth - root.clientWidth,
+      clips,
+      results,
+      resultChildren: results ? Array.from(results.children) : [],
+      active: doc.activeElement,
+      fields,
+    };
+  }
+
+  /** Content and structure the transaction promised to preserve. */
+  private structureViolation(doc: Document, base: BaseState): SafetyReason | null {
+    const results = base.results;
+    if (results?.isConnected) {
+      const stayed = base.resultChildren.filter((child) => child.parentElement === results);
+      const order = Array.from(results.children).filter((child) => stayed.includes(child));
+      if (stayed.some((child, index) => order[index] !== child)) return "POST_APPLY_STRUCTURE";
+      // A result that left the list must be a relocation the ledger can undo.
+      if (base.resultChildren.some((child) => child.parentElement !== results && !this.ledger.holds(child))) {
+        return "POST_APPLY_STRUCTURE";
+      }
+    }
+    for (const [field, value] of base.fields) {
+      if (!field.isConnected || field.value !== value) return "POST_APPLY_STRUCTURE";
+    }
+    const active = base.active;
+    if (active && active !== doc.body && active.isConnected && doc.activeElement !== active) {
+      return "POST_APPLY_STRUCTURE";
+    }
+    return null;
+  }
+
+  /** The first definite geometry violation the transaction introduced, if any. */
+  private geometryViolation(doc: Document): SafetyReason | null {
+    const root = doc.documentElement;
+    const win = doc.defaultView;
+    const base = this.baseState;
+    // Without a rendered viewport nothing is visible, so nothing can overlap or clip.
+    if (!win || !base || root.clientWidth <= 0) return null;
+
+    const paneElements = this.panes
+      ? [this.panes.results, this.panes.overview].filter((pane) => pane.isConnected)
+      : [];
+    const clipped = paneElements.filter((pane) => win.getComputedStyle(pane).overflowX !== "visible");
+    const toolbar = googleToolbarBoxes(doc);
+    const shared = {
+      viewportWidth: root.clientWidth,
+      results: this.panes?.results.isConnected ? toBox(this.panes.results.getBoundingClientRect()) : null,
+      overview: this.panes?.overview.isConnected ? toBox(this.panes.overview.getBoundingClientRect()) : null,
+      controls: toolbar.control ? [toBox(toolbar.control)] : [],
+      navigation: toolbar.navigation.map(toBox),
+    };
+    const before: GeometryObservation = {
+      ...shared,
+      horizontalOverflow: base.horizontalOverflow,
+      clips: clipped.map((pane) => base.clips.get(pane) ?? { scrollWidth: 0, clientWidth: 0 }),
+    };
+    const after: GeometryObservation = {
+      ...shared,
+      horizontalOverflow: root.scrollWidth - root.clientWidth,
+      clips: clipped.map((pane) => ({ scrollWidth: pane.scrollWidth, clientWidth: pane.clientWidth })),
+    };
+    return checkGeometry(before, after);
+  }
+
+  /**
+   * Keeps the target state verified while the layout is active. Work is coalesced into one
+   * pass per animation frame with a minimum interval, and every callback checks its generation.
+   */
+  private startMonitoring(doc: Document): void {
+    this.stopMonitoring?.();
+    const win = doc.defaultView;
+    const generation = this.lifecycle.generation;
+    const timers = new Set<ReturnType<typeof setTimeout>>();
+    let frame: number | null = null;
+    let pending = false;
+    let lastPass = 0;
+    const current = () => generation === this.lifecycle.generation && this.transformed;
+
+    const pass = () => {
+      frame = null;
+      pending = false;
+      // Geometry decisions are suspended while the document is hidden.
+      if (!current() || doc.hidden) return;
+      lastPass = Date.now();
+      // Leaving the supported surface, or losing the target, is a planned restore: ask for a cycle.
+      if (this.unsupportedSurface(doc) || !this.planStillHolds(doc)) {
+        this.invalidate?.();
+        return;
+      }
+      const violation = this.geometryViolation(doc);
+      if (violation) this.fail(violation);
+    };
+    const request = () => {
+      if (pending || !current()) return;
+      pending = true;
+      const later = (callback: () => void, delay: number) => {
+        const timer = setTimeout(() => {
+          timers.delete(timer);
+          callback();
+        }, delay);
+        timers.add(timer);
+      };
+      later(() => {
+        if (typeof win?.requestAnimationFrame === "function") frame = win.requestAnimationFrame(pass);
+        else pass();
+      }, Math.max(0, VERIFY_MIN_INTERVAL_MS - (Date.now() - lastPass)));
+    };
+
+    for (const delay of VERIFY_SETTLE_DELAYS_MS) {
+      const timer = setTimeout(() => {
+        timers.delete(timer);
+        request();
+      }, delay);
+      timers.add(timer);
+    }
+    win?.addEventListener("resize", request, { passive: true });
+    doc.addEventListener("visibilitychange", request);
+    const observer = typeof win?.ResizeObserver === "function" ? new win.ResizeObserver(request) : null;
+    if (this.panes) {
+      observer?.observe(this.panes.results);
+      observer?.observe(this.panes.overview);
+    }
+    this.requestVerification = request;
+    this.stopMonitoring = () => {
+      for (const timer of timers) clearTimeout(timer);
+      timers.clear();
+      if (frame !== null) win?.cancelAnimationFrame?.(frame);
+      win?.removeEventListener("resize", request);
+      doc.removeEventListener("visibilitychange", request);
+      observer?.disconnect();
+      this.requestVerification = null;
+      this.stopMonitoring = null;
+    };
   }
 
   isTransformed(): boolean {
@@ -615,7 +966,10 @@ export class GoogleSearchAdapter implements SiteAdapter {
 
   private applyFallback(doc: Document, modules: HTMLElement[]): boolean {
     const right = this.relatedPlacement === "right-when-available" ? modules.filter((node) => this.isRelatedSearches(node)) : [];
-    if (right.length && !this.canUseAuxiliaryColumn(doc)) return false;
+    if (right.length && !this.canUseAuxiliaryColumn(doc)) {
+      this.abortReason = "INSUFFICIENT_LAYOUT_SPACE";
+      return false;
+    }
     this.movePeopleAlsoAsk(doc);
     this.moveRelatedSearches(doc);
     if (right.length) {
@@ -646,6 +1000,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
         aside.style.width = `${Math.max(0, Math.min(480, (win?.innerWidth ?? 1440) - left - 24))}px`;
       };
       position();
+      if (column) this.panes = { results: column, overview: aside };
       win?.addEventListener("resize", position, { passive: true });
       win?.addEventListener("scroll", position, { passive: true });
       const observer = typeof win?.ResizeObserver === "function" ? new win.ResizeObserver(position) : null;
@@ -662,7 +1017,6 @@ export class GoogleSearchAdapter implements SiteAdapter {
     this.transformed = true;
     this.currentTarget = modules[0]!;
     this.mode = "custom-answers";
-    doc.documentElement.dataset.myspaceAdapterState = "transformed";
     return true;
   }
 
@@ -900,6 +1254,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
     }
     if (!results || !this.shouldExtractVideos(doc)) return;
     for (const block of this.findVideoBlocks(results)) {
+      if (interactionBlocksMove(doc, [block])) continue;
       this.videoModules.add(block);
       this.ledger.relocate(block, this.getVideoPanel(doc).panel);
     }
@@ -995,6 +1350,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
     this.resultModulesObserver?.disconnect();
     const refresh = () => {
       this.refreshResultModules(doc, overview, results);
+      this.requestVerification?.();
       for (const panel of [this.videoEdgePanel, this.questionEdgePanel, this.relatedEdgePanel]) {
         if (panel) this.resultModulesObserver?.observe(panel.panel, {
           childList: true, subtree: true, attributes: true, attributeFilter: ["style", "class"],
@@ -1582,6 +1938,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
   private moveRelatedSearches(doc: Document): void {
     if (this.relatedPlacement !== "edge" || !canPlaceGoogleToolbar(doc)) return;
     for (const block of this.findRelatedSearchBlocks(doc)) {
+      if (interactionBlocksMove(doc, [block])) continue;
       this.relatedModules.add(block);
       if (!this.relatedEdgePanel) {
         this.relatedEdgePanel = new GoogleEdgePanel(doc, "myspace-google-related", "Related searches", "Related searches", 30);
@@ -1595,6 +1952,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
     if (this.questionsPlacement === "results") return;
     for (const block of this.findQuestionBlocks(doc)) {
       // Move the native module so question handlers survive; the ledger restores its exact position.
+      if (interactionBlocksMove(doc, [block])) continue;
       this.questionModules.add(block);
       this.ledger.setStyle(block, "width", "100%", "important");
       this.ledger.setStyle(block, "max-width", "100%", "important");

@@ -353,5 +353,16 @@ export interface SiteAdapter {
   apply(doc: Document, probeResult: AdapterProbeResult): boolean;
   restore(): void;
   isTransformed(): boolean;
+  /** Adds optional modules that arrived after the layout was applied. */
+  amend?(doc: Document): void;
+  /** Lets the adapter ask the runtime for another cycle. */
+  setInvalidationHandler?(handler: (() => void) | null): void;
+  safetyStatus?(): AdapterSafetyStatus;
+}
+
+/** The adapter's lifecycle state for the current document and its stable reason code. */
+export interface AdapterSafetyStatus {
+  state: string;
+  reason: string | null;
 }
 

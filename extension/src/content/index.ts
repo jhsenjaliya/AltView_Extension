@@ -49,6 +49,7 @@ import type {
   UserPreferences,
   ViewportSnapshot,
   WhitespaceCandidate,
+  SiteAdapter,
 } from "../shared/types";
 
 declare const __MYSPACE_ACCEPTANCE__: boolean;
@@ -416,6 +417,7 @@ export class ContentRuntime {
   );
   private readonly observers = new DetectionObservers(() => this.requestRunCycle());
   private readonly adapterRegistry = new SiteAdapterRegistry();
+  private reportedAdapterSafety = "";
   private started = false;
   private warmupTimers: number[] = [];
   private cycleTimer: number | null = null;
@@ -942,6 +944,27 @@ export class ContentRuntime {
       });
   }
 
+  /** Tells the background script when an adapter latched, so the tab's icon can say so. */
+  private reportAdapterSafety(adapter: SiteAdapter): void {
+    const status = adapter.safetyStatus?.();
+    if (!status) return;
+    const terminal = status.state === "disabled" || status.state === "restoration-incomplete";
+    const signature = terminal ? `${status.state}:${status.reason ?? ""}` : "";
+    if (signature === this.reportedAdapterSafety) return;
+    this.reportedAdapterSafety = signature;
+    if (!terminal || typeof chrome === "undefined" || !chrome.runtime?.sendMessage) return;
+    try {
+      // State name and reason code only: no page content leaves the tab.
+      void Promise.resolve(chrome.runtime.sendMessage({
+        type: "MYSPACE_ASSIST_ADAPTER_SAFETY",
+        state: status.state,
+        reason: status.reason,
+      })).catch(() => {});
+    } catch {
+      // The extension context can be invalidated while the page is still open.
+    }
+  }
+
   private requestRunCycle(immediate = false): void {
     if (!this.started || this.destroyed || !this.prefs) {
       return;
@@ -1105,27 +1128,31 @@ export class ContentRuntime {
         );
         if (isEnabled) {
           matchingAdapter.configure?.(this.prefs);
+          matchingAdapter.setInvalidationHandler?.(() => this.requestRunCycle());
           this.adapterRegistry.setActiveAdapter(matchingAdapter);
 
-          const probe = matchingAdapter.probe(document);
+          let probe = matchingAdapter.probe(document);
+          if (probe.status !== "eligible" && matchingAdapter.isTransformed()) {
+            // A planned restore. When the applied plan stopped holding, evaluate once more now
+            // so a new plan replaces it without a native frame in between.
+            this.adapterRegistry.restoreActive();
+            this.adapterRegistry.setActiveAdapter(matchingAdapter);
+            if (probe.reason === "target-invalidated") {
+              probe = matchingAdapter.probe(document);
+            }
+          }
           if (probe.status === "eligible") {
-            if (!matchingAdapter.isTransformed()) {
-              const applied = matchingAdapter.apply(document, probe);
-              if (applied) {
-                this.stablePlacements = [];
-                this.renderHidden("SUCCESS");
-                return;
-              }
-            } else {
+            if (matchingAdapter.isTransformed()) {
+              matchingAdapter.amend?.(document);
+            }
+            if (matchingAdapter.isTransformed() || matchingAdapter.apply(document, probe)) {
+              this.reportAdapterSafety(matchingAdapter);
               this.stablePlacements = [];
               this.renderHidden("SUCCESS");
               return;
             }
-          } else {
-            if (matchingAdapter.isTransformed()) {
-              this.adapterRegistry.restoreActive();
-            }
           }
+          this.reportAdapterSafety(matchingAdapter);
         } else {
           this.adapterRegistry.restoreActive();
         }

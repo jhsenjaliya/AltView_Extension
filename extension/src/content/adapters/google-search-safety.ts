@@ -278,7 +278,8 @@ export interface LifecycleLimits {
 }
 
 // AI Overviews can take several seconds to start streaming; the previous watcher allowed 20s.
-export const LIFECYCLE_LIMITS: LifecycleLimits = { waitMs: 20_000, evaluations: 240, replans: 3 };
+// Google can replace the answer node several times while it streams, and each replacement is a re-plan.
+export const LIFECYCLE_LIMITS: LifecycleLimits = { waitMs: 20_000, evaluations: 240, replans: 8 };
 
 const TRANSITIONS: Record<LifecycleState, readonly LifecycleState[]> = {
   idle: ["waiting", "applying", "declined", "disabled", "restoration-incomplete"],
@@ -383,10 +384,15 @@ export class SafetyLifecycle {
     this.move("idle", null);
   }
 
-  /** Counts a re-plan caused by a late answer; returns false once the limit is reached. */
+  /** Counts a re-plan after the applied plan stopped holding; false once the limit is passed. */
   countReplan(): boolean {
     this.replanCount += 1;
     return this.replanCount <= this.limits.replans;
+  }
+
+  /** Whether this search has used up its re-plans. */
+  get replansExhausted(): boolean {
+    return this.replanCount > this.limits.replans;
   }
 
   /** A same-document navigation starts a new search: waiting restarts, the latch does not. */
@@ -394,6 +400,7 @@ export class SafetyLifecycle {
     if (this.terminal) return;
     this.waitingSince = null;
     this.declineKey = null;
+    this.replanCount = 0;
     if (this.current === "declined" || this.current === "waiting") this.move("idle", null);
   }
 
@@ -429,6 +436,5 @@ export function writeDocumentMarker(doc: Document, marker: DocumentMarker): void
 export function inheritedTerminalState(doc: Document): TerminalState | null {
   const marker = readDocumentMarker(doc);
   if (marker === "disabled" || marker === "restoration-incomplete") return marker;
-  if (marker === "transformed" || doc.querySelector("[data-myspace-managed]")) return "restoration-incomplete";
-  return null;
+  return doc.querySelector("[data-myspace-managed]") ? "restoration-incomplete" : null;
 }

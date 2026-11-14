@@ -87,7 +87,11 @@ describe("conservative Google module placement", () => {
     document.body.innerHTML = page(questions);
     expect(adapter.apply(document, adapter.probe(document))).toBe(true);
     document.getElementById("center_col")!.insertAdjacentHTML("afterbegin", '<div id="Odp5De"><h2>AI Overview</h2><p>Usable answer</p></div>');
-    const probe = adapter.probe(document);
+    const probe = (() => {
+      expect(adapter.probe(document)).toMatchObject({ status: "ineligible", reason: "target-invalidated" });
+      adapter.restore();
+      return adapter.probe(document);
+    })();
     expect(probe.targets).toBeUndefined();
     expect(probe.target?.id).toBe("Odp5De");
     expect(adapter.apply(document, probe)).toBe(true);

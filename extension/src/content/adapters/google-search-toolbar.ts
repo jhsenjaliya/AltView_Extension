@@ -22,10 +22,17 @@ function toolbarLayout(doc: Document) {
   const bounds = items.map((item) => item.getBoundingClientRect()).filter((rect) => rect.width > 0 && rect.height > 0);
   // Native wrappers may have zero height while their positioned tabs are visible.
   const row = bounds[0] ?? rows.map((node) => node.getBoundingClientRect()).find((rect) => rect.width > 0 && rect.height > 0);
-  if (!row) return { rows, middle: undefined, available: 0 };
+  if (!row) return { rows, middle: undefined, available: 0, bounds };
   const middle = row.top + row.height / 2;
   const right = Math.max(0, ...bounds.filter((rect) => Math.abs(rect.top + rect.height / 2 - middle) < Math.max(8, row.height / 2)).map((rect) => rect.right));
-  return { rows, middle, available: Math.max(0, (doc.defaultView?.innerWidth ?? 1024) - 24 - (right ? right + 16 : 24)) };
+  return { rows, middle, available: Math.max(0, (doc.defaultView?.innerWidth ?? 1024) - 24 - (right ? right + 16 : 24)), bounds };
+}
+
+/** The rendered toolbar and the native navigation targets it must not cover. */
+export function googleToolbarBoxes(doc: Document): { control: DOMRect | null; navigation: DOMRect[] } {
+  const toolbar = toolbars.get(doc);
+  if (!toolbar || toolbar.element.style.visibility !== "visible") return { control: null, navigation: [] };
+  return { control: toolbar.element.getBoundingClientRect(), navigation: toolbarLayout(doc).bounds };
 }
 
 export function canPlaceGoogleToolbar(doc: Document): boolean {

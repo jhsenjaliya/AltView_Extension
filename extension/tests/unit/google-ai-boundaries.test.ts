@@ -98,7 +98,10 @@ describe("tie query AI boundaries and native fallback", () => {
     expect(aside.style.width).toBe("480px");
     expect(center.getAttribute("style")).toBe("width:652px");
     columnWidth = 1200;
-    expect(adapter.probe(document).status).toBe("ineligible");
+    expect(adapter.probe(document)).toMatchObject({ status: "ineligible", reason: "target-invalidated" });
+    // Probing is read-only: the runtime answers an invalidated plan with a planned restore.
+    expect(document.getElementById("myspace-google-fallback")).not.toBeNull();
+    adapter.restore();
     expect(document.querySelector("#rso > #tie-related")).not.toBeNull();
     expect(document.getElementById("myspace-google-fallback")).toBeNull();
   });
