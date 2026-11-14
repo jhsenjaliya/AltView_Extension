@@ -15,7 +15,7 @@ export interface RestoreOutcome {
   conflicts: number;
   /** Inverse operations that threw. */
   failures: number;
-  /** Adapter-created containers kept because they still hold native content. */
+  /** Adapter-created containers kept because native content inside them could not be moved home. */
   retained: HTMLElement[];
 }
 
@@ -238,7 +238,13 @@ export class TransactionLedger {
     // 1. Relocated nodes, latest first, so earlier anchors are back in place when needed.
     while (this.relocations.length > 0) {
       const record = this.relocations.pop()!;
-      attempt(() => this.restorePlacement(record, stranded));
+      try {
+        if (!this.restorePlacement(record)) conflicts += 1;
+      } catch {
+        failures += 1;
+        // The node could not go home; whatever holds it must not be thrown away.
+        if (record.node.parentNode === record.managedParent) stranded.push(record.node);
+      }
     }
 
     // 2. Owned style properties.
@@ -260,7 +266,7 @@ export class TransactionLedger {
       });
     }
 
-    // 4. Created elements, unless one still holds native content that could not go home.
+    // 4. Created elements, unless one still holds native content whose move home failed.
     const retained: HTMLElement[] = [];
     while (this.createdElements.length > 0) {
       const element = this.createdElements.pop()!;
@@ -278,18 +284,16 @@ export class TransactionLedger {
     return { status, conflicts, failures, retained };
   }
 
-  private restorePlacement(record: RelocationRecord, stranded: Node[]): boolean {
+  private restorePlacement(record: RelocationRecord): boolean {
     const { node, originalParent, originalNext, originalPrevious, managedParent } = record;
     if (node.parentNode === originalParent && node.nextSibling === originalNext) return true;
     if (node.parentNode !== managedParent) {
       // The site detached the node (nothing to bring back) or moved it somewhere of its own.
       return !node.isConnected;
     }
-    if (!originalParent.isConnected) {
-      // The native destination is gone: keep the content where it is rather than lose it.
-      if (node.isConnected) stranded.push(node);
-      return !node.isConnected;
-    }
+    // The node goes back to its own parent even when the site has detached that parent: that is
+    // the exact inverse, and the node then shares the fate the site chose for its subtree. The
+    // detached parent itself is never reattached.
     if (originalNext === null) {
       moveNode(node, originalParent, null);
       return true;

@@ -318,10 +318,19 @@ test("restructures Google Search: moves AI Overview to right rail and keeps sear
   await expect(kp).toBeHidden();
   await expect(ad).toBeHidden();
 
-  // 4. Verify native "Show more" was triggered and expanded content is visible
+  // 4. The adapter never clicks Google's "Show more": the answer stays collapsed until the user
+  //    expands it, and the native control still works after relocation.
   const expandedContent = page.locator("#expanded-details");
+  const showMore = page.locator("#rhs #show-more-button");
+  await page.waitForTimeout(1500);
+  await expect(showMore).toHaveAttribute("aria-expanded", "false");
+  await expect(expandedContent).not.toHaveClass(/is-open/);
+  await showMore.click();
   await expect(expandedContent).toHaveClass(/is-open/);
   await expect(expandedContent).toBeVisible();
+  await expect
+    .poll(async () => page.evaluate(() => document.documentElement.dataset.myspaceAdapterState))
+    .toBe("transformed");
 
   // 5. Source cards remain in the native DOM but the separate source list is hidden
   const sourceCards = aiOverviewInRhs.locator(".source-card");
@@ -375,10 +384,16 @@ test("restructures Google Search on production DOM layout for 'how do solar pane
   await expect(kp).toBeHidden();
   await expect(ad).toBeHidden();
 
-  // 4. Verify production toggle was clicked and expanded content is visible
+  // 4. The production toggle is left for the user; clicking it expands the answer natively
   const expandedContent = page.locator("#solar-more-details");
+  await page.waitForTimeout(1500);
+  await expect(expandedContent).not.toHaveClass(/is-open/);
+  await page.locator("#rhs #solar-show-more").click();
   await expect(expandedContent).toHaveClass(/is-open/);
   await expect(expandedContent).toBeVisible();
+  await expect
+    .poll(async () => page.evaluate(() => document.documentElement.dataset.myspaceAdapterState))
+    .toBe("transformed");
 
   // Verify three-dot options menu was strictly ignored and popup is not open
   const exportPopup = page.locator("#export-popup");
@@ -549,7 +564,7 @@ test("dynamically activates Google adapter without reload when storage changes f
   await configPage.close();
 });
 
-test("tolerates streaming text growth without premature exit and clicks live expand button when attached", async ({ page }) => {
+test("tolerates streaming text growth and leaves a late expand button for the user", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(`${FIXTURE_ROOT}/google-search-standard-no-ai.html`);
 
@@ -654,10 +669,19 @@ test("tolerates streaming text growth without premature exit and clicks live exp
     })
     .toBe("transformed");
 
-  // Verify expand button is detected and clicked
+  // The late expand button is never clicked for the user, and still works when they click it
   const expandedDetails = page.locator("#stream-expanded-content");
-  await expect(expandedDetails).toHaveClass(/is-open/, { timeout: 8000 });
+  const lateButton = page.locator("#dynamic-stream-show-more");
+  await expect(lateButton).toBeVisible({ timeout: 8000 });
+  await page.waitForTimeout(1500);
+  await expect(lateButton).toHaveAttribute("aria-expanded", "false");
+  await expect(expandedDetails).not.toHaveClass(/is-open/);
+  await lateButton.click();
+  await expect(expandedDetails).toHaveClass(/is-open/);
   await expect(expandedDetails).toBeVisible();
+  await expect
+    .poll(async () => page.evaluate(() => document.documentElement.dataset.myspaceAdapterState))
+    .toBe("transformed");
 
   // Verify 3-dot options menu was NEVER clicked
   const exportPopup = page.locator("#export-popup-stream-test");
@@ -668,7 +692,7 @@ test("tolerates streaming text growth without premature exit and clicks live exp
   await expect(btn).toHaveAttribute("aria-expanded", "true");
 });
 
-test("expands AI Overview natively and keeps Google's \"Ask anything\" follow-up visible in the right rail", async ({ page }) => {
+test("lets the user expand the AI Overview natively and keeps Google's \"Ask anything\" follow-up usable in the right rail", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(`${FIXTURE_ROOT}/google-search-solar-panels.html`);
 
@@ -682,8 +706,11 @@ test("expands AI Overview natively and keeps Google's \"Ask anything\" follow-up
   const content = page.locator("#rhs #Odp5De .h7Tj7e");
   await expect(content).toBeVisible();
 
-  // 2. Google's own handler expanded the overview and hid its expand button
+  // 2. The overview stays collapsed until the user clicks; Google's own handler then expands it
   const showMoreBtn = page.locator("#rhs #solar-show-more");
+  await page.waitForTimeout(1500);
+  await expect(showMoreBtn).toHaveAttribute("aria-expanded", "false");
+  await showMoreBtn.click();
   await expect(showMoreBtn).toHaveAttribute("aria-expanded", "true");
   await expect(showMoreBtn).toBeHidden();
 
@@ -728,7 +755,10 @@ test("treats an untitled AI answer inside a knowledge card as an AI Overview and
   await expect(page.locator("#center_col #rso .g").first()).toBeVisible();
   await expect(page.locator("#rhs-knowledge-panel")).toBeHidden();
 
-  // 3. Google's own handler expanded it and revealed the pre-rendered "Ask anything" box in the rail
+  // 3. The user expands it; Google's own handler reveals the pre-rendered "Ask anything" box in the rail
+  await page.waitForTimeout(1500);
+  await expect(page.locator("#jirachi-show-more")).toHaveAttribute("aria-expanded", "false");
+  await page.locator("#jirachi-show-more").click();
   await expect(page.locator("#jirachi-show-more")).toHaveAttribute("aria-expanded", "true");
   const askAnything = answerInRhs.locator('textarea[placeholder="Ask anything"]');
   await expect(askAnything).toBeVisible();

@@ -224,6 +224,27 @@ describe("Google transformation safety lifecycle", () => {
       expect(invalidated).toHaveBeenCalled();
     });
 
+    it("keeps validation within its budget during a burst of layout changes", async () => {
+      let measured = 0;
+      cleanupLayout = renderLayout(() => {
+        measured += 1;
+        return sideBySide;
+      });
+      expect(adapter.apply(document, adapter.probe(document))).toBe(true);
+      await wait(1600);
+      measured = 0;
+      const started = Date.now();
+      while (Date.now() - started < 1000) {
+        window.dispatchEvent(new Event("resize"));
+        await wait(5);
+      }
+      await wait(400);
+      // Two pane measurements per pass, at most one pass per 250ms over ~1.4s.
+      expect(measured).toBeGreaterThan(0);
+      expect(measured).toBeLessThanOrEqual(2 * 7);
+      expect(adapter.safetyStatus().state).toBe("active");
+    });
+
     it("does not verify geometry while the document is hidden", async () => {
       let boxes = sideBySide;
       cleanupLayout = renderLayout(() => boxes);

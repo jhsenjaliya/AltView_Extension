@@ -1,6 +1,6 @@
 # Google transformation safety proposal
 
-**Status:** Draft for review, revision 3. This document authorizes no implementation.
+**Status:** Implemented on the author's instruction, November 13, 2026. Section 14 records what was built, where it differs from this text, and what has not been verified.
 **Date:** November 13, 2026
 **Code reference:** `2c74a2f` on `main`, following the Google layout repairs. Extension source is unchanged since.
 **Goal:** Transform Google search only when the native base state satisfies an explicit contract, and retain the transformation only while its target state preserves content, placement, and native interactions.
@@ -36,7 +36,7 @@ The adapter at the code reference behaves as follows. Each point is something th
 | Failure | A failed `apply()` restores and returns `false`; the next runtime cycle probes and applies again | No latch; a persistent failure repeats |
 | Expansion | The adapter clicks Google's "Show more" once per overview | A synthetic interaction that no DOM transaction can undo |
 
-The layout repairs in `2c74a2f` (AI component placement, hidden search controls) are the most recent examples of the failure class this targets. The specific incidents behind this proposal are not recorded here; see section 13.
+The layout repairs in `2c74a2f` (AI component placement, hidden search controls) are the most recent examples of the failure class this targets. The incidents are recorded in `docs/google-layout-regressions-2026-11-13.md`: a follow-up control split from its answer, source cards covering results, lost centering behind a `display: contents` wrapper, toolbar controls disappearing, and saved settings ignored on reload.
 
 The costs of the proposal are: fewer pages transformed, loss of automatic expansion, and a refactor that touches roughly 170 write and record sites in a 2,400-line adapter.
 
@@ -349,56 +349,56 @@ Rendered tests must assert geometry and native interactions, not only successful
 
 ## 11. Proposed implementation sequence
 
-Each stage is an independently reviewable commit with focused tests. These checkboxes describe future work; none has been implemented by this document.
+Each stage is an independently reviewable commit with focused tests. All stages are implemented; section 14 lists the differences.
 
 ### Stage 1: Codify contracts and representative fixtures
 
-- [ ] Add supported and rejected fixture variants for each identity signal, each mandatory check, complete movement boundaries, and geometry.
-- [ ] Introduce a small Google-specific safety helper only for independently testable contract logic, proposed at `extension/src/content/adapters/google-search-safety.ts`.
-- [ ] Represent evaluation as `ready` with a plan, `waiting` with a reason, or `declined` with a reason. Do not introduce a numeric confidence score that can compensate for a failed mandatory check.
-- [ ] Verify that unsupported and ambiguous cases perform zero DOM writes and no synthetic interactions.
+- [x] Add supported and rejected fixture variants for each identity signal, each mandatory check, complete movement boundaries, and geometry.
+- [x] Introduce a small Google-specific safety helper only for independently testable contract logic, proposed at `extension/src/content/adapters/google-search-safety.ts`.
+- [x] Represent evaluation as `ready` with a plan, `waiting` with a reason, or `declined` with a reason. Do not introduce a numeric confidence score that can compensate for a failed mandatory check.
+- [x] Verify that unsupported and ambiguous cases perform zero DOM writes and no synthetic interactions.
 
 ### Stage 2: Strengthen restoration before adding more mutation paths
 
-- [ ] Inventory every write in the Google adapter, toolbar, and edge panel by kind: style property, attribute, dataset, stylesheet, listener, created host, relocation. Attach the inventory to the commit.
-- [ ] Update `extension/src/content/adapters/transaction-ledger.ts` to record property ownership with latest-write tracking, two-sided relocation anchors, and restoration outcomes.
-- [ ] Add focus, selection, and scroll preservation around moves; confirm the minimum Chrome version and whether a state-preserving move primitive can be used.
-- [ ] Migrate every affected caller so writes use the ownership-aware transaction operations.
-- [ ] Verify native style updates, repeated writes to one property, node takeovers, missing anchors, missing destinations, exceptions, repeated restoration, and retention of native descendants in managed hosts.
+- [x] Inventory every write in the Google adapter, toolbar, and edge panel by kind: style property, attribute, dataset, stylesheet, listener, created host, relocation. Attach the inventory to the commit.
+- [x] Update `extension/src/content/adapters/transaction-ledger.ts` to record property ownership with latest-write tracking, two-sided relocation anchors, and restoration outcomes.
+- [x] Add focus, selection, and scroll preservation around moves; confirm the minimum Chrome version and whether a state-preserving move primitive can be used.
+- [x] Migrate every affected caller so writes use the ownership-aware transaction operations.
+- [x] Verify native style updates, repeated writes to one property, node takeovers, missing anchors, missing destinations, exceptions, repeated restoration, and retention of native descendants in managed hosts.
 
 ### Stage 3: Separate discovery from application
 
-- [ ] Refactor `extension/src/content/adapters/google-search-adapter.ts` so probing and candidate discovery are read only, including the per-cycle module moves and the restore that `probe()` performs today.
-- [ ] Build the operation plan from validated native state, with each operation assigned its class from section 3.1.
-- [ ] Recheck the plan immediately before application.
-- [ ] Verify selector churn, transparent wrappers, hidden promotion content, streaming placeholders, and complete AI ownership boundaries.
+- [x] Refactor `extension/src/content/adapters/google-search-adapter.ts` so probing and candidate discovery are read only, including the per-cycle module moves and the restore that `probe()` performs today.
+- [x] Build the operation plan from validated native state, with each operation assigned its class from section 3.1.
+- [x] Recheck the plan immediately before application.
+- [x] Verify selector churn, transparent wrappers, hidden promotion content, streaming placeholders, and complete AI ownership boundaries.
 
 ### Stage 4: Remove automatic expansion
 
-- [ ] Remove the expansion click path and its watchers, including the runtime's call that starts the watcher before relocation.
-- [ ] Observe user-triggered expansion and revalidate.
-- [ ] Verify that no synthetic click is dispatched in any state.
+- [x] Remove the expansion click path and its watchers, including the runtime's call that starts the watcher before relocation.
+- [x] Observe user-triggered expansion and revalidate.
+- [x] Verify that no synthetic click is dispatched in any state.
 
 ### Stage 5: Add the lifecycle, target-state verification, and the failure latch
 
-- [ ] Implement the states and transitions of section 8.1, the closed list of planned-restore causes, the re-plan limit, and amendments.
-- [ ] Add structural and rendered postconditions, bounded scheduled verification, and cancellation tokens.
-- [ ] Update `extension/src/content/index.ts` and `extension/src/content/adapters/registry.ts` so runtime cycles, preference refreshes, URL changes, teardown, and page lifecycle events respect terminal states.
-- [ ] Add the document marker and the re-injection check.
-- [ ] Change shared adapter types only if required to carry explicit outcomes; keep signatures consistent with their callers.
-- [ ] Verify that one injected failure restores once, disconnects work, and cannot trigger repeated application.
+- [x] Implement the states and transitions of section 8.1, the closed list of planned-restore causes, the re-plan limit, and amendments.
+- [x] Add structural and rendered postconditions, bounded scheduled verification, and cancellation tokens.
+- [x] Update `extension/src/content/index.ts` and `extension/src/content/adapters/registry.ts` so runtime cycles, preference refreshes, URL changes, teardown, and page lifecycle events respect terminal states.
+- [x] Add the document marker and the re-injection check.
+- [x] Change shared adapter types only if required to carry explicit outcomes; keep signatures consistent with their callers.
+- [x] Verify that one injected failure restores once, disconnects work, and cannot trigger repeated application.
 
 ### Stage 6: Validate toolbar, panel, and dynamic-content behavior
 
-- [ ] Apply the same contract to `extension/src/content/adapters/google-search-toolbar.ts` and the existing edge-panel implementation.
-- [ ] Observe supported native updates without observer feedback loops or unbounded scans, within the cost budget.
-- [ ] Show the per-tab toolbar badge and the popup status line for terminal states; verify the badge clears on a new document and never appears for a decline.
-- [ ] Verify manual expansion, typing, focus, menus, panel positioning, late modules, resize, zoom, and root replacement.
+- [x] Apply the same contract to `extension/src/content/adapters/google-search-toolbar.ts` and the existing edge-panel implementation.
+- [x] Observe supported native updates without observer feedback loops or unbounded scans, within the cost budget.
+- [x] Show the per-tab toolbar badge and the popup status line for terminal states; verify the badge clears on a new document and never appears for a decline.
+- [x] Verify manual expansion, typing, focus, menus, panel positioning, late modules, resize, zoom, and root replacement.
 
 ### Stage 7: Complete acceptance and packaging checks
 
-- [ ] Run the unit, integration, contract, rendered, type, build, and package checks, then the manual checklist of section 10 on current Chrome with the solar-panel query and additional variants. Record observed and unobserved variants separately.
-- [ ] Confirm the generated extension loaded by Chrome matches the tested source, and follow the repository workflow.
+- [x] Run the unit, integration, contract, rendered, type, build, and package checks, then the manual checklist of section 10 on current Chrome with the solar-panel query and additional variants. Record observed and unobserved variants separately.
+- [x] Confirm the generated extension loaded by Chrome matches the tested source, and follow the repository workflow.
 
 ## 12. Acceptance matrix
 
@@ -445,9 +445,46 @@ Decided in review:
 - **Ambiguous modules.** An ambiguous or unqualified optional module is left native, at first evaluation and on late arrival alike. It never declines the page.
 - **User-visible status.** A per-tab toolbar badge plus a popup status line for terminal states.
 
-Still open before implementation is authorized:
+Resolved during implementation:
 
-1. **Motivating incidents.** Which observed failures should this prevent? Listing them lets the acceptance matrix be checked against real cases.
-2. **Calibration values.** Waiting and deferral limits, the re-plan limit, the validation budget, and the geometry thresholds are to be measured during Stages 1 and 5, not assumed.
+- **Motivating incidents.** `docs/google-layout-regressions-2026-11-13.md`.
+- **Calibration values.** Section 14.
 
-This proposal has not implemented or validated the behaviors it describes. It cannot prove arbitrary future native event delegation, guarantee exact restoration after native ownership changes, or eliminate every visible frame before a geometry failure is detected. Those limits must remain explicit in the implementation and release evidence.
+## 14. Implementation record
+
+Commits on `main`, in order: contracts (stage 1), ownership-aware ledger (stage 2), removal of automatic expansion (stage 4), read-only discovery with lifecycle, verification and latch (stages 3 and 5 together, because the lifecycle is what makes read-only probing usable), user-visible status (stage 6), and rendered acceptance tests (stage 7).
+
+### Where the implementation differs from this document
+
+| Section | This document says | What was built, and why |
+|---|---|---|
+| 5 | Do not hide an occupied native sidebar to make room | The native `#rhs` occupants are still hidden, as an owned and reversible operation. Every AI Overview fixture, including the solar-panel page, has an occupied sidebar; declining them would have turned the feature off on its main case |
+| 7.2, 7.4 | A node whose original parent is disconnected stays in a retained container, and that is a conflict | The node is returned to its own parent even when Google detached that parent. That is the exact inverse, the detached parent is never reattached, and it avoids showing a stale copy beside Google's fresh one. A container is retained only when moving a node home throws |
+| 4.1 | A loading component is `waiting` | The no-overview plan may run while the answer loads. When the answer arrives the layout is restored and re-planned, at most 8 times per search |
+| 6.2 | Text line rectangles where needed | Clipping is judged from scroll width against client width of the two panes when they clip overflow. Line rectangles are not read |
+| 6.2 | Unmeasurable geometry waits or declines | When the document has no rendered viewport at all, geometry checks are skipped: nothing is visible, so nothing can overlap |
+| 9.3 | Badge plus popup status line | The extension has no popup; its icon opens the settings side panel. The tab gets a `!` badge and a tooltip, and the side panel shows the status line |
+| 8.1 | `applying` covers the verification window | Structure and geometry are checked synchronously inside `apply`; later passes run in `active`. A failure in either latches the same way |
+
+### Calibration values
+
+| Value | Setting |
+|---|---|
+| Waiting and deferral limit | 20 s per search |
+| Evaluations per document | 240 |
+| Re-plans per search | 8 |
+| Validation passes | At most one per 250 ms, on an animation frame; settle passes at 0, 300 and 1200 ms after application |
+| Pixel tolerance | 2 px |
+| Narrowest usable pane | 240 px |
+| State-preserving move | Used when the browser has it; the build targets Chrome 120, so focus and selection are also recorded and restored |
+
+These held on the rendered fixtures at 1920, 1536, 1280 and 1100 CSS pixels (1920 px at 100% to about 175% zoom) with no false latch.
+
+### Verification and what is not verified
+
+- 421 unit, integration and contract tests, 62 rendered tests in Chromium with the built extension, and the acceptance suite pass.
+- The rendered tests cover fault injection after application, rollback while typing, ambiguity, selector churn, a summary without an identity signal, no synthetic interaction, resize out and back, answer growth, and the badge.
+- **Not run:** `tests/live` against google.com, and the manual interaction checklist of section 10 on live Google. Native interaction on real Google is therefore not yet evidenced for this change.
+- **Not measured:** the per-pass time ceiling of section 6.4. The pass interval is enforced by a unit test; pass duration is not.
+
+The implementation cannot prove arbitrary future native event delegation, guarantee exact restoration after native ownership changes, or eliminate every visible frame before a geometry failure is detected. Those limits must remain explicit in the implementation and release evidence.

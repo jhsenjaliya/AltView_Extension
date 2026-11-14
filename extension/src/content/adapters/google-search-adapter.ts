@@ -786,7 +786,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
     }
     // An AI Overview that streams in after custom answers were placed takes over the layout.
     if (this.findAiOverviewContainers(doc).length > 0) return false;
-    if (this.relatedPlacement === "right-when-available" && !this.auxiliaryHost && this.canUseAuxiliaryColumn(doc) &&
+    if (this.relatedPlacement === "right-when-available" && this.canUseAuxiliaryColumn(doc) &&
       this.findRelatedSearchBlocks(doc).length > 0) return false;
     return !(this.auxiliaryHost && !this.canUseAuxiliaryColumn(doc));
   }
@@ -910,7 +910,9 @@ export class GoogleSearchAdapter implements SiteAdapter {
       if (!current() || doc.hidden) return;
       lastPass = Date.now();
       // Leaving the supported surface, or losing the target, is a planned restore: ask for a cycle.
-      if (this.unsupportedSurface(doc) || !this.planStillHolds(doc)) {
+      const width = win?.innerWidth ?? 0;
+      if (this.unsupportedSurface(doc) || !this.currentTarget?.isConnected ||
+        (this.mode === "ai-overview" && width > 0 && width < TWO_COLUMN_MIN_VIEWPORT)) {
         this.invalidate?.();
         return;
       }

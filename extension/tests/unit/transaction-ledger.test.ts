@@ -162,7 +162,22 @@ describe("TransactionLedger", () => {
       expect(b.isConnected).toBe(false);
     });
 
-    it("keeps a created container that still holds native content with nowhere to go", () => {
+    it("returns a node to its own parent even after the site detached that parent", () => {
+      const { parent, b } = page();
+      const created = document.createElement("aside");
+      document.body.append(created);
+      ledger.recordCreatedElement(created);
+      ledger.relocate(b, created);
+      parent.remove();
+      const outcome = ledger.restore();
+      expect(outcome).toEqual({ status: "complete", conflicts: 0, failures: 0, retained: [] });
+      // The node shares the fate of its native subtree; the detached parent is not reattached.
+      expect(order(parent)).toEqual(["a", "b", "c"]);
+      expect(parent.isConnected).toBe(false);
+      expect(created.isConnected).toBe(false);
+    });
+
+    it("keeps a created container whose native content could not be moved home", () => {
       const { parent, b } = page();
       const created = document.createElement("aside");
       const empty = document.createElement("div");
@@ -170,11 +185,10 @@ describe("TransactionLedger", () => {
       ledger.recordCreatedElement(created);
       ledger.recordCreatedElement(empty);
       ledger.relocate(b, created);
-      parent.remove();
+      parent.insertBefore = (() => { throw new Error("blocked"); }) as typeof parent.insertBefore;
       const outcome = ledger.restore();
-      expect(outcome.status).toBe("ownership-conflict");
+      expect(outcome.status).toBe("operation-failure");
       expect(outcome.retained).toEqual([created]);
-      expect(created.isConnected).toBe(true);
       expect(created.contains(b)).toBe(true);
       expect(empty.isConnected).toBe(false);
     });
