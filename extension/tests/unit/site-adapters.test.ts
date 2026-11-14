@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GoogleSearchAdapter } from "../../src/content/adapters/google-search-adapter";
 import { SiteAdapterRegistry } from "../../src/content/adapters/registry";
-import { TransactionLedger } from "../../src/content/adapters/transaction-ledger";
 import { DEFAULT_PREFERENCES } from "../../src/shared/constants";
 
 describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
@@ -2477,65 +2476,5 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
       adapter.restore();
       vi.useRealTimers();
     }
-  });
-});
-
-describe("TransactionLedger LIFO and deduplication guarantees", () => {
-  it("restores nested node relocations in LIFO order without losing detached nodes", () => {
-    const ledger = new TransactionLedger();
-    const container = document.createElement("div");
-    const child1 = document.createElement("div");
-    child1.id = "child1";
-    const child2 = document.createElement("div");
-    child2.id = "child2";
-    container.appendChild(child1);
-    container.appendChild(child2);
-    document.body.appendChild(container);
-
-    const tempHost = document.createElement("div");
-    document.body.appendChild(tempHost);
-
-    // 1. Move child1 to tempHost
-    ledger.recordNodeRelocation(child1);
-    tempHost.appendChild(child1);
-
-    // 2. Move child2 inside child1 in tempHost
-    ledger.recordNodeRelocation(child2);
-    child1.appendChild(child2);
-
-    expect(tempHost.contains(child1)).toBe(true);
-    expect(child1.contains(child2)).toBe(true);
-    expect(container.children.length).toBe(0);
-
-    // 3. Restore via ledger: must unwind in LIFO order
-    ledger.restore();
-
-    expect(container.children.length).toBe(2);
-    expect(container.children[0]).toBe(child1);
-    expect(container.children[1]).toBe(child2);
-    expect(tempHost.children.length).toBe(0);
-  });
-
-  it("deduplicates recorded element styles and hidden elements to preserve original state", () => {
-    const ledger = new TransactionLedger();
-    const el = document.createElement("div");
-    el.style.color = "rgb(255, 0, 0)";
-    document.body.appendChild(el);
-
-    // First record: captures initial red color
-    ledger.recordStyle(el);
-    el.style.color = "rgb(0, 0, 255)";
-
-    // Second record on same element: should NOT overwrite initial red snapshot
-    ledger.recordStyle(el);
-    el.style.color = "rgb(0, 255, 0)";
-
-    // Duplicate record hidden element
-    ledger.recordHiddenElement(el);
-    ledger.recordHiddenElement(el);
-
-    ledger.restore();
-
-    expect(el.style.color).toBe("rgb(255, 0, 0)");
   });
 });

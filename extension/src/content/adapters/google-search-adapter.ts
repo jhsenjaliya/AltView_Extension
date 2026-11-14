@@ -1,5 +1,5 @@
 import type { AdapterProbeResult, SiteAdapter, UserPreferences } from "../../shared/types";
-import { TransactionLedger } from "./transaction-ledger";
+import { TransactionLedger, type RestoreOutcome } from "./transaction-ledger";
 import { GoogleEdgePanel } from "./google-edge-panel";
 import { attachGoogleToolbarControl, canPlaceGoogleToolbar } from "./google-search-toolbar";
 import { AI_OVERVIEW_TITLE, assessIdentity, isRendered, qualifiesAsAiOverview } from "./google-search-safety";
@@ -313,11 +313,10 @@ export class GoogleSearchAdapter implements SiteAdapter {
 
       // Allow main results container to leverage available viewport width
       if (rcnt && rcnt !== doc.body) {
-        this.ledger.recordStyle(rcnt);
-        rcnt.setAttribute("data-myspace-managed", "true");
-        rcnt.style.setProperty("width", "100%", "important");
-        rcnt.style.setProperty("max-width", "100%", "important");
-        rcnt.style.setProperty("box-sizing", "border-box", "important");
+        this.ledger.setAttribute(rcnt, "data-myspace-managed", "true");
+        this.ledger.setStyle(rcnt, "width", "100%", "important");
+        this.ledger.setStyle(rcnt, "max-width", "100%", "important");
+        this.ledger.setStyle(rcnt, "box-sizing", "border-box", "important");
       }
 
       // 1. Determine if target (or an ancestor holding SafeSearch + AI Overview) is a direct child of rcnt
@@ -350,13 +349,12 @@ export class GoogleSearchAdapter implements SiteAdapter {
         for (const child of children) {
           const imageModule = Array.from(child.querySelectorAll('h2, [role="heading"]')).some((heading) => /^images$/i.test((heading.textContent || "").trim()));
           if (centerCol && imageModule && !child.contains(target) && !aiUnit.contains(child)) {
-            this.ledger.recordNodeRelocation(child);
-            centerCol.appendChild(child);
+            this.ledger.relocate(child, centerCol);
             continue;
           }
           if (!child.classList.contains("myspace-ai-rail") &&
             child !== target && !child.contains(target) && !aiUnit.contains(child)) {
-            this.ledger.recordHiddenElement(child);
+            this.ledger.hide(child);
           }
         }
       }
@@ -394,14 +392,12 @@ export class GoogleSearchAdapter implements SiteAdapter {
       if (centerCol && suggestionsToRelocate.length > 0) {
         const insertionPoint: Node | null = centerCol.firstChild;
         for (const suggestion of suggestionsToRelocate) {
-          this.ledger.recordNodeRelocation(suggestion);
-          this.ledger.recordStyle(suggestion);
-          suggestion.setAttribute("data-myspace-managed", "true");
-          suggestion.style.setProperty("width", "100%", "important");
-          suggestion.style.setProperty("box-sizing", "border-box", "important");
-          suggestion.style.setProperty("display", "block", "important");
-          suggestion.style.setProperty("margin-bottom", "16px", "important");
-          centerCol.insertBefore(suggestion, insertionPoint);
+          this.ledger.setAttribute(suggestion, "data-myspace-managed", "true");
+          this.ledger.setStyle(suggestion, "width", "100%", "important");
+          this.ledger.setStyle(suggestion, "box-sizing", "border-box", "important");
+          this.ledger.setStyle(suggestion, "display", "block", "important");
+          this.ledger.setStyle(suggestion, "margin-bottom", "16px", "important");
+          this.ledger.relocate(suggestion, centerCol, insertionPoint);
         }
       }
 
@@ -410,63 +406,61 @@ export class GoogleSearchAdapter implements SiteAdapter {
         const paneRow = String(this.paneRow(rcnt, centerCol, aiUnit));
         // Left Column: #center_col (Organic Search Results remain in primary position)
         if (centerCol) {
-          this.ledger.recordStyle(centerCol);
-          centerCol.setAttribute("data-myspace-managed", "true");
-          centerCol.style.setProperty("display", "block", "important");
-          centerCol.style.setProperty("visibility", "visible", "important");
-          centerCol.style.setProperty("opacity", "1", "important");
-          centerCol.style.setProperty("grid-column", "2 / span 12", "important");
-          centerCol.style.setProperty("grid-row", paneRow, "important");
-          centerCol.style.setProperty("align-self", "start", "important");
-          centerCol.style.setProperty("float", "left", "important");
-          centerCol.style.setProperty("width", isGrid ? "100%" : "652px", "important");
-          centerCol.style.setProperty("max-width", "652px", "important");
+          this.ledger.setAttribute(centerCol, "data-myspace-managed", "true");
+          this.ledger.setStyle(centerCol, "display", "block", "important");
+          this.ledger.setStyle(centerCol, "visibility", "visible", "important");
+          this.ledger.setStyle(centerCol, "opacity", "1", "important");
+          this.ledger.setStyle(centerCol, "grid-column", "2 / span 12", "important");
+          this.ledger.setStyle(centerCol, "grid-row", paneRow, "important");
+          this.ledger.setStyle(centerCol, "align-self", "start", "important");
+          this.ledger.setStyle(centerCol, "float", "left", "important");
+          this.ledger.setStyle(centerCol, "width", isGrid ? "100%" : "652px", "important");
+          this.ledger.setStyle(centerCol, "max-width", "652px", "important");
           if (isFlex) {
-            centerCol.style.setProperty("flex", "0 0 652px", "important");
+            this.ledger.setStyle(centerCol, "flex", "0 0 652px", "important");
           }
-          centerCol.style.setProperty("padding-right", PANE_WHITESPACE_PADDING, "important");
-          centerCol.style.setProperty("box-sizing", "border-box", "important");
-          centerCol.style.setProperty("position", "relative", "important");
-          centerCol.style.setProperty("clear", "none", "important");
+          this.ledger.setStyle(centerCol, "padding-right", PANE_WHITESPACE_PADDING, "important");
+          this.ledger.setStyle(centerCol, "box-sizing", "border-box", "important");
+          this.ledger.setStyle(centerCol, "position", "relative", "important");
+          this.ledger.setStyle(centerCol, "clear", "none", "important");
         }
 
         // Right Column: aiUnit (AI Overview relocated to right rail)
-        this.ledger.recordStyle(aiUnit);
-        aiUnit.setAttribute("data-myspace-managed", "true");
-        aiUnit.style.setProperty("display", "block", "important");
-        aiUnit.style.setProperty("visibility", "visible", "important");
-        aiUnit.style.setProperty("opacity", "1", "important");
-        aiUnit.style.setProperty("grid-column", "14 / -1", "important");
-        aiUnit.style.setProperty("grid-row", paneRow, "important");
-        aiUnit.style.setProperty("align-self", "start", "important");
-        aiUnit.style.setProperty("float", "left", "important");
-        aiUnit.style.setProperty("margin-left", isGrid ? "0px" : "20px", "important");
+        this.ledger.setAttribute(aiUnit, "data-myspace-managed", "true");
+        this.ledger.setStyle(aiUnit, "display", "block", "important");
+        this.ledger.setStyle(aiUnit, "visibility", "visible", "important");
+        this.ledger.setStyle(aiUnit, "opacity", "1", "important");
+        this.ledger.setStyle(aiUnit, "grid-column", "14 / -1", "important");
+        this.ledger.setStyle(aiUnit, "grid-row", paneRow, "important");
+        this.ledger.setStyle(aiUnit, "align-self", "start", "important");
+        this.ledger.setStyle(aiUnit, "float", "left", "important");
+        this.ledger.setStyle(aiUnit, "margin-left", isGrid ? "0px" : "20px", "important");
         if (isFlex) {
-          aiUnit.style.setProperty("flex", "1 1 auto", "important");
-          aiUnit.style.setProperty("min-width", "360px", "important");
-          aiUnit.style.setProperty("width", "auto", "important");
+          this.ledger.setStyle(aiUnit, "flex", "1 1 auto", "important");
+          this.ledger.setStyle(aiUnit, "min-width", "360px", "important");
+          this.ledger.setStyle(aiUnit, "width", "auto", "important");
         } else if (isGrid) {
-          aiUnit.style.setProperty("width", "100%", "important");
+          this.ledger.setStyle(aiUnit, "width", "100%", "important");
         } else {
-          aiUnit.style.setProperty("width", "calc(100% - 688px)", "important");
-          aiUnit.style.setProperty("min-width", "360px", "important");
+          this.ledger.setStyle(aiUnit, "width", "calc(100% - 688px)", "important");
+          this.ledger.setStyle(aiUnit, "min-width", "360px", "important");
         }
-        aiUnit.style.removeProperty("max-width");
-        aiUnit.style.setProperty("max-width", "none", "important");
-        aiUnit.style.setProperty("border-left", "none", "important");
-        aiUnit.style.setProperty(
+        this.ledger.removeStyle(aiUnit, "max-width");
+        this.ledger.setStyle(aiUnit, "max-width", "none", "important");
+        this.ledger.setStyle(aiUnit, "border-left", "none", "important");
+        this.ledger.setStyle(aiUnit, 
           "background-image",
           `linear-gradient(to bottom, transparent, ${dividerColor} 8%, ${dividerColor} 92%, transparent)`,
           "important"
         );
-        aiUnit.style.setProperty("background-repeat", "no-repeat", "important");
-        aiUnit.style.setProperty("background-position", "0px 16px", "important");
-        aiUnit.style.setProperty("background-size", `1px ${sepHeight}px`, "important");
-        aiUnit.style.setProperty("padding-left", PANE_WHITESPACE_PADDING, "important");
-        aiUnit.style.setProperty("padding-right", RIGHT_EDGE_WHITESPACE_PADDING, "important");
-        aiUnit.style.setProperty("box-sizing", "border-box", "important");
-        aiUnit.style.setProperty("position", "relative", "important");
-        aiUnit.style.setProperty("clear", "none", "important");
+        this.ledger.setStyle(aiUnit, "background-repeat", "no-repeat", "important");
+        this.ledger.setStyle(aiUnit, "background-position", "0px 16px", "important");
+        this.ledger.setStyle(aiUnit, "background-size", `1px ${sepHeight}px`, "important");
+        this.ledger.setStyle(aiUnit, "padding-left", PANE_WHITESPACE_PADDING, "important");
+        this.ledger.setStyle(aiUnit, "padding-right", RIGHT_EDGE_WHITESPACE_PADDING, "important");
+        this.ledger.setStyle(aiUnit, "box-sizing", "border-box", "important");
+        this.ledger.setStyle(aiUnit, "position", "relative", "important");
+        this.ledger.setStyle(aiUnit, "clear", "none", "important");
       } else {
         // Case B: Fixture / Inside #center_col Layout
         // AI Overview is inside centerCol. We relocate AI Overview to #rhs on the right and keep organic search results on the left.
@@ -489,111 +483,103 @@ export class GoogleSearchAdapter implements SiteAdapter {
           if (customAnswers && this.isPeopleAlsoAsk(node)) {
             continue;
           }
-          this.ledger.recordNodeRelocation(node);
-          this.ledger.recordStyle(node);
-          node.setAttribute("data-myspace-managed", "true");
-          node.style.setProperty("width", "100%", "important");
-          node.style.setProperty("box-sizing", "border-box", "important");
-          rhs.insertBefore(node, railAnchor);
+          this.ledger.setAttribute(node, "data-myspace-managed", "true");
+          this.ledger.setStyle(node, "width", "100%", "important");
+          this.ledger.setStyle(node, "box-sizing", "border-box", "important");
+          this.ledger.relocate(node, rhs, railAnchor);
         }
         const paneRow = String(this.paneRow(rcnt, centerCol, rhs));
 
         // Left Column: #center_col (organic search results)
         if (centerCol) {
-          this.ledger.recordStyle(centerCol);
-          centerCol.setAttribute("data-myspace-managed", "true");
-          centerCol.style.setProperty("display", "block", "important");
-          centerCol.style.setProperty("visibility", "visible", "important");
-          centerCol.style.setProperty("opacity", "1", "important");
-          centerCol.style.setProperty("grid-column", "2 / span 12", "important");
-          centerCol.style.setProperty("grid-row", paneRow, "important");
-          centerCol.style.setProperty("align-self", "start", "important");
-          centerCol.style.setProperty("float", "left", "important");
-          centerCol.style.setProperty("width", isGrid ? "100%" : "652px", "important");
-          centerCol.style.setProperty("max-width", "652px", "important");
+          this.ledger.setAttribute(centerCol, "data-myspace-managed", "true");
+          this.ledger.setStyle(centerCol, "display", "block", "important");
+          this.ledger.setStyle(centerCol, "visibility", "visible", "important");
+          this.ledger.setStyle(centerCol, "opacity", "1", "important");
+          this.ledger.setStyle(centerCol, "grid-column", "2 / span 12", "important");
+          this.ledger.setStyle(centerCol, "grid-row", paneRow, "important");
+          this.ledger.setStyle(centerCol, "align-self", "start", "important");
+          this.ledger.setStyle(centerCol, "float", "left", "important");
+          this.ledger.setStyle(centerCol, "width", isGrid ? "100%" : "652px", "important");
+          this.ledger.setStyle(centerCol, "max-width", "652px", "important");
           if (isFlex) {
-            centerCol.style.setProperty("flex", "0 0 652px", "important");
+            this.ledger.setStyle(centerCol, "flex", "0 0 652px", "important");
           }
-          centerCol.style.setProperty("padding-right", PANE_WHITESPACE_PADDING, "important");
-          centerCol.style.setProperty("box-sizing", "border-box", "important");
+          this.ledger.setStyle(centerCol, "padding-right", PANE_WHITESPACE_PADDING, "important");
+          this.ledger.setStyle(centerCol, "box-sizing", "border-box", "important");
         }
 
         // Right Column: #rhs (containing the AI Overview)
-        this.ledger.recordStyle(rhs);
-        rhs.setAttribute("data-myspace-managed", "true");
-        rhs.style.setProperty("display", "block", "important");
-        rhs.style.setProperty("visibility", "visible", "important");
-        rhs.style.setProperty("opacity", "1", "important");
-        rhs.style.setProperty("grid-column", "14 / -1", "important");
-        rhs.style.gridRow = paneRow;
-        rhs.style.alignSelf = "start";
-        rhs.style.float = "left";
-        rhs.style.marginLeft = isGrid ? "0px" : "36px";
+        this.ledger.setAttribute(rhs, "data-myspace-managed", "true");
+        this.ledger.setStyle(rhs, "display", "block", "important");
+        this.ledger.setStyle(rhs, "visibility", "visible", "important");
+        this.ledger.setStyle(rhs, "opacity", "1", "important");
+        this.ledger.setStyle(rhs, "grid-column", "14 / -1", "important");
+        this.ledger.setStyle(rhs, "grid-row", paneRow);
+        this.ledger.setStyle(rhs, "align-self", "start");
+        this.ledger.setStyle(rhs, "float", "left");
+        this.ledger.setStyle(rhs, "margin-left", isGrid ? "0px" : "36px");
         if (isFlex) {
-          rhs.style.setProperty("flex", "1 1 auto", "important");
-          rhs.style.setProperty("min-width", "360px", "important");
-          rhs.style.setProperty("width", "auto", "important");
+          this.ledger.setStyle(rhs, "flex", "1 1 auto", "important");
+          this.ledger.setStyle(rhs, "min-width", "360px", "important");
+          this.ledger.setStyle(rhs, "width", "auto", "important");
         } else if (isGrid) {
-          rhs.style.setProperty("width", "100%", "important");
+          this.ledger.setStyle(rhs, "width", "100%", "important");
         } else {
-          rhs.style.setProperty("width", "calc(100% - 688px)", "important");
-          rhs.style.setProperty("min-width", "360px", "important");
+          this.ledger.setStyle(rhs, "width", "calc(100% - 688px)", "important");
+          this.ledger.setStyle(rhs, "min-width", "360px", "important");
         }
-        rhs.style.removeProperty("max-width");
-        rhs.style.setProperty("max-width", "none", "important");
-        rhs.style.setProperty("border-left", "none", "important");
-        rhs.style.setProperty(
+        this.ledger.removeStyle(rhs, "max-width");
+        this.ledger.setStyle(rhs, "max-width", "none", "important");
+        this.ledger.setStyle(rhs, "border-left", "none", "important");
+        this.ledger.setStyle(rhs, 
           "background-image",
           `linear-gradient(to bottom, transparent, ${dividerColor} 8%, ${dividerColor} 92%, transparent)`,
           "important"
         );
-        rhs.style.setProperty("background-repeat", "no-repeat", "important");
-        rhs.style.setProperty("background-position", "0px 16px", "important");
-        rhs.style.setProperty("background-size", `1px ${sepHeight}px`, "important");
-        rhs.style.setProperty("padding-left", PANE_WHITESPACE_PADDING, "important");
-        rhs.style.setProperty("padding-right", RIGHT_EDGE_WHITESPACE_PADDING, "important");
-        rhs.style.setProperty("box-sizing", "border-box", "important");
-        rhs.style.position = "relative";
-        rhs.style.clear = "none";
+        this.ledger.setStyle(rhs, "background-repeat", "no-repeat", "important");
+        this.ledger.setStyle(rhs, "background-position", "0px 16px", "important");
+        this.ledger.setStyle(rhs, "background-size", `1px ${sepHeight}px`, "important");
+        this.ledger.setStyle(rhs, "padding-left", PANE_WHITESPACE_PADDING, "important");
+        this.ledger.setStyle(rhs, "padding-right", RIGHT_EDGE_WHITESPACE_PADDING, "important");
+        this.ledger.setStyle(rhs, "box-sizing", "border-box", "important");
+        this.ledger.setStyle(rhs, "position", "relative");
+        this.ledger.setStyle(rhs, "clear", "none");
       }
 
       // Restrict internal sub-grid widths so that Google's 20-column grid does not overflow horizontally.
       const railHost = isDirectRcntChild ? aiUnit : (doc.getElementById("rhs") ?? target);
       if (mixedUnit && centerCol && !mixedUnit.contains(centerCol)) {
         // Keep independent native modules with results, not inside the relocated AI pane.
-        this.ledger.recordNodeRelocation(mixedUnit);
-        this.ledger.recordStyle(mixedUnit);
-        mixedUnit.style.setProperty("width", "100%", "important");
-        mixedUnit.style.setProperty("max-width", "100%", "important");
+        this.ledger.setStyle(mixedUnit, "width", "100%", "important");
+        this.ledger.setStyle(mixedUnit, "max-width", "100%", "important");
         const before = Boolean(mixedUnit.compareDocumentPosition(centerCol) & 4);
-        centerCol.insertBefore(mixedUnit, before ? centerCol.firstChild : null);
+        this.ledger.relocate(mixedUnit, centerCol, before ? centerCol.firstChild : null);
       }
       const overviewOnLeft = !customAnswers && this.aiOverviewSide === "left" && centerCol;
       if (overviewOnLeft) {
         this.placeOverviewOnLeft(rcnt, centerCol, railHost, isGrid, isFlex);
       }
       if (isFlex && centerCol) {
-        centerCol.style.setProperty("order", overviewOnLeft ? "1" : "0", "important");
-        railHost.style.setProperty("order", overviewOnLeft ? "0" : "1", "important");
+        this.ledger.setStyle(centerCol, "order", overviewOnLeft ? "1" : "0", "important");
+        this.ledger.setStyle(railHost, "order", overviewOnLeft ? "0" : "1", "important");
       }
       this.movePeopleAlsoAsk(doc);
       const wideSubs = railHost.querySelectorAll<HTMLElement>(".Kevs9, .SePcAf, .YNk70c, .SLPe5b");
       for (const sub of Array.from(wideSubs)) {
-        this.ledger.recordStyle(sub);
-        sub.setAttribute("data-myspace-managed", "true");
-        sub.style.setProperty("max-width", "100%", "important");
-        sub.style.setProperty("box-sizing", "border-box", "important");
+        this.ledger.setAttribute(sub, "data-myspace-managed", "true");
+        this.ledger.setStyle(sub, "max-width", "100%", "important");
+        this.ledger.setStyle(sub, "box-sizing", "border-box", "important");
         if (sub.classList.contains("YNk70c")) {
-          sub.style.setProperty("display", "block", "important");
+          this.ledger.setStyle(sub, "display", "block", "important");
         }
       }
 
       // Allow follow-up containers ("Ask anything") to expand across the full width of the card
       const followUpBars = railHost.querySelectorAll<HTMLElement>(".lACQkd, .lACQkd > div");
       for (const bar of Array.from(followUpBars)) {
-        this.ledger.recordStyle(bar);
-        bar.setAttribute("data-myspace-managed", "true");
-        bar.style.setProperty("max-width", "100%", "important");
+        this.ledger.setAttribute(bar, "data-myspace-managed", "true");
+        this.ledger.setStyle(bar, "max-width", "100%", "important");
       }
 
       this.mode = customAnswers ? "custom-answers" : "ai-overview";
@@ -656,10 +642,6 @@ export class GoogleSearchAdapter implements SiteAdapter {
     if (typeof document !== "undefined") {
       document.documentElement.dataset.myspaceAdapterState = "restored";
       delete document.documentElement.dataset.myspaceAiOverviewExpanded;
-      const managedElements = document.querySelectorAll("[data-myspace-managed]");
-      for (const el of Array.from(managedElements)) {
-        el.removeAttribute("data-myspace-managed");
-      }
     }
   }
 
@@ -682,9 +664,8 @@ export class GoogleSearchAdapter implements SiteAdapter {
       doc.body.appendChild(aside);
       this.auxiliaryHost = aside;
       for (const module of right) {
-        this.ledger.recordNodeRelocation(module);
         this.auxiliaryModules.add(module);
-        aside.appendChild(module);
+        this.ledger.relocate(module, aside);
       }
       const win = doc.defaultView;
       const column = doc.getElementById("center_col") ?? doc.getElementById("rso");
@@ -733,27 +714,26 @@ export class GoogleSearchAdapter implements SiteAdapter {
   ): void {
     // Grid/flex can position existing panes without detaching Google's live AI component.
     if (!isGrid && !isFlex && overview.nextElementSibling !== results) {
-      this.ledger.recordNodeRelocation(overview);
-      rcnt.insertBefore(overview, results);
+      this.ledger.relocate(overview, rcnt, results);
     }
-    overview.style.setProperty("grid-column", "2 / span 12", "important");
-    results.style.setProperty("grid-column", "14 / -1", "important");
+    this.ledger.setStyle(overview, "grid-column", "2 / span 12", "important");
+    this.ledger.setStyle(results, "grid-column", "14 / -1", "important");
     for (const property of ["background-image", "background-repeat", "background-position", "background-size"]) {
-      results.style.setProperty(property, overview.style.getPropertyValue(property), "important");
-      overview.style.removeProperty(property);
+      this.ledger.setStyle(results, property, overview.style.getPropertyValue(property), "important");
+      this.ledger.removeStyle(overview, property);
     }
-    overview.style.setProperty("margin-left", "0", "important");
-    overview.style.setProperty("padding-left", "0", "important");
-    results.style.setProperty("padding-left", PANE_WHITESPACE_PADDING, "important");
+    this.ledger.setStyle(overview, "margin-left", "0", "important");
+    this.ledger.setStyle(overview, "padding-left", "0", "important");
+    this.ledger.setStyle(results, "padding-left", PANE_WHITESPACE_PADDING, "important");
     // Both columns can shrink at desktop widths without changing native text sizes.
     for (const pane of [overview, results]) {
-      pane.style.setProperty("min-width", "0", "important");
-      pane.style.setProperty("width", isGrid ? "100%" : "calc(50% - 20px)", "important");
-      if (isFlex) pane.style.setProperty("flex", "1 1 0", "important");
+      this.ledger.setStyle(pane, "min-width", "0", "important");
+      this.ledger.setStyle(pane, "width", isGrid ? "100%" : "calc(50% - 20px)", "important");
+      if (isFlex) this.ledger.setStyle(pane, "flex", "1 1 0", "important");
     }
-    overview.style.setProperty("max-width", `${AI_OVERVIEW_MAX_TEXT_WIDTH_PX}px`, "important");
-    results.style.removeProperty("max-width");
-    results.style.setProperty("max-width", "none", "important");
+    this.ledger.setStyle(overview, "max-width", `${AI_OVERVIEW_MAX_TEXT_WIDTH_PX}px`, "important");
+    this.ledger.removeStyle(results, "max-width");
+    this.ledger.setStyle(results, "max-width", "none", "important");
     const win = rcnt.ownerDocument.defaultView;
     const frameWidth = rcnt.getBoundingClientRect().width || (win?.innerWidth ?? 0);
     if (frameWidth > 1000) {
@@ -761,7 +741,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
       const availableRightWhitespace = frameWidth - approxRailLeft - 652;
       if (availableRightWhitespace > 0) {
         const extraWidth = Math.round(availableRightWhitespace * 0.5);
-        results.style.setProperty("max-width", `${652 + extraWidth}px`, "important");
+        this.ledger.setStyle(results, "max-width", `${652 + extraWidth}px`, "important");
       }
     }
   }
@@ -813,9 +793,9 @@ export class GoogleSearchAdapter implements SiteAdapter {
 
     // Measure Google's own layout, not a previous pass's
     for (const [grid, original] of this.centeredGrids) {
-      grid.style.setProperty("grid-template-columns", original.value, original.priority);
+      this.ledger.setStyle(grid, "grid-template-columns", original.value, original.priority);
     }
-    rail.style.setProperty("padding-right", RIGHT_EDGE_WHITESPACE_PADDING, "important");
+    this.ledger.setStyle(rail, "padding-right", RIGHT_EDGE_WHITESPACE_PADDING, "important");
 
     // Right-to-left pages mirror the grid, so the margins below would be measured from the wrong edge
     const rcntStyle = win.getComputedStyle(rcnt);
@@ -854,7 +834,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
         const extraWidth = Math.round(availableRightWhitespace * 0.5);
         const currentWidth = railTextRight - railTextLeft;
         const targetWidth = Math.max(652, currentWidth) + extraWidth;
-        rail.style.setProperty("max-width", `${targetWidth}px`, "important");
+        this.ledger.setStyle(rail, "max-width", `${targetWidth}px`, "important");
       }
       const keepWidthMargin = (resultsLeft + rightMargin) / 2;
       margin = Math.max(
@@ -905,19 +885,18 @@ export class GoogleSearchAdapter implements SiteAdapter {
         continue;
       }
       if (!this.centeredGrids.has(grid)) {
-        this.ledger.recordStyle(grid);
-        grid.setAttribute("data-myspace-managed", "true");
+        this.ledger.setAttribute(grid, "data-myspace-managed", "true");
         this.centeredGrids.set(grid, {
           value: grid.style.getPropertyValue("grid-template-columns"),
           priority: grid.style.getPropertyPriority("grid-template-columns"),
         });
       }
-      grid.style.setProperty("grid-template-columns", next, "important");
+      this.ledger.setStyle(grid, "grid-template-columns", next, "important");
     }
     if (!isOverviewLeft) {
-      rail.style.setProperty("padding-right", `${railPaddingRight + margin - rightMargin}px`, "important");
+      this.ledger.setStyle(rail, "padding-right", `${railPaddingRight + margin - rightMargin}px`, "important");
     } else {
-      rail.style.setProperty("padding-right", RIGHT_EDGE_WHITESPACE_PADDING, "important");
+      this.ledger.setStyle(rail, "padding-right", RIGHT_EDGE_WHITESPACE_PADDING, "important");
     }
   }
 
@@ -957,9 +936,8 @@ export class GoogleSearchAdapter implements SiteAdapter {
     }
     if (!results || !this.shouldExtractVideos(doc)) return;
     for (const block of this.findVideoBlocks(results)) {
-      this.ledger.recordNodeRelocation(block);
       this.videoModules.add(block);
-      this.getVideoPanel(doc).panel.appendChild(block);
+      this.ledger.relocate(block, this.getVideoPanel(doc).panel);
     }
     const panel = this.videoEdgePanel;
     if (!panel) return;
@@ -983,19 +961,19 @@ export class GoogleSearchAdapter implements SiteAdapter {
     return this.videoEdgePanel;
   }
 
-  private restoreContent(): void {
-    const removed = [...this.videoModules, ...this.questionModules, ...this.relatedModules, ...this.auxiliaryModules].filter((node) => !node.isConnected);
-    this.ledger.restore();
-    for (const node of removed) node.remove();
-    this.videoEdgePanel?.destroy();
-    this.questionEdgePanel?.destroy();
-    this.relatedEdgePanel?.destroy();
+  private restoreContent(): RestoreOutcome {
+    const outcome = this.ledger.restore();
+    // A panel that still holds native content the page can no longer take back stays usable.
+    for (const panel of [this.videoEdgePanel, this.questionEdgePanel, this.relatedEdgePanel]) {
+      if (panel && !outcome.retained.includes(panel.host)) panel.destroy();
+    }
     this.videoEdgePanel = this.questionEdgePanel = this.relatedEdgePanel = null;
     this.videoModules.clear();
     this.questionModules.clear();
     this.relatedModules.clear();
     this.auxiliaryModules.clear();
     this.auxiliaryHost = null;
+    return outcome;
   }
 
   private hideOverviewSourceCards(overview: HTMLElement): void {
@@ -1009,9 +987,8 @@ export class GoogleSearchAdapter implements SiteAdapter {
         !group.parentElement.querySelector(protectedContent)) {
         group = group.parentElement;
       }
-      this.ledger.recordStyle(group);
       if (group.style.display !== "none" || group.style.getPropertyPriority("display") !== "important") {
-        group.style.setProperty("display", "none", "important");
+        this.ledger.setStyle(group, "display", "none", "important");
       }
       return true;
     };
@@ -1649,13 +1626,12 @@ export class GoogleSearchAdapter implements SiteAdapter {
   private moveRelatedSearches(doc: Document): void {
     if (this.relatedPlacement !== "edge" || !canPlaceGoogleToolbar(doc)) return;
     for (const block of this.findRelatedSearchBlocks(doc)) {
-      this.ledger.recordNodeRelocation(block);
       this.relatedModules.add(block);
       if (!this.relatedEdgePanel) {
         this.relatedEdgePanel = new GoogleEdgePanel(doc, "myspace-google-related", "Related searches", "Related searches", 30);
         this.ledger.recordCreatedElement(this.relatedEdgePanel.host);
       }
-      this.relatedEdgePanel.panel.appendChild(block);
+      this.ledger.relocate(block, this.relatedEdgePanel.panel);
     }
   }
 
@@ -1663,13 +1639,11 @@ export class GoogleSearchAdapter implements SiteAdapter {
     if (this.questionsPlacement === "results") return;
     for (const block of this.findQuestionBlocks(doc)) {
       // Move the native module so question handlers survive; the ledger restores its exact position.
-      this.ledger.recordNodeRelocation(block);
       this.questionModules.add(block);
-      this.ledger.recordStyle(block);
-      block.style.setProperty("width", "100%", "important");
-      block.style.setProperty("max-width", "100%", "important");
-      block.style.setProperty("box-sizing", "border-box", "important");
-      this.getPeopleAlsoAskPanel(doc).appendChild(block);
+      this.ledger.setStyle(block, "width", "100%", "important");
+      this.ledger.setStyle(block, "max-width", "100%", "important");
+      this.ledger.setStyle(block, "box-sizing", "border-box", "important");
+      this.ledger.relocate(block, this.getPeopleAlsoAskPanel(doc));
     }
   }
 
