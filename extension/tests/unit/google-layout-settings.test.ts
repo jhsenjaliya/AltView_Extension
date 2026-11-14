@@ -59,9 +59,7 @@ describe("Google module placement controls", () => {
     const controller = new SitePreferencesController(() => {});
     controller.load(DEFAULT_PREFERENCES, "google.com");
     for (const [id, value] of [
-      ["googleSearchVideosPlacement", "results"],
-      ["googleSearchPeopleAlsoAskPlacement", "results"],
-      ["googleSearchRelatedSearchesPlacement", "right-when-available"],
+      ["googleSearchExtraSections", "edge"],
       ["googleSearchHideAiSourceCards", "native"],
       ["googleSearchResultDensity", "native"],
     ]) {
@@ -72,14 +70,13 @@ describe("Google module placement controls", () => {
       await Promise.resolve();
     }
     expect(controller.getGoogleLayoutPreferences()).toEqual({
-      googleSearchVideosPlacement: "results", googleSearchPeopleAlsoAskPlacement: "results",
-      googleSearchRelatedSearchesPlacement: "right-when-available",
+      googleSearchExtraSections: "edge",
       googleSearchHideAiSourceCards: false, googleSearchResultDensity: "native",
     });
     const toggle = document.getElementById("siteAlternateViewEnabled") as HTMLInputElement;
     toggle.checked = false;
     toggle.dispatchEvent(new Event("change"));
-    expect((document.getElementById("googleSearchVideosPlacement") as HTMLSelectElement).disabled).toBe(true);
-    expect(controller.getGoogleLayoutPreferences().googleSearchVideosPlacement).toBe("results");
+    expect((document.getElementById("googleSearchExtraSections") as HTMLSelectElement).disabled).toBe(true);
+    expect(controller.getGoogleLayoutPreferences().googleSearchExtraSections).toBe("edge");
   });
 });

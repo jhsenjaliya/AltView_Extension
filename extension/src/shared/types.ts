@@ -313,9 +313,12 @@ export interface UserPreferences {
   debugShowAllWhitespace: boolean;
   siteRestructuringEnabled: boolean;
   googleSearchAiOverviewSide: "left" | "right";
-  googleSearchVideosPlacement: "edge" | "results";
-  googleSearchPeopleAlsoAskPlacement: "edge" | "results";
-  googleSearchRelatedSearchesPlacement: "edge" | "results" | "right-when-available";
+  /**
+   * Where Google's extra result sections (Videos, products, People also ask, …) go:
+   * "side" = the free column (below the AI Overview, or right of results without one),
+   * "edge" = Tools row dropdowns, "results" = left where Google put them.
+   */
+  googleSearchExtraSections: "side" | "edge" | "results";
   googleSearchHideAiSourceCards: boolean;
   googleSearchResultDensity: "native" | "compact";
   siteViewsExcludedDomains: string[];

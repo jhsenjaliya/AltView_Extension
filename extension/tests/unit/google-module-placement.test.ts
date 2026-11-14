@@ -4,6 +4,10 @@ import { DEFAULT_PREFERENCES } from "../../src/shared/constants";
 
 const related = '<section id="related"><h2>People also search for</h2><a href="/search?q=one">One</a><a href="/search?q=two">Two</a></section>';
 const questions = '<div class="MjjYud" id="questions"><h2>People also ask</h2><button aria-expanded="false">Why?</button></div>';
+// Live Google wraps each section in a .MjjYud module.
+const relatedModule = '<div class="MjjYud" id="related"><h2>People also search for</h2><a href="/search?q=one">One</a><a href="/search?q=two">Two</a></div>';
+const EDGE = { ...DEFAULT_PREFERENCES, googleSearchExtraSections: "edge" as const };
+const SIDE = { ...DEFAULT_PREFERENCES, googleSearchExtraSections: "side" as const };
 const page = (content: string, rhs = "") => `<div id="rcnt"><div id="center_col"><div id="search"><div id="rso">
   <div class="g"><h3>Native web result</h3></div>${content}</div></div></div>${rhs}</div>`;
 
@@ -14,7 +18,7 @@ describe("conservative Google module placement", () => {
     width = window.innerWidth;
     Object.defineProperty(window, "innerWidth", { configurable: true, value: 1440 });
     adapter = new GoogleSearchAdapter();
-    adapter.configure({ ...DEFAULT_PREFERENCES, googleSearchRelatedSearchesPlacement: "right-when-available" });
+    adapter.configure(EDGE);
   });
   afterEach(() => {
     adapter.restore();
@@ -32,35 +36,44 @@ describe("conservative Google module placement", () => {
     },
   );
 
-  it.each(["block", "flex", "grid"])("preserves existing context in a native %s right column", (display) => {
-    document.body.innerHTML = page(related + questions, '<div id="rhs"><article id="context">Knowledge card</article></div>');
+  it.each(["block", "flex", "grid"])("stacks sections below Google's own side panel in a native %s right column", (display) => {
+    adapter.configure(SIDE);
+    document.body.innerHTML = page(relatedModule + questions, '<div id="rhs"><article id="context">Knowledge card</article></div>');
     document.getElementById("rcnt")!.style.display = display;
     const markup = document.body.innerHTML;
     const probe = adapter.probe(document);
-    expect(probe.targets?.map((node) => node.id)).toEqual(["questions"]);
+    expect(probe.targets?.map((node) => node.id)).toEqual(["related", "questions"]);
     expect(adapter.apply(document, probe)).toBe(true);
-    expect(document.querySelector("#rhs > #context")).not.toBeNull();
-    expect(document.querySelector("#rso > #related")).not.toBeNull();
-    expect(document.querySelector("#myspace-google-paa-panel > #questions")).not.toBeNull();
-    adapter.probe(document);
-    expect(document.querySelectorAll("#myspace-google-paa")).toHaveLength(1);
+    expect(Array.from(document.getElementById("rhs")!.children).map((node) => node.id)).toEqual(["context", "questions", "related"]);
+    expect(document.getElementById("myspace-google-side")).toBeNull();
+    expect(document.getElementById("myspace-google-paa")).toBeNull();
     adapter.restore();
     expect(document.body.innerHTML).toBe(markup);
   });
 
-  it.each([1000, 1099, 1100, 1440])("moves related searches only when the %i px viewport has capacity", (viewport) => {
+  it.each([1000, 1099, 1100, 1440])("uses the side column only when the %i px viewport has capacity", (viewport) => {
+    adapter.configure(SIDE);
     Object.defineProperty(window, "innerWidth", { configurable: true, value: viewport });
-    document.body.innerHTML = page(related + questions);
+    document.body.innerHTML = page(relatedModule + questions);
     const probe = adapter.probe(document);
-    expect(probe.targets?.map((node) => node.id)).toEqual(viewport >= 1100 ? ["related", "questions"] : ["questions"]);
+    expect(probe.targets?.map((node) => node.id)).toEqual(["related", "questions"]);
     expect(adapter.apply(document, probe)).toBe(true);
-    expect(document.querySelector(viewport >= 1100 ? "#myspace-google-fallback > #related" : "#rso > #related")).not.toBeNull();
+    if (viewport >= 1100) {
+      expect(Array.from(document.getElementById("myspace-google-side")!.children).map((node) => node.id)).toEqual(["questions", "related"]);
+    } else {
+      expect(document.getElementById("myspace-google-side")).toBeNull();
+      expect(document.querySelector("#myspace-google-related-panel > #related")).not.toBeNull();
+      expect(document.querySelector("#myspace-google-paa-panel > #questions")).not.toBeNull();
+    }
   });
 
   it("uses the remaining space beside native results as a capacity constraint", () => {
-    document.body.innerHTML = page(related + questions);
+    adapter.configure(SIDE);
+    document.body.innerHTML = page(relatedModule + questions);
     document.getElementById("center_col")!.getBoundingClientRect = () => new DOMRect(180, 200, 1000, 1000);
-    expect(adapter.probe(document).targets?.map((node) => node.id)).toEqual(["questions"]);
+    expect(adapter.apply(document, adapter.probe(document))).toBe(true);
+    expect(document.getElementById("myspace-google-side")).toBeNull();
+    expect(document.querySelector("#myspace-google-paa-panel > #questions")).not.toBeNull();
   });
 
   it.each([1000, 1099, 1100])("requires two readable columns before moving AI at %i px", (viewport) => {
@@ -71,9 +84,11 @@ describe("conservative Google module placement", () => {
   });
 
   it.each(['style="display:none"', "hidden"])("does not reveal a hidden native right column (%s)", (attribute) => {
-    document.body.innerHTML = page(related + questions, `<div id="rhs" ${attribute}><div>Hidden native card</div></div>`);
+    adapter.configure(SIDE);
+    document.body.innerHTML = page(relatedModule + questions, `<div id="rhs" ${attribute}><div>Hidden native card</div></div>`);
     expect(adapter.apply(document, adapter.probe(document))).toBe(true);
-    expect(document.querySelector("#rso > #related")).not.toBeNull();
+    expect(document.querySelector("#myspace-google-side > #related")).not.toBeNull();
+    expect(document.querySelector("#rhs #related")).toBeNull();
     expect(document.getElementById("rhs")!.getAttribute("style")).toBe(attribute.startsWith("style") ? "display:none" : null);
   });
 
@@ -130,7 +145,7 @@ describe("conservative Google module placement", () => {
   it.each(["left", "right"] as const)("separates Related searches from a shared AI pane while retaining AI on the %s", (side) => {
     document.body.innerHTML = `<div id="rcnt" style="display:grid"><div id="shared-ai-pane">${related}<div id="Odp5De"><h2>AI Overview</h2><p>A usable solar explanation.</p></div></div><div id="center_col"><div id="search"><div id="rso"><div class="g">Native results</div></div></div></div></div>`;
     const markup = document.body.innerHTML;
-    adapter.configure({ ...DEFAULT_PREFERENCES, googleSearchAiOverviewSide: side });
+    adapter.configure({ ...EDGE, googleSearchAiOverviewSide: side });
     expect(adapter.apply(document, adapter.probe(document))).toBe(true);
     expect(document.querySelector("#myspace-google-related-panel > #related")).not.toBeNull();
     expect(document.querySelector("#shared-ai-pane #related")).toBeNull();
@@ -139,8 +154,8 @@ describe("conservative Google module placement", () => {
     expect(document.body.innerHTML).toBe(markup);
   });
 
-  it("defaults related searches to an edge widget without creating a right column", () => {
-    adapter.configure(DEFAULT_PREFERENCES);
+  it("puts related searches in a Tools row widget without creating a right column", () => {
+    adapter.configure(EDGE);
     document.body.innerHTML = page(related + questions);
     const markup = document.body.innerHTML;
     const module = document.getElementById("related")!;
@@ -159,7 +174,7 @@ describe("conservative Google module placement", () => {
   });
 
   it("keeps a pinned Questions panel open when related searches arrive after AI", async () => {
-    adapter.configure(DEFAULT_PREFERENCES);
+    adapter.configure(EDGE);
     document.body.innerHTML = page(questions);
     document.getElementById("center_col")!.insertAdjacentHTML("afterbegin", '<div id="Odp5De"><h2>AI Overview</h2><p>A solar explanation.</p></div>');
     expect(adapter.apply(document, adapter.probe(document))).toBe(true);
@@ -174,7 +189,7 @@ describe("conservative Google module placement", () => {
   });
 
   it("removes an empty Related widget without resurrecting Google's deleted content", async () => {
-    adapter.configure(DEFAULT_PREFERENCES);
+    adapter.configure(EDGE);
     document.body.innerHTML = page(related);
     expect(adapter.apply(document, adapter.probe(document))).toBe(true);
     document.getElementById("related")!.remove();
@@ -185,17 +200,17 @@ describe("conservative Google module placement", () => {
   });
 
   it("restores related searches exactly across all supported placement changes", () => {
-    document.body.innerHTML = page(related);
+    document.body.innerHTML = page(relatedModule);
     const markup = document.body.innerHTML;
-    for (const placement of ["edge", "results", "right-when-available", "edge"] as const) {
-      adapter.configure({ ...DEFAULT_PREFERENCES, googleSearchRelatedSearchesPlacement: placement });
+    for (const placement of ["edge", "results", "side", "edge"] as const) {
+      adapter.configure({ ...DEFAULT_PREFERENCES, googleSearchExtraSections: placement });
       const probe = adapter.probe(document);
       if (placement === "results") {
         expect(probe.status).toBe("ineligible");
         expect(document.querySelector("#rso > #related")).not.toBeNull();
       } else {
         expect(adapter.apply(document, probe)).toBe(true);
-        expect(document.querySelector(placement === "edge" ? "#myspace-google-related-panel > #related" : "#myspace-google-fallback > #related")).not.toBeNull();
+        expect(document.querySelector(placement === "edge" ? "#myspace-google-related-panel > #related" : "#myspace-google-side > #related")).not.toBeNull();
       }
     }
     adapter.restore();
@@ -203,7 +218,7 @@ describe("conservative Google module placement", () => {
   });
 
   it("does not promote AI markers inside an ordinary web result", () => {
-    adapter.configure(DEFAULT_PREFERENCES);
+    adapter.configure(EDGE);
     document.body.innerHTML = page('<div class="g"><div id="Odp5De"><h2>AI Overview</h2><p>An article about AI.</p></div></div>' + related);
     const probe = adapter.probe(document);
     expect(probe.target?.id).toBe("related");
@@ -211,7 +226,7 @@ describe("conservative Google module placement", () => {
   });
 
   it("does not extract a shared related-search wrapper that includes an unrelated module", () => {
-    adapter.configure(DEFAULT_PREFERENCES);
+    adapter.configure(EDGE);
     document.body.innerHTML = page('<section><h2>People also search for</h2><h2>Weather</h2><p>Sunny</p><a href="/search?q=one">One</a><a href="/search?q=two">Two</a></section>');
     const markup = document.body.innerHTML;
     expect(adapter.probe(document).status).toBe("ineligible");
@@ -219,7 +234,7 @@ describe("conservative Google module placement", () => {
   });
 
   it("keeps modules native when there is no usable space after Google's Tools controls", () => {
-    adapter.configure(DEFAULT_PREFERENCES);
+    adapter.configure(EDGE);
     document.body.innerHTML = '<nav id="top_nav"><a role="tab">All</a><button>Tools</button></nav>' + page(related + questions);
     document.querySelector("#top_nav a")!.getBoundingClientRect = () => new DOMRect(180, 180, 30, 40);
     document.querySelector("#top_nav button")!.getBoundingClientRect = () => new DOMRect(1350, 180, 80, 40);

@@ -63,13 +63,11 @@ export class SitePreferencesController {
     });
     element<HTMLDivElement>("googleSearchLayout").addEventListener("change", async (event) => {
       const id = (event.target as HTMLElement | null)?.id;
-      if (!["googleSearchVideosPlacement", "googleSearchPeopleAlsoAskPlacement", "googleSearchRelatedSearchesPlacement", "googleSearchHideAiSourceCards", "googleSearchResultDensity"].includes(id || "")) return;
+      if (!["googleSearchExtraSections", "googleSearchHideAiSourceCards", "googleSearchResultDensity"].includes(id || "")) return;
       this.selectionTouched = true;
-      const related = element<HTMLSelectElement>("googleSearchRelatedSearchesPlacement").value;
+      const sections = element<HTMLSelectElement>("googleSearchExtraSections").value;
       const updates: ReturnType<SitePreferencesController["getGoogleLayoutPreferences"]> = {
-        googleSearchVideosPlacement: element<HTMLSelectElement>("googleSearchVideosPlacement").value === "results" ? "results" : "edge",
-        googleSearchPeopleAlsoAskPlacement: element<HTMLSelectElement>("googleSearchPeopleAlsoAskPlacement").value === "results" ? "results" : "edge",
-        googleSearchRelatedSearchesPlacement: related === "results" || related === "right-when-available" ? related : "edge",
+        googleSearchExtraSections: sections === "edge" || sections === "results" ? sections : "side",
         googleSearchHideAiSourceCards: element<HTMLSelectElement>("googleSearchHideAiSourceCards").value !== "native",
         googleSearchResultDensity: element<HTMLSelectElement>("googleSearchResultDensity").value === "native" ? "native" : "compact",
       };
@@ -138,11 +136,9 @@ export class SitePreferencesController {
   getDomainSettings(): Record<string, DomainSettings> { return this.draft; }
   getAiOverviewSide(): UserPreferences["googleSearchAiOverviewSide"] { return this.aiOverviewSide; }
 
-  getGoogleLayoutPreferences(): Pick<UserPreferences, "googleSearchVideosPlacement" | "googleSearchPeopleAlsoAskPlacement" | "googleSearchRelatedSearchesPlacement" | "googleSearchHideAiSourceCards" | "googleSearchResultDensity"> {
+  getGoogleLayoutPreferences(): Pick<UserPreferences, "googleSearchExtraSections" | "googleSearchHideAiSourceCards" | "googleSearchResultDensity"> {
     return {
-      googleSearchVideosPlacement: this.prefs.googleSearchVideosPlacement,
-      googleSearchPeopleAlsoAskPlacement: this.prefs.googleSearchPeopleAlsoAskPlacement,
-      googleSearchRelatedSearchesPlacement: this.prefs.googleSearchRelatedSearchesPlacement,
+      googleSearchExtraSections: this.prefs.googleSearchExtraSections,
       googleSearchHideAiSourceCards: this.prefs.googleSearchHideAiSourceCards,
       googleSearchResultDensity: this.prefs.googleSearchResultDensity,
     };
@@ -233,12 +229,10 @@ export class SitePreferencesController {
     const side = element<HTMLSelectElement>("googleSearchAiOverviewSide");
     side.value = this.aiOverviewSide;
     side.disabled = !alternate.checked;
-    element<HTMLSelectElement>("googleSearchVideosPlacement").value = this.prefs.googleSearchVideosPlacement;
-    element<HTMLSelectElement>("googleSearchPeopleAlsoAskPlacement").value = this.prefs.googleSearchPeopleAlsoAskPlacement;
-    element<HTMLSelectElement>("googleSearchRelatedSearchesPlacement").value = this.prefs.googleSearchRelatedSearchesPlacement;
+    element<HTMLSelectElement>("googleSearchExtraSections").value = this.prefs.googleSearchExtraSections;
     element<HTMLSelectElement>("googleSearchHideAiSourceCards").value = this.prefs.googleSearchHideAiSourceCards ? "hidden" : "native";
     element<HTMLSelectElement>("googleSearchResultDensity").value = this.prefs.googleSearchResultDensity;
-    for (const id of ["googleSearchVideosPlacement", "googleSearchPeopleAlsoAskPlacement", "googleSearchRelatedSearchesPlacement", "googleSearchHideAiSourceCards", "googleSearchResultDensity"]) {
+    for (const id of ["googleSearchExtraSections", "googleSearchHideAiSourceCards", "googleSearchResultDensity"]) {
       element<HTMLSelectElement>(id).disabled = !alternate.checked;
     }
     if (updateControls || selectedBefore !== this.selected) {

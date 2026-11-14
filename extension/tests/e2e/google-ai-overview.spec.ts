@@ -13,7 +13,7 @@ for (const mode of ["present", "missing", "unavailable"] as const) {
     const configure = async (enabled: boolean) => settings.evaluate(async (value) => {
       await chrome.storage.sync.set({ myspace_user_preferences: {
         enabled: value, siteRestructuringEnabled: value, googleSearchAiOverviewSide: "left",
-        googleSearchRelatedSearchesPlacement: "right-when-available",
+        googleSearchExtraSections: "side",
       } });
     }, enabled);
     await configure(false);
@@ -42,7 +42,7 @@ for (const mode of ["present", "missing", "unavailable"] as const) {
       const image = (await page.locator("#tie-images").boundingBox())!;
       expect(ai.x + ai.width).toBeLessThanOrEqual(image.x);
     } else {
-      await expect(page.locator("#myspace-google-fallback #tie-related")).toBeVisible();
+      await expect(page.locator("#myspace-google-side #tie-related")).toBeVisible();
       expect(await page.evaluate(() => ({
         root: document.getElementById("rcnt")!.getAttribute("style"),
         center: document.getElementById("center_col")!.getAttribute("style"),
@@ -51,7 +51,7 @@ for (const mode of ["present", "missing", "unavailable"] as const) {
       }))).toEqual({ root: native.root, center: native.center, results: native.results, imagesParent: native.imagesParent });
       await expect(page.locator("#myspace-google-result-styles")).toHaveCount(0);
       const original = (await page.locator("#center_col").boundingBox())!;
-      const fallback = (await page.locator("#myspace-google-fallback").boundingBox())!;
+      const fallback = (await page.locator("#myspace-google-side #tie-related").boundingBox())!;
       expect(fallback.x).toBeGreaterThanOrEqual(original.x + original.width + 24);
     }
     await page.screenshot({ path: path.resolve(process.cwd(), `test-results/tie-ai-${mode}.png`) });
@@ -69,7 +69,7 @@ for (const side of ["left", "right"] as const) {
     const configure = async (enabled: boolean) => settings.evaluate(async ({ enabled, side }) => {
       await chrome.storage.sync.set({ myspace_user_preferences: {
         enabled, siteRestructuringEnabled: enabled, googleSearchAiOverviewSide: side,
-        googleSearchRelatedSearchesPlacement: "edge",
+        googleSearchExtraSections: "edge",
       } });
     }, { enabled, side });
     await configure(false);
@@ -123,12 +123,13 @@ for (const side of ["left", "right"] as const) {
   });
 }
 
-// Exercise the retained right-side option in the existing regression cases.
+// Exercise the retained right-side option and the Tools row dropdowns in the existing regression
+// cases; the side column for extra sections has its own tests below.
 test.beforeEach(async ({ context, extensionId }) => {
   const settings = await context.newPage();
   await settings.goto(`chrome-extension://${extensionId}/config.html`);
   await settings.evaluate(async () => {
-    await chrome.storage.sync.set({ myspace_user_preferences: { googleSearchAiOverviewSide: "right" } });
+    await chrome.storage.sync.set({ myspace_user_preferences: { googleSearchAiOverviewSide: "right", googleSearchExtraSections: "edge" } });
   });
   await settings.close();
 });
@@ -907,4 +908,85 @@ test("keeps People also ask in the native results column on narrow screens", asy
   await expect(page.locator("#rhs")).toHaveCount(0);
   await page.locator("#paa-question-1").click();
   await expect(page.locator("#paa-answer-1")).toBeVisible();
+});
+
+test.describe("extra sections in the side column", () => {
+  const useSideColumn = async (page: import("@playwright/test").Page, context: import("@playwright/test").BrowserContext, extensionId: string, prefs: Record<string, unknown> = {}) => {
+    const settings = await context.newPage();
+    await settings.goto(`chrome-extension://${extensionId}/config.html`);
+    await settings.evaluate(async (extra) => {
+      await chrome.storage.sync.set({ myspace_user_preferences: { googleSearchExtraSections: "side", ...extra } });
+    }, prefs);
+    // A background tab gets no rendering frames, which layout checks and details elements need.
+    await page.bringToFront();
+    return settings;
+  };
+
+  test("without an AI Overview, keeps results on the left and moves Questions to the right column", async ({ page, context, extensionId }) => {
+    const settings = await useSideColumn(page, context, extensionId);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`${FIXTURE_ROOT}/google-search-custom-answers.html`);
+    await expect(page.locator("html")).toHaveAttribute("data-myspace-adapter-state", "transformed");
+    const column = page.locator("#myspace-google-side");
+    await expect(column.locator("#paa-block")).toBeVisible();
+    await expect(page.locator("#rso #weather-block")).toBeVisible();
+    await expect(page.locator("#center_col #rso .tF2Cxc")).toHaveCount(3);
+    await expect(page.locator("#myspace-google-paa")).toHaveCount(0);
+    const results = (await page.locator("#center_col").boundingBox())!;
+    const side = (await column.boundingBox())!;
+    expect(side.x).toBeGreaterThanOrEqual(results.x + results.width + 24);
+    expect(side.x + side.width).toBeLessThanOrEqual(1440);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+    // Google's delegated handlers still reach the moved module.
+    await expect(page.locator("#paa-answer-1")).toBeHidden();
+    await page.locator("#myspace-google-side #paa-question-1").click();
+    await expect(page.locator("#paa-answer-1")).toBeVisible();
+    await page.screenshot({ path: path.resolve(process.cwd(), "test-results/google-side-column-no-ai.png"), fullPage: true });
+    await settings.evaluate(async () => {
+      await chrome.storage.sync.set({ myspace_user_preferences: { enabled: false, siteRestructuringEnabled: false } });
+    });
+    await expect(page.locator("#myspace-google-side")).toHaveCount(0);
+    await expect(page.locator("#rso #paa-block")).toBeVisible();
+    await settings.close();
+  });
+
+  test("with an AI Overview, stacks a late Questions section below the overview", async ({ page, context, extensionId }) => {
+    const settings = await useSideColumn(page, context, extensionId, { googleSearchAiOverviewSide: "left" });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`${FIXTURE_ROOT}/google-search-with-ai-overview.html`);
+    await expect(page.locator("#rhs #ai-overview-block")).toBeVisible();
+    await page.evaluate(() => {
+      document.getElementById("rso")!.insertAdjacentHTML("afterbegin", `
+        <div class="ULSxyf" id="late-paa" style="margin-top: 7px"><h2>People also ask</h2>
+          <details><summary>How does it work?</summary><p id="paa-answer">It converts sunlight to electricity.</p></details></div>`);
+    });
+    const paa = page.locator("#rhs > #late-paa");
+    await expect(paa).toBeVisible();
+    const ai = (await page.locator("#rhs #ai-overview-block").boundingBox())!;
+    const box = (await paa.boundingBox())!;
+    expect(box.y).toBeGreaterThanOrEqual(ai.y + ai.height);
+    expect(Math.abs(box.x - ai.x)).toBeLessThan(2);
+    await expect(page.locator("#myspace-google-paa")).toHaveCount(0);
+    await paa.locator("summary").click();
+    await expect(page.locator("#paa-answer")).toBeVisible();
+    await settings.evaluate(async () => {
+      await chrome.storage.sync.set({ myspace_user_preferences: { enabled: false, siteRestructuringEnabled: false } });
+    });
+    await expect(page.locator("#rso > #late-paa:first-child")).toBeVisible();
+    await expect(page.locator("#late-paa")).toHaveAttribute("style", "margin-top: 7px");
+    await settings.close();
+  });
+
+  test("falls back to the Tools row when the window is too narrow for a right column", async ({ page, context, extensionId }) => {
+    const settings = await useSideColumn(page, context, extensionId);
+    await page.setViewportSize({ width: 1050, height: 900 });
+    await page.goto(`${FIXTURE_ROOT}/google-search-custom-answers.html`);
+    await expect(page.locator("html")).toHaveAttribute("data-myspace-adapter-state", "transformed");
+    await expect(page.locator("#myspace-google-side")).toHaveCount(0);
+    await expect(page.locator("#myspace-google-paa")).toHaveCount(1);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await expect(page.locator("#myspace-google-side #paa-block")).toBeVisible();
+    await expect(page.locator("#myspace-google-paa")).toHaveCount(0);
+    await settings.close();
+  });
 });

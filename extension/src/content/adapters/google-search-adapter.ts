@@ -2,6 +2,7 @@ import type { AdapterProbeResult, AdapterSafetyStatus, SiteAdapter, UserPreferen
 import { TransactionLedger, type RestoreOutcome } from "./transaction-ledger";
 import { GoogleEdgePanel } from "./google-edge-panel";
 import { AiOverviewExpander, GOOGLE_AI_ANSWER_EXPANDER } from "./google-ai-expansion";
+import { findSideSections } from "./google-sections";
 import { attachGoogleToolbarControl, canPlaceGoogleToolbar, googleToolbarBoxes } from "./google-search-toolbar";
 import {
   AI_OVERVIEW_TITLE,
@@ -70,6 +71,10 @@ const RAIL_MIN_TEXT_WIDTH_PX = 320;
 // Maximum width for the AI Overview pane on the left, increased to provide a spacious reading layout
 const AI_OVERVIEW_MAX_TEXT_WIDTH_PX = 720;
 
+// Widest the side column of extra sections grows; Google designs those sections for 652px.
+const SIDE_COLUMN_MAX_WIDTH_PX = 600;
+const SIDE_COLUMN_EDGE_PADDING = "24px";
+
 export interface TimeFilterOption {
   label: string;
   param: string;
@@ -127,14 +132,16 @@ export class GoogleSearchAdapter implements SiteAdapter {
   private resultModulesObserver: MutationObserver | null = null;
   private videoEdgePanel: GoogleEdgePanel | null = null;
   private readonly videoModules = new Set<HTMLElement>();
-  private videosPlacement: "edge" | "results" = "edge";
-  private questionsPlacement: "edge" | "results" = "edge";
-  private relatedPlacement: UserPreferences["googleSearchRelatedSearchesPlacement"] = "edge";
+  private sectionsPlacement: UserPreferences["googleSearchExtraSections"] = "side";
+  // Whether this layout puts extra sections in a side column instead of Tools row dropdowns.
+  private sideActive = false;
+  // Where extra sections are stacked: below the overview, Google's side panel, or our column.
+  private sideHost: HTMLElement | null = null;
+  // Sections moved into sideHost, with their priority (google-sections.ts).
+  private readonly sideSections = new Map<HTMLElement, number>();
   private hideSourceCards = true;
   private resultDensity: "native" | "compact" = "compact";
   private detachTimeFilterListener: (() => void) | null = null;
-  private auxiliaryHost: HTMLElement | null = null;
-  private readonly auxiliaryModules = new Set<HTMLElement>();
   private detachAuxiliaryLayout: (() => void) | null = null;
 
   private readonly lifecycle = new SafetyLifecycle();
@@ -154,18 +161,14 @@ export class GoogleSearchAdapter implements SiteAdapter {
 
   configure(prefs: UserPreferences): void {
     const side = prefs.googleSearchAiOverviewSide === "right" ? "right" : "left";
-    const videos = prefs.googleSearchVideosPlacement === "results" ? "results" : "edge";
-    const questions = prefs.googleSearchPeopleAlsoAskPlacement === "results" ? "results" : "edge";
-    const related = prefs.googleSearchRelatedSearchesPlacement === "results" || prefs.googleSearchRelatedSearchesPlacement === "right-when-available" ? prefs.googleSearchRelatedSearchesPlacement : "edge";
+    const sections = prefs.googleSearchExtraSections === "edge" || prefs.googleSearchExtraSections === "results" ? prefs.googleSearchExtraSections : "side";
     const hideSources = prefs.googleSearchHideAiSourceCards !== false;
     const density = prefs.googleSearchResultDensity === "native" ? "native" : "compact";
-    if (side !== this.aiOverviewSide || videos !== this.videosPlacement ||
-      questions !== this.questionsPlacement || related !== this.relatedPlacement || hideSources !== this.hideSourceCards || density !== this.resultDensity) {
+    if (side !== this.aiOverviewSide || sections !== this.sectionsPlacement ||
+      hideSources !== this.hideSourceCards || density !== this.resultDensity) {
       this.restore();
       this.aiOverviewSide = side;
-      this.videosPlacement = videos;
-      this.questionsPlacement = questions;
-      this.relatedPlacement = related;
+      this.sectionsPlacement = sections;
       this.hideSourceCards = hideSources;
       this.resultDensity = density;
     }
@@ -253,7 +256,9 @@ export class GoogleSearchAdapter implements SiteAdapter {
     let target = candidates[0];
     let targets: HTMLElement[] | undefined;
     if (!target) {
-      const customAnswers = this.findFallbackModules(doc);
+      const customAnswers = this.sectionsPlacement === "side" && this.canUseSideColumn(doc)
+        ? findSideSections(doc).map((section) => section.block)
+        : this.findFallbackModules(doc);
       const results = doc.getElementById("rso");
       if (!customAnswers.length && results && this.shouldExtractVideos(doc)) customAnswers.push(...this.findVideoBlocks(results));
       if (customAnswers.length === 0) {
@@ -356,6 +361,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
     if (!this.transformed || this.lifecycle.state !== "active") return;
     this.movePeopleAlsoAsk(doc);
     this.moveRelatedSearches(doc);
+    this.placeSideSections(doc);
     this.attachTimeFilter(doc);
     this.startExpansion();
     this.requestVerification?.();
@@ -363,6 +369,8 @@ export class GoogleSearchAdapter implements SiteAdapter {
 
   private applyOverview(doc: Document, target: HTMLElement): boolean {
     const customAnswers = null as HTMLElement[] | null;
+    // Extra sections go below the overview, in the same column, instead of Tools row dropdowns.
+    this.sideActive = this.sectionsPlacement === "side";
     this.moveRelatedSearches(doc);
     // 1. Find main container (#rcnt) and center column (#center_col)
     const centerCol = doc.getElementById("center_col") ?? target.closest("#center_col");
@@ -672,6 +680,10 @@ export class GoogleSearchAdapter implements SiteAdapter {
     this.transformed = true;
     this.currentTarget = target;
     this.panes = centerCol ? { results: centerCol as HTMLElement, overview: railHost } : null;
+    if (this.sideActive) {
+      this.sideHost = railHost;
+      this.placeSideSections(doc);
+    }
     this.attachTimeFilter(doc);
     this.installResultStyles(doc);
     this.startResultModulesWatcher(doc, railHost, doc.getElementById("rso"));
@@ -710,6 +722,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
     this.currentTarget = null;
     this.mode = null;
     this.panes = null;
+    this.sideActive = false;
     this.baseState = null;
     return outcome;
   }
@@ -802,9 +815,12 @@ export class GoogleSearchAdapter implements SiteAdapter {
     }
     // An AI Overview that streams in after custom answers were placed takes over the layout.
     if (this.findAiOverviewContainers(doc).length > 0) return false;
-    if (this.relatedPlacement === "right-when-available" && this.canUseAuxiliaryColumn(doc) &&
-      this.findRelatedSearchBlocks(doc).length > 0) return false;
-    return !(this.auxiliaryHost && !this.canUseAuxiliaryColumn(doc));
+    if (this.sectionsPlacement !== "side") return true;
+    // The side column needs room; dropdowns give way to it once the window is wide enough.
+    const room = this.canUseSideColumn(doc);
+    // Dropdowns were only the fallback for a missing column, and they hide what they hold from
+    // the classifier, so room alone is reason to plan again.
+    return this.sideActive ? room : !room;
   }
 
   private awaitInteractionEnd(doc: Document): void {
@@ -928,7 +944,9 @@ export class GoogleSearchAdapter implements SiteAdapter {
       // Leaving the supported surface, or losing the target, is a planned restore: ask for a cycle.
       const width = win?.innerWidth ?? 0;
       if (this.unsupportedSurface(doc) || !this.currentTarget?.isConnected ||
-        (this.mode === "ai-overview" && width > 0 && width < TWO_COLUMN_MIN_VIEWPORT)) {
+        (this.mode === "ai-overview" && width > 0 && width < TWO_COLUMN_MIN_VIEWPORT) ||
+        // A resize can make room for the side column, or take it away.
+        (this.mode === "custom-answers" && !this.planStillHolds(doc))) {
         this.invalidate?.();
         return;
       }
@@ -983,52 +1001,25 @@ export class GoogleSearchAdapter implements SiteAdapter {
   }
 
   private applyFallback(doc: Document, modules: HTMLElement[]): boolean {
-    const right = this.relatedPlacement === "right-when-available" ? modules.filter((node) => this.isRelatedSearches(node)) : [];
-    if (right.length && !this.canUseAuxiliaryColumn(doc)) {
-      this.abortReason = "INSUFFICIENT_LAYOUT_SPACE";
-      return false;
-    }
-    this.movePeopleAlsoAsk(doc);
-    this.moveRelatedSearches(doc);
-    if (right.length) {
-      const aside = doc.createElement("aside");
-      aside.id = "myspace-google-fallback";
-      aside.setAttribute("data-myspace-managed", "true");
-      aside.setAttribute("aria-label", "Related searches");
-      aside.style.cssText = "position:absolute;box-sizing:border-box;";
-      this.ledger.recordCreatedElement(aside);
-      doc.body.appendChild(aside);
-      this.auxiliaryHost = aside;
-      for (const module of right) {
-        this.auxiliaryModules.add(module);
-        this.ledger.relocate(module, aside);
+    if (this.sectionsPlacement === "side" && this.canUseSideColumn(doc)) {
+      // Results keep the left column; extra sections fill the free right side.
+      const host = this.nativeSidePanel(doc) ?? this.createSideColumn(doc);
+      if (!host) {
+        this.abortReason = "INSUFFICIENT_LAYOUT_SPACE";
+        return false;
       }
-      const win = doc.defaultView;
-      const column = doc.getElementById("center_col") ?? doc.getElementById("rso");
-      const position = () => {
-        const bounds = column?.getBoundingClientRect();
-        const parent = aside.offsetParent as HTMLElement | null;
-        const isRoot = !parent || parent === doc.documentElement || (parent === doc.body && win?.getComputedStyle(parent).position === "static");
-        const origin = parent?.getBoundingClientRect();
-        const x = isRoot ? -(win?.scrollX ?? 0) : (origin?.left ?? 0) + (parent?.clientLeft ?? 0) - (parent?.scrollLeft ?? 0);
-        const y = isRoot ? -(win?.scrollY ?? 0) : (origin?.top ?? 0) + (parent?.clientTop ?? 0) - (parent?.scrollTop ?? 0);
-        const left = bounds?.width ? bounds.right + 36 : 712;
-        aside.style.left = `${left - x}px`;
-        aside.style.top = `${(bounds?.top ?? 0) - y}px`;
-        aside.style.width = `${Math.max(0, Math.min(480, (win?.innerWidth ?? 1440) - left - 24))}px`;
-      };
-      position();
-      if (column) this.panes = { results: column, overview: aside };
-      win?.addEventListener("resize", position, { passive: true });
-      win?.addEventListener("scroll", position, { passive: true });
-      const observer = typeof win?.ResizeObserver === "function" ? new win.ResizeObserver(position) : null;
-      if (column) observer?.observe(column);
-      observer?.observe(doc.body);
-      this.detachAuxiliaryLayout = () => {
-        observer?.disconnect();
-        win?.removeEventListener("resize", position);
-        win?.removeEventListener("scroll", position);
-      };
+      this.sideActive = true;
+      this.sideHost = host;
+      const results = doc.getElementById("center_col") ?? doc.getElementById("rso");
+      if (results) this.panes = { results, overview: host };
+      this.placeSideSections(doc);
+      if (!this.sideSections.size) {
+        this.abortReason = "UNSAFE_MOVEMENT_BOUNDARY";
+        return false;
+      }
+    } else {
+      this.movePeopleAlsoAsk(doc);
+      this.moveRelatedSearches(doc);
     }
     this.startResultModulesWatcher(doc, null, doc.getElementById("rso"));
     this.attachTimeFilter(doc);
@@ -1036,6 +1027,85 @@ export class GoogleSearchAdapter implements SiteAdapter {
     this.currentTarget = modules[0]!;
     this.mode = "custom-answers";
     return true;
+  }
+
+  /**
+   * Our right column beside the results. On Google's page grid it is an in-flow grid item in the
+   * columns right of the results, so the page grows with it and nothing overlaps the footer.
+   */
+  private createSideColumn(doc: Document): HTMLElement | null {
+    const centerCol = doc.getElementById("center_col");
+    const rcnt = doc.getElementById("rcnt");
+    const win = doc.defaultView;
+    if (!centerCol?.parentElement || !win) return null;
+    const column = doc.createElement("div");
+    column.id = "myspace-google-side";
+    column.setAttribute("data-myspace-managed", "true");
+    column.setAttribute("role", "complementary");
+    column.setAttribute("aria-label", "More from this search");
+    this.ledger.recordCreatedElement(column);
+    if (rcnt && this.layoutParent(centerCol) === rcnt && win.getComputedStyle(rcnt).display === "grid") {
+      // An auto row after the results column lands in the results' row, so the results stay untouched.
+      centerCol.after(column);
+      column.style.cssText = "grid-column:14 / -1;align-self:start;box-sizing:border-box;" +
+        `min-width:0;max-width:${SIDE_COLUMN_MAX_WIDTH_PX}px;padding:0 ${SIDE_COLUMN_EDGE_PADDING} 0 ${PANE_WHITESPACE_PADDING};`;
+      return column;
+    }
+    // Other layouts: positioned beside the results column without touching its flow.
+    column.style.cssText = "position:absolute;box-sizing:border-box;";
+    doc.body.appendChild(column);
+    const position = () => {
+      const bounds = centerCol.getBoundingClientRect();
+      const parent = column.offsetParent as HTMLElement | null;
+      const isRoot = !parent || parent === doc.documentElement || (parent === doc.body && win.getComputedStyle(parent).position === "static");
+      const origin = parent?.getBoundingClientRect();
+      const x = isRoot ? -win.scrollX : (origin?.left ?? 0) + (parent?.clientLeft ?? 0) - (parent?.scrollLeft ?? 0);
+      const y = isRoot ? -win.scrollY : (origin?.top ?? 0) + (parent?.clientTop ?? 0) - (parent?.scrollTop ?? 0);
+      const left = bounds.width ? bounds.right + 36 : 712;
+      column.style.left = `${left - x}px`;
+      column.style.top = `${bounds.top - y}px`;
+      column.style.width = `${Math.max(0, Math.min(SIDE_COLUMN_MAX_WIDTH_PX, win.innerWidth - left - 24))}px`;
+    };
+    position();
+    win.addEventListener("resize", position, { passive: true });
+    win.addEventListener("scroll", position, { passive: true });
+    const observer = typeof win.ResizeObserver === "function" ? new win.ResizeObserver(position) : null;
+    observer?.observe(centerCol);
+    observer?.observe(doc.body);
+    this.detachAuxiliaryLayout = () => {
+      observer?.disconnect();
+      win.removeEventListener("resize", position);
+      win.removeEventListener("scroll", position);
+    };
+    return column;
+  }
+
+  /**
+   * Moves recognized sections into the side host, ordered by priority below anything already
+   * there (the overview, or Google's own side panel). Each move is a ledger relocation.
+   */
+  private placeSideSections(doc: Document): void {
+    const host = this.sideHost;
+    if (!host?.isConnected) return;
+    const sections = findSideSections(doc, {
+      skip: (block) => this.sideSections.has(block) || host.contains(block) || block.contains(host),
+    });
+    for (const { block, rule } of sections) {
+      if (interactionBlocksMove(doc, [block])) continue;
+      const before = Array.from(host.children).find((child) =>
+        (this.sideSections.get(child as HTMLElement) ?? 0) > rule.priority) ?? null;
+      this.sideSections.set(block, rule.priority);
+      this.ledger.setAttribute(block, "data-myspace-side-section", rule.kind);
+      this.ledger.setStyle(block, "width", "100%", "important");
+      this.ledger.setStyle(block, "max-width", "100%", "important");
+      this.ledger.setStyle(block, "box-sizing", "border-box", "important");
+      this.ledger.relocate(block, host, before);
+    }
+  }
+
+  private inSideSection(node: Element): boolean {
+    for (const block of this.sideSections.keys()) if (block.contains(node)) return true;
+    return false;
   }
 
   private containsOtherResults(container: HTMLElement, answer: HTMLElement): boolean {
@@ -1238,7 +1308,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
 
   private shouldExtractVideos(doc: Document): boolean {
     const query = new URL(doc.location.href).searchParams.get("q") || "";
-    return this.videosPlacement === "edge" && canPlaceGoogleToolbar(doc) &&
+    return this.edgeAllowed() && canPlaceGoogleToolbar(doc) &&
       !/\b(?:video tutorial|show me (?:a |some )?videos?|videos? of|watch (?:a |the )?video)\b/i.test(query);
   }
 
@@ -1260,6 +1330,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
   }
 
   private refreshResultModules(doc: Document, overview: HTMLElement | null, results: HTMLElement | null): void {
+    this.placeSideSections(doc);
     this.moveRelatedSearches(doc);
     if (this.relatedEdgePanel && !Array.from(this.relatedModules).some((block) => doc.contains(block))) {
       this.relatedEdgePanel.destroy();
@@ -1308,8 +1379,8 @@ export class GoogleSearchAdapter implements SiteAdapter {
     this.videoModules.clear();
     this.questionModules.clear();
     this.relatedModules.clear();
-    this.auxiliaryModules.clear();
-    this.auxiliaryHost = null;
+    this.sideSections.clear();
+    this.sideHost = null;
     return outcome;
   }
 
@@ -1332,9 +1403,10 @@ export class GoogleSearchAdapter implements SiteAdapter {
     for (const group of overview.querySelectorAll<HTMLElement>(
       '.ai-sources, [aria-label="Sources"], [aria-label="Related sources"]',
     )) {
-      if (!group.matches('a, button, [role="button"]')) hide(group);
+      if (!group.matches('a, button, [role="button"]') && !this.inSideSection(group)) hide(group);
     }
     for (const control of overview.querySelectorAll<HTMLElement>('button, [role="button"], a')) {
+      if (this.inSideSection(control)) continue;
       const label = control.getAttribute("aria-label") || control.textContent || "";
       if (!/^show all(?: (?:related )?(?:sources|results))?$/i.test(label.trim())) continue;
       let group = control.parentElement;
@@ -1901,22 +1973,33 @@ export class GoogleSearchAdapter implements SiteAdapter {
     return blocks;
   }
 
-  private canUseAuxiliaryColumn(doc: Document): boolean {
-    // 652px results + 36px gutter + 360px auxiliary content + 48px outer margins.
-    if ((doc.defaultView?.innerWidth ?? 0) < TWO_COLUMN_MIN_VIEWPORT) return false;
-    const right = Math.max(doc.getElementById("center_col")?.getBoundingClientRect().right ?? 0,
-      doc.getElementById("rso")?.getBoundingClientRect().right ?? 0);
-    if (right > 0 && (doc.defaultView?.innerWidth ?? 0) - right - 36 - 24 < 360) return false;
+  /** Tools row dropdowns hold extra sections only when no side column does. */
+  private edgeAllowed(): boolean {
+    return this.sectionsPlacement === "edge" || (this.sectionsPlacement === "side" && !this.sideActive);
+  }
+
+  /** Google's own side panel when it shows one (a profile), so our sections stack below it. */
+  private nativeSidePanel(doc: Document): HTMLElement | null {
     const rhs = doc.getElementById("rhs");
-    if (rhs && !this.isVisible(rhs)) return false;
-    return !rhs || !Array.from(rhs.children).some((child) =>
-      child !== this.currentTarget && this.isVisible(child as HTMLElement),
-    );
+    if (!rhs || !this.isVisible(rhs)) return null;
+    return Array.from(rhs.children).some((child) => !this.sideSections.has(child as HTMLElement) &&
+      !child.matches("script, style") && this.isVisible(child as HTMLElement) &&
+      Boolean(child.textContent?.trim())) ? rhs : null;
+  }
+
+  private canUseSideColumn(doc: Document): boolean {
+    const width = doc.defaultView?.innerWidth ?? 0;
+    if (width < TWO_COLUMN_MIN_VIEWPORT) return false;
+    if (this.nativeSidePanel(doc)) return true;
+    // 652px results + 36px gutter + 360px column + 24px outer margin.
+    const results = doc.getElementById("center_col") ?? doc.getElementById("rso");
+    const right = results?.getBoundingClientRect().right ?? 0;
+    return !(right > 0 && width - right - 36 - 24 < 360);
   }
 
   private findQuestionBlocks(doc: Document): HTMLElement[] {
     const rso = doc.getElementById("rso");
-    if (!rso || this.questionsPlacement === "results" || !canPlaceGoogleToolbar(doc)) return [];
+    if (!rso || !this.edgeAllowed() || !canPlaceGoogleToolbar(doc)) return [];
     const blocks: HTMLElement[] = [];
     for (const heading of rso.querySelectorAll<HTMLElement>('h2, h3, [role="heading"]')) {
       if (!/^people\s+also\s+ask$/i.test((heading.textContent || "").trim()) ||
@@ -1934,8 +2017,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
   }
 
   private findFallbackModules(doc: Document): HTMLElement[] {
-    const relatedSearches = (this.relatedPlacement === "edge" && canPlaceGoogleToolbar(doc)) ||
-      (this.relatedPlacement === "right-when-available" && this.canUseAuxiliaryColumn(doc)) ? this.findRelatedSearchBlocks(doc) : [];
+    const relatedSearches = this.edgeAllowed() && canPlaceGoogleToolbar(doc) ? this.findRelatedSearchBlocks(doc) : [];
     return [...relatedSearches, ...this.findQuestionBlocks(doc).filter((block) =>
       !relatedSearches.some((related) => related.contains(block) || block.contains(related)),
     )];
@@ -1947,14 +2029,8 @@ export class GoogleSearchAdapter implements SiteAdapter {
     );
   }
 
-  private isRelatedSearches(block: HTMLElement): boolean {
-    return Array.from(block.querySelectorAll('h2, h3, [role="heading"]')).some((heading) =>
-      /^(?:people\s+also\s+search\s+for|related\s+searches)$/i.test((heading.textContent || "").trim()),
-    );
-  }
-
   private moveRelatedSearches(doc: Document): void {
-    if (this.relatedPlacement !== "edge" || !canPlaceGoogleToolbar(doc)) return;
+    if (!this.edgeAllowed() || !canPlaceGoogleToolbar(doc)) return;
     for (const block of this.findRelatedSearchBlocks(doc)) {
       if (interactionBlocksMove(doc, [block])) continue;
       this.relatedModules.add(block);
@@ -1967,7 +2043,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
   }
 
   private movePeopleAlsoAsk(doc: Document): void {
-    if (this.questionsPlacement === "results") return;
+    if (!this.edgeAllowed()) return;
     for (const block of this.findQuestionBlocks(doc)) {
       // Move the native module so question handlers survive; the ledger restores its exact position.
       if (interactionBlocksMove(doc, [block])) continue;

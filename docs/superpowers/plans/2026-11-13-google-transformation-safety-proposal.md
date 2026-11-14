@@ -515,3 +515,36 @@ Rules that make the click safe to repeat: only a control inside the identified o
 Evidence: unit tests in `tests/unit/google-ai-expansion.test.ts`; rendered tests in `tests/e2e` assert exactly one synthetic click on a transformed page and none on a declined page. On live Google (2026-11-14, query "github") a single `click` event on `[jsname="rPRdsc"]` flipped `aria-expanded` synchronously and the layout stayed `transformed`.
 
 Stage 4's checkbox "no synthetic click is dispatched in any state" no longer holds and is replaced by the two rendered tests above.
+
+## 16. Amendment (2026-11-14): extra sections use the free column
+
+Approved by the user on 2026-11-14. One setting, `googleSearchExtraSections`, replaces the three
+per-section placements: `side` (default), `edge` (Tools row dropdowns), `results` (leave in place).
+Saved settings migrate to `results` only when all three old placements were "results"; otherwise `side`.
+
+Decision tree:
+
+| Page | Left | Right | Extra sections |
+|---|---|---|---|
+| Narrower than 1100 px | Google's layout | — | stay in results |
+| AI Overview present | overview (expanded) | results | below the overview, same column |
+| No overview, ≥ 360 px free beside results | results | Google's own side panel if shown, then sections | in the right column (`#myspace-google-side`, or appended to `#rhs`) |
+| No overview, not enough room | results | — | Tools row dropdowns (Videos, People also ask, Related searches); others stay |
+
+Priority (`google-sections.ts`): 1 Google's side panel (never moved), 2 Videos / Short videos,
+3 products (Popular products, More products, Find related products & services), 4 Top stories,
+5 People also ask, 6 Images, 7 What people are saying / Discussions and forums / Latest posts from …,
+8 Songs, Albums and similar carousels, 9 People also search for / Related searches.
+
+Always stay with results: web results, spelling corrections, sponsored text ads (`#tads`), the
+local business list, Recipes, "In this video", anything unrecognized, a wrapper holding two
+recognized sections, Videos when the query asks for videos, Images when it asks for images.
+
+Late sections join their priority slot through `amend` and the results watcher. A resize re-checks
+the plan: losing room restores and falls back to dropdowns; gaining room replaces dropdowns with
+the column. Sections are recognized by English headings only, matching section 3.
+
+Moves use the ledger as before. A subtree containing `<details>` is moved by plain insertion,
+because Chromium 153 left a `<details>` moved with `moveBefore` from the content script rendering
+closed after it opened (reproduced in `tests/e2e/google-ai-overview.spec.ts`, "stacks a late
+Questions section below the overview").

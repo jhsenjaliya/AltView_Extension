@@ -2,6 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GoogleSearchAdapter } from "../../src/content/adapters/google-search-adapter";
 import { DEFAULT_PREFERENCES } from "../../src/shared/constants";
 
+// These tests cover the Tools row dropdown mode; the side column has its own tests.
+const EDGE_PREFERENCES = { ...DEFAULT_PREFERENCES, googleSearchExtraSections: "edge" as const };
+
 const overview = (id = "Odp5De") =>
   `<div id="${id}"><h2>AI Overview</h2><p>Solar panels convert sunlight into electricity.</p><textarea class="follow-up"></textarea></div>`;
 const gridPage = (answer = overview()) => `<div id="rcnt" style="display:grid">
@@ -38,6 +41,7 @@ describe("Google transformation safety lifecycle", () => {
     delete document.documentElement.dataset.myspaceAdapterState;
     document.body.innerHTML = gridPage();
     adapter = new GoogleSearchAdapter();
+    adapter.configure({ ...EDGE_PREFERENCES, googleSearchAiOverviewSide: "left" });
     warn = vi.spyOn(console, "warn").mockImplementation(() => {});
   });
 
@@ -174,7 +178,7 @@ describe("Google transformation safety lifecycle", () => {
       byId("rso").insertAdjacentHTML("beforeend", `<div class="g">Late result</div>`);
       byId("rso").lastElementChild!.remove();
       attempt();
-      adapter.configure({ ...DEFAULT_PREFERENCES, googleSearchAiOverviewSide: "right" });
+      adapter.configure({ ...EDGE_PREFERENCES, googleSearchAiOverviewSide: "right" });
       attempt();
       adapter.restore();
       attempt();
@@ -302,7 +306,7 @@ describe("Google transformation safety lifecycle", () => {
     it("re-evaluates after a layout preference changes while active", () => {
       expect(adapter.apply(document, adapter.probe(document))).toBe(true);
       const before = adapter.safetyStatus();
-      adapter.configure({ ...DEFAULT_PREFERENCES, googleSearchAiOverviewSide: "right" });
+      adapter.configure({ ...EDGE_PREFERENCES, googleSearchAiOverviewSide: "right" });
       expect(adapter.isTransformed()).toBe(false);
       expect(adapter.safetyStatus().state).toBe("idle");
       expect(adapter.apply(document, adapter.probe(document))).toBe(true);

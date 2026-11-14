@@ -125,7 +125,10 @@ function restoreInteraction(state: InteractionState | null): void {
  */
 export function moveNode(node: Node, parent: Node, before: Node | null): void {
   const preserving = (parent as unknown as { moveBefore?: (node: Node, before: Node | null) => void }).moveBefore;
-  if (typeof preserving === "function" && node.isConnected && parent.isConnected) {
+  // Chromium 153 leaves a <details> moved this way from a content script rendering closed after it
+  // opens (its body keeps zero height), so a subtree holding one is moved by plain insertion.
+  const holdsDetails = node instanceof Element && (node.matches("details") || node.querySelector("details") !== null);
+  if (typeof preserving === "function" && node.isConnected && parent.isConnected && !holdsDetails) {
     try {
       preserving.call(parent, node, before);
       return;

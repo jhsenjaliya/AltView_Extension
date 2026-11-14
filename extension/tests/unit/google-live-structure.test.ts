@@ -3,6 +3,9 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { GoogleSearchAdapter } from "../../src/content/adapters/google-search-adapter";
 import { DEFAULT_PREFERENCES } from "../../src/shared/constants";
 
+// These tests cover the Tools row dropdown mode; the side column has its own tests.
+const EDGE_PREFERENCES = { ...DEFAULT_PREFERENCES, googleSearchExtraSections: "edge" as const };
+
 const fixture = readFileSync("tests/fixtures/google-search-live-structure.html", "utf8");
 
 describe("Google's live AI component and transparent grid wrapper", () => {
@@ -19,6 +22,7 @@ describe("Google's live AI component and transparent grid wrapper", () => {
     document.body.getBoundingClientRect = () => new DOMRect(0, 0, 1657, 996);
     document.getElementById("hdtb-tls")!.getBoundingClientRect = () => new DOMRect(700, 24, 80, 48);
     adapter = new GoogleSearchAdapter();
+    adapter.configure({ ...EDGE_PREFERENCES, googleSearchAiOverviewSide: "left" });
   });
   afterEach(() => {
     adapter.restore();
@@ -27,7 +31,7 @@ describe("Google's live AI component and transparent grid wrapper", () => {
   });
 
   it.each(["left", "right"] as const)("keeps the answer, source list and follow-up connected on the %s", (side) => {
-    adapter.configure({ ...DEFAULT_PREFERENCES, googleSearchAiOverviewSide: side });
+    adapter.configure({ ...EDGE_PREFERENCES, googleSearchAiOverviewSide: side });
     const original = document.body.innerHTML;
     const answer = document.getElementById("native-answer")!;
     const followUp = document.querySelector("textarea")!;

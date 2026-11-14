@@ -223,6 +223,16 @@ function sanitizePagePanelOverride(
   };
 }
 
+
+// Earlier versions stored one placement per section. Keeping every section in the results is
+// the only old choice the single setting can honour; the old Tools-row default becomes "side".
+function normalizeExtraSections(input: Record<string, unknown>): UserPreferences["googleSearchExtraSections"] {
+  const value = input.googleSearchExtraSections;
+  if (value === "side" || value === "edge" || value === "results") return value;
+  const legacy = [input.googleSearchVideosPlacement, input.googleSearchPeopleAlsoAskPlacement, input.googleSearchRelatedSearchesPlacement];
+  return legacy.every((placement) => placement === "results") ? "results" : DEFAULT_PREFERENCES.googleSearchExtraSections;
+}
+
 function sanitizePreferences(input: StoredUserPreferences): UserPreferences {
   const domainSettings: Record<string, DomainSettings> = {};
   if (input.domainSettings && typeof input.domainSettings === "object" && !Array.isArray(input.domainSettings)) {
@@ -447,9 +457,7 @@ function sanitizePreferences(input: StoredUserPreferences): UserPreferences {
         ? input.siteRestructuringEnabled
         : DEFAULT_PREFERENCES.siteRestructuringEnabled,
     googleSearchAiOverviewSide: input.googleSearchAiOverviewSide === "right" ? "right" : "left",
-    googleSearchVideosPlacement: input.googleSearchVideosPlacement === "results" ? "results" : "edge",
-    googleSearchPeopleAlsoAskPlacement: input.googleSearchPeopleAlsoAskPlacement === "results" ? "results" : "edge",
-    googleSearchRelatedSearchesPlacement: input.googleSearchRelatedSearchesPlacement === "results" || input.googleSearchRelatedSearchesPlacement === "right-when-available" ? input.googleSearchRelatedSearchesPlacement : "edge",
+    googleSearchExtraSections: normalizeExtraSections(input),
     googleSearchHideAiSourceCards: typeof input.googleSearchHideAiSourceCards === "boolean" ? input.googleSearchHideAiSourceCards : DEFAULT_PREFERENCES.googleSearchHideAiSourceCards,
     googleSearchResultDensity: input.googleSearchResultDensity === "native" ? "native" : "compact",
     disabledSiteAdapters: Array.isArray(input.disabledSiteAdapters)

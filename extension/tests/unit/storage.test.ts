@@ -35,31 +35,29 @@ afterEach(() => {
 });
 
 describe("preference storage migration", () => {
-  it.each([undefined, "edge", "results", "right-when-available", "invalid", null])("validates and round-trips related-search placement %s", async (placement) => {
-    installStorage({ googleSearchRelatedSearchesPlacement: placement });
-    expect((await getUserPreferences()).googleSearchRelatedSearchesPlacement).toBe(
-      placement === "results" || placement === "right-when-available" ? placement : "edge",
-    );
-    await saveUserPreferences({ googleSearchRelatedSearchesPlacement: "results" });
-    expect((await getUserPreferences()).googleSearchRelatedSearchesPlacement).toBe("results");
+  it.each([
+    [undefined, "side"], ["side", "side"], ["edge", "edge"], ["results", "results"], ["invalid", "side"], [null, "side"],
+  ])("validates and round-trips the extra sections setting %s", async (stored, expected) => {
+    installStorage({ googleSearchExtraSections: stored });
+    expect((await getUserPreferences()).googleSearchExtraSections).toBe(expected);
+    await saveUserPreferences({ googleSearchExtraSections: "results" });
+    expect((await getUserPreferences()).googleSearchExtraSections).toBe("results");
   });
-  it("migrates and validates supported Google module preferences", async () => {
-    installStorage({
-      googleSearchVideosPlacement: "right", googleSearchPeopleAlsoAskPlacement: null,
-      googleSearchHideAiSourceCards: "false", googleSearchResultDensity: "tiny",
-    });
-    expect(await getUserPreferences()).toMatchObject({
-      googleSearchVideosPlacement: "edge", googleSearchPeopleAlsoAskPlacement: "edge",
-      googleSearchHideAiSourceCards: true, googleSearchResultDensity: "compact",
-    });
-    await saveUserPreferences({
-      googleSearchVideosPlacement: "results", googleSearchPeopleAlsoAskPlacement: "results",
-      googleSearchHideAiSourceCards: false, googleSearchResultDensity: "native",
-    });
-    expect(await getUserPreferences()).toMatchObject({
-      googleSearchVideosPlacement: "results", googleSearchPeopleAlsoAskPlacement: "results",
-      googleSearchHideAiSourceCards: false, googleSearchResultDensity: "native",
-    });
+
+  it.each([
+    [{ googleSearchVideosPlacement: "results", googleSearchPeopleAlsoAskPlacement: "results", googleSearchRelatedSearchesPlacement: "results" }, "results"],
+    [{ googleSearchVideosPlacement: "edge", googleSearchPeopleAlsoAskPlacement: "edge", googleSearchRelatedSearchesPlacement: "edge" }, "side"],
+    [{ googleSearchVideosPlacement: "results", googleSearchPeopleAlsoAskPlacement: "edge", googleSearchRelatedSearchesPlacement: "right-when-available" }, "side"],
+  ])("migrates the earlier per-section placements %j", async (legacy, expected) => {
+    installStorage(legacy);
+    expect((await getUserPreferences()).googleSearchExtraSections).toBe(expected);
+  });
+
+  it("validates the other Google layout preferences", async () => {
+    installStorage({ googleSearchHideAiSourceCards: "false", googleSearchResultDensity: "tiny" });
+    expect(await getUserPreferences()).toMatchObject({ googleSearchHideAiSourceCards: true, googleSearchResultDensity: "compact" });
+    await saveUserPreferences({ googleSearchHideAiSourceCards: false, googleSearchResultDensity: "native" });
+    expect(await getUserPreferences()).toMatchObject({ googleSearchHideAiSourceCards: false, googleSearchResultDensity: "native" });
   });
 
   it.each([undefined, "left", "right", "invalid", null])("validates the Google AI side setting %s", async (side) => {

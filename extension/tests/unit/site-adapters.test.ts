@@ -3,6 +3,10 @@ import { GoogleSearchAdapter } from "../../src/content/adapters/google-search-ad
 import { SiteAdapterRegistry } from "../../src/content/adapters/registry";
 import { DEFAULT_PREFERENCES } from "../../src/shared/constants";
 
+// These tests cover the Tools row dropdown mode; the side column has its own tests.
+const EDGE_PREFERENCES = { ...DEFAULT_PREFERENCES, googleSearchExtraSections: "edge" as const };
+const SIDE_PREFERENCES = { ...DEFAULT_PREFERENCES, googleSearchExtraSections: "side" as const };
+
 describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
   let adapter: GoogleSearchAdapter;
 
@@ -32,7 +36,7 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
     document.body.innerHTML = fixtureHtml;
     // Retain coverage of the existing right-side layout alongside the default-left tests below.
     adapter = new GoogleSearchAdapter("right");
-    adapter.configure({ ...DEFAULT_PREFERENCES, googleSearchAiOverviewSide: "right", googleSearchRelatedSearchesPlacement: "right-when-available" });
+    adapter.configure({ ...EDGE_PREFERENCES, googleSearchAiOverviewSide: "right" });
   });
 
   afterEach(() => adapter.restore());
@@ -89,6 +93,7 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
 
   it.each(["block", "flex", "grid"])("defaults to AI left and preserves native result content in a %s layout", (display) => {
     adapter = new GoogleSearchAdapter();
+    adapter.configure({ ...EDGE_PREFERENCES, googleSearchAiOverviewSide: "left" });
     const rcnt = document.getElementById("rcnt")!;
     rcnt.style.display = display;
     const results = document.getElementById("center_col")!;
@@ -109,7 +114,7 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
     expect(search.firstElementChild).toBe(nativeResult);
     expect(search.innerHTML).toBe(markup);
     expect(overview.hasAttribute("style")).toBe(true);
-    adapter.configure({ ...DEFAULT_PREFERENCES, googleSearchAiOverviewSide: "right" });
+    adapter.configure({ ...EDGE_PREFERENCES, googleSearchAiOverviewSide: "right" });
     expect(overview.parentElement).toBe(results);
     expect(results.hasAttribute("style")).toBe(false);
     expect(adapter.apply(document, adapter.probe(document))).toBe(true);
@@ -124,6 +129,7 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
       <div id="ai-pane"><div id="Odp5De">AI Overview answer</div></div>
     </div>`;
     adapter = new GoogleSearchAdapter();
+    adapter.configure({ ...EDGE_PREFERENCES, googleSearchAiOverviewSide: "left" });
     const pane = document.getElementById("ai-pane")!;
     expect(adapter.apply(document, adapter.probe(document))).toBe(true);
     expect(pane.style.gridColumn).toBe("2 / span 12");
@@ -148,12 +154,13 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
       <div id="center_col"><div id="search">Native results</div></div>
     </div>`;
     adapter = new GoogleSearchAdapter();
+    adapter.configure({ ...EDGE_PREFERENCES, googleSearchAiOverviewSide: "left" });
     const native = document.getElementById("native-ai")!;
     const answer = document.getElementById("Odp5De")!;
     expect(adapter.apply(document, adapter.probe(document))).toBe(true);
     expect(disconnected).toBe(0);
     expect(native.contains(answer)).toBe(true);
-    adapter.configure({ ...DEFAULT_PREFERENCES, googleSearchAiOverviewSide: "right" });
+    adapter.configure({ ...EDGE_PREFERENCES, googleSearchAiOverviewSide: "right" });
     expect(adapter.apply(document, adapter.probe(document))).toBe(true);
     expect(disconnected).toBe(0);
     expect(native.contains(answer)).toBe(true);
@@ -162,6 +169,7 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
 
   it("returns an ineligible probe after a transformed page becomes narrow, allowing native restoration", () => {
     adapter = new GoogleSearchAdapter();
+    adapter.configure({ ...EDGE_PREFERENCES, googleSearchAiOverviewSide: "left" });
     const originalWidth = window.innerWidth;
     expect(adapter.apply(document, adapter.probe(document))).toBe(true);
     try {
@@ -202,6 +210,7 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
       <div id="center_col"><div id="search">Results</div></div>
     </div>`;
     adapter = new GoogleSearchAdapter(side);
+    adapter.configure({ ...EDGE_PREFERENCES, googleSearchAiOverviewSide: side });
     const answer = document.getElementById("Odp5De")!;
     expect(adapter.apply(document, adapter.probe(document))).toBe(true);
     expect(getComputedStyle(document.getElementById("answer-shell")!).display).not.toBe("none");
@@ -218,6 +227,7 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
       <div id="center_col"><div id="search">Results</div></div>
     </div>`;
     adapter = new GoogleSearchAdapter();
+    adapter.configure({ ...EDGE_PREFERENCES, googleSearchAiOverviewSide: "left" });
     expect(adapter.apply(document, adapter.probe(document))).toBe(false);
     expect(adapter.isTransformed()).toBe(false);
     expect(document.documentElement.dataset.myspaceAdapterState).toBe("restored");
@@ -231,6 +241,7 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
       <div id="center_col"><div id="search">Results</div></div>
     </div>`;
     adapter = new GoogleSearchAdapter();
+    adapter.configure({ ...EDGE_PREFERENCES, googleSearchAiOverviewSide: "left" });
     expect(adapter.apply(document, adapter.probe(document))).toBe(true);
     document.getElementById("Odp5De")!.style.display = "none";
     expect(adapter.probe(document)).toMatchObject({ status: "ineligible", reason: "target-invalidated" });
@@ -896,9 +907,9 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
     { display: "block", side: "left" as const },
     { display: "flex", side: "left" as const },
     { display: "grid", side: "right" as const },
-  ])("uses native related searches on the right without AI in a $display layout (AI preference: $side)", ({ display, side }) => {
+  ])("uses native related searches in the side column without AI in a $display layout (AI preference: $side)", ({ display, side }) => {
     adapter = new GoogleSearchAdapter(side);
-    adapter.configure({ ...DEFAULT_PREFERENCES, googleSearchAiOverviewSide: side, googleSearchRelatedSearchesPlacement: "right-when-available" });
+    adapter.configure({ ...SIDE_PREFERENCES, googleSearchAiOverviewSide: side });
     document.body.innerHTML = relatedSearchPage;
     document.getElementById("rcnt")!.style.display = display;
     const nativeMarkup = document.body.innerHTML;
@@ -914,9 +925,10 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
     expect(probe.status).toBe("eligible");
     expect(probe.targets).toEqual([module]);
     expect(adapter.apply(document, probe)).toBe(true);
-    const rail = document.getElementById("myspace-google-fallback")!;
+    const rail = document.getElementById("myspace-google-side")!;
     expect(rail.firstElementChild).toBe(module);
-    expect(rail.style.position).toBe("absolute");
+    // On a page grid the column is an in-flow grid item; elsewhere it is positioned beside results.
+    expect(rail.style.position).toBe(display === "grid" ? "" : "absolute");
     expect(document.getElementById("center_col")!.hasAttribute("style")).toBe(false);
     expect(module.innerHTML).toBe(moduleContent);
     expect(results.innerHTML).toBe(resultContent);
@@ -925,54 +937,53 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
     firstLink.click();
     expect(click).toHaveBeenCalledTimes(1);
     adapter.probe(document);
-    expect(document.querySelectorAll("#myspace-google-fallback #related-searches")).toHaveLength(1);
+    expect(document.querySelectorAll("#myspace-google-side #related-searches")).toHaveLength(1);
     adapter.restore();
     expect(document.body.innerHTML).toBe(nativeMarkup);
   });
 
   it("recognizes the Related searches label outside rso and keeps pagination out of the rail", () => {
+    adapter.configure(SIDE_PREFERENCES);
     document.body.innerHTML = relatedSearchPage.replace("People also search for", "Related searches");
     document.getElementById("rso")!.removeAttribute("id");
     const probe = adapter.probe(document);
     expect(probe.targets?.map((node) => node.id)).toEqual(["related-searches"]);
     expect(adapter.apply(document, probe)).toBe(true);
-    expect(document.querySelector("#myspace-google-fallback #related-searches")).not.toBeNull();
-    expect(document.querySelector("#myspace-google-fallback #pagination")).toBeNull();
+    expect(document.querySelector("#myspace-google-side #related-searches")).not.toBeNull();
+    expect(document.querySelector("#myspace-google-side #pagination")).toBeNull();
   });
 
-  it("moves only related searches to the rail and retains the People also ask popup", () => {
+  it("moves Questions and related searches to the side column in priority order and keeps other answers native", () => {
+    adapter.configure(SIDE_PREFERENCES);
     document.body.innerHTML = customAnswersHtml;
     document.getElementById("rso")!.insertAdjacentHTML("beforeend", relatedSearchesHtml.replace("<section ", '<section class="ULSxyf" '));
     const probe = adapter.probe(document);
-    expect(probe.targets?.map((node) => node.id)).toEqual(["related-searches", "paa"]);
+    expect(probe.targets?.map((node) => node.id)).toEqual(["paa", "related-searches"]);
     expect(adapter.apply(document, probe)).toBe(true);
-    expect(Array.from(document.getElementById("myspace-google-fallback")!.children).map((node) => node.id)).toEqual(["related-searches"]);
+    expect(Array.from(document.getElementById("myspace-google-side")!.children).map((node) => node.id)).toEqual(["paa", "related-searches"]);
     expect(document.querySelector("#rso #weather")).not.toBeNull();
-    expect(document.querySelector("#myspace-google-paa-panel #paa")).not.toBeNull();
     expect(document.querySelector("#rso #web-1")).not.toBeNull();
+    expect(document.querySelector("#rso #web-2")).not.toBeNull();
+    expect(document.getElementById("myspace-google-paa")).toBeNull();
   });
 
-  it.each(["weather", "paa"])("activates the related-search fallback when it arrives after %s was placed", (initial) => {
+  it("adds related searches that arrive after Questions were placed to the same side column", () => {
+    adapter.configure(SIDE_PREFERENCES);
     document.body.innerHTML = customAnswersHtml;
-    if (initial === "paa") document.getElementById("weather")!.remove();
     expect(adapter.apply(document, adapter.probe(document))).toBe(true);
     document.getElementById("center_col")!.insertAdjacentHTML("beforeend", `<div id="bres">${relatedSearchesHtml}</div>`);
-    const probe = (() => {
-      expect(adapter.probe(document)).toMatchObject({ status: "ineligible", reason: "target-invalidated" });
-      adapter.restore();
-      return adapter.probe(document);
-    })();
-    expect(probe.target?.id).toBe("related-searches");
-    expect(adapter.apply(document, probe)).toBe(true);
-    expect(document.querySelector("#myspace-google-fallback > #related-searches:first-child")).not.toBeNull();
-    expect(document.querySelector("#myspace-google-paa-panel #paa")).not.toBeNull();
+    expect(adapter.probe(document)).toMatchObject({ status: "eligible", reason: "transformed" });
+    adapter.amend(document);
+    expect(Array.from(document.getElementById("myspace-google-side")!.children).map((node) => node.id)).toEqual(["paa", "related-searches"]);
     adapter.restore();
     expect(document.querySelector("#bres > #related-searches")).not.toBeNull();
+    expect(document.querySelector("#mixed-wrapper > #paa")).not.toBeNull();
+    expect(document.getElementById("myspace-google-side")).toBeNull();
   });
 
   it("gives a late AI Overview priority and falls back again when Google removes it", () => {
     adapter = new GoogleSearchAdapter("left");
-    adapter.configure({ ...DEFAULT_PREFERENCES, googleSearchRelatedSearchesPlacement: "right-when-available" });
+    adapter.configure(SIDE_PREFERENCES);
     document.body.innerHTML = relatedSearchPage;
     expect(adapter.apply(document, adapter.probe(document))).toBe(true);
     document.getElementById("center_col")!.insertAdjacentHTML("afterbegin",
@@ -999,18 +1010,25 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
     expect(fallbackProbe.target?.id).toBe("related-searches");
     expect(adapter.apply(document, fallbackProbe)).toBe(true);
     expect(document.getElementById("center_col")!.hasAttribute("style")).toBe(false);
-    expect(document.querySelector("#myspace-google-fallback > #related-searches")).not.toBeNull();
+    expect(document.querySelector("#myspace-google-side > #related-searches")).not.toBeNull();
   });
 
-  it("leaves related searches in their native position while an AI Overview is present", () => {
+  it("puts related searches below the AI Overview when one is present", () => {
+    adapter.configure({ ...SIDE_PREFERENCES, googleSearchAiOverviewSide: "right" });
     document.getElementById("center_col")!.insertAdjacentHTML("beforeend", `<div id="bres">${relatedSearchesHtml}</div>`);
+    const markup = document.body.innerHTML;
     expect(adapter.probe(document).targets).toBeUndefined();
     expect(adapter.apply(document, adapter.probe(document))).toBe(true);
-    expect(document.querySelector("#bres > #related-searches")).not.toBeNull();
-    expect(document.querySelector("#rhs #related-searches")).toBeNull();
+    const pane = document.getElementById("rhs")!;
+    expect(pane.lastElementChild!.id).toBe("related-searches");
+    expect(pane.querySelector("#related-searches")!.compareDocumentPosition(pane.querySelector("#ai-overview-block, #Odp5De, .hdzaWe")!) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
+    expect(document.getElementById("myspace-google-side")).toBeNull();
+    adapter.restore();
+    expect(document.body.innerHTML).toBe(markup);
   });
 
   it.each(["hidden", "article", "external", "empty"])("does not create a related-search rail from a %s candidate", (kind) => {
+    adapter.configure(SIDE_PREFERENCES);
     document.body.innerHTML = relatedSearchPage;
     const module = document.getElementById("related-searches")!;
     if (kind === "hidden") module.hidden = true;
@@ -1412,6 +1430,7 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
 
   it("increases AI overview width and expands the right links panel by 50% of available right whitespace", () => {
     adapter = new GoogleSearchAdapter("left");
+    adapter.configure({ ...EDGE_PREFERENCES, googleSearchAiOverviewSide: "left" });
     document.body.innerHTML = `
       <div id="searchform" class="YNk70c">
         <a id="logo">Google</a>
@@ -1470,6 +1489,7 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
 
   it("positions AI overview on the right side and search results on the left side when aiOverviewSide is right", () => {
     adapter = new GoogleSearchAdapter("right");
+    adapter.configure({ ...EDGE_PREFERENCES, googleSearchAiOverviewSide: "right" });
     document.body.innerHTML = `
       <div id="rcnt" style="display: grid; width: 1440px; grid-template-columns: 260px 36px 36px 300px;">
         <div class="bzXtMb M8OgIe dRpWwb">
@@ -1512,6 +1532,7 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
 
   it.each(["left", "right"] as const)("hides separate AI source cards on the %s while preserving answer links and restoring exactly", (side) => {
     adapter = new GoogleSearchAdapter(side);
+    adapter.configure({ ...EDGE_PREFERENCES, googleSearchAiOverviewSide: side });
     const overview = document.getElementById("ai-overview-block")!;
     overview.insertAdjacentHTML("beforeend", `
       <div class="h7Tj7e" id="native-answer"><p>Read about <a id="citation" href="https://www.energy.gov/solar">solar cells</a>.</p>
@@ -1676,11 +1697,11 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
     const markup = rso.innerHTML;
     const nativePaa = document.getElementById("paa-choice");
     for (let cycle = 0; cycle < 3; cycle++) {
-      adapter.configure(DEFAULT_PREFERENCES);
+      adapter.configure(EDGE_PREFERENCES);
       expect(adapter.apply(document, adapter.probe(document))).toBe(true);
       expect(document.querySelectorAll("#myspace-google-videos")).toHaveLength(1);
       expect(document.querySelectorAll("#myspace-google-paa")).toHaveLength(1);
-      adapter.configure({ ...DEFAULT_PREFERENCES, googleSearchVideosPlacement: "results", googleSearchPeopleAlsoAskPlacement: "results" });
+      adapter.configure({ ...EDGE_PREFERENCES, googleSearchExtraSections: "results" });
       expect(rso.innerHTML).toBe(markup);
       expect(document.getElementById("paa-choice")).toBe(nativePaa);
       expect(adapter.apply(document, adapter.probe(document))).toBe(true);
@@ -1715,7 +1736,7 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
     const rso = document.getElementById("rso")!;
     rso.insertAdjacentHTML("beforeend", videoModuleHtml + '<div class="ULSxyf" id="native-paa"><h2>People also ask</h2><button>Why?</button></div>');
     document.getElementById("ai-overview-block")!.insertAdjacentHTML("beforeend", extraSourceCardsHtml);
-    adapter.configure({ ...DEFAULT_PREFERENCES, googleSearchVideosPlacement: "results", googleSearchPeopleAlsoAskPlacement: "results",
+    adapter.configure({ ...EDGE_PREFERENCES, googleSearchExtraSections: "results",
       googleSearchHideAiSourceCards: false, googleSearchResultDensity: "native" });
     const markup = rso.innerHTML;
     expect(adapter.apply(document, adapter.probe(document))).toBe(true);
