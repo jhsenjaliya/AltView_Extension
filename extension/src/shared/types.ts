@@ -353,6 +353,5 @@ export interface SiteAdapter {
   apply(doc: Document, probeResult: AdapterProbeResult): boolean;
   restore(): void;
   isTransformed(): boolean;
-  ensureShowMoreWatcher?(doc: Document): void;
 }
 

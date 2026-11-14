@@ -67,7 +67,7 @@ afterEach(() => {
 });
 
 describe("ContentRuntime request ordering", () => {
-  it("configures a Site View from saved preferences before its first watcher and probe", async () => {
+  it("configures a Site View from saved preferences before its first probe", async () => {
     installChrome(vi.fn());
     const { ContentRuntime } = await import("../../src/content/index");
     const runtime = new ContentRuntime() as unknown as RuntimeContract;
@@ -75,9 +75,11 @@ describe("ContentRuntime request ordering", () => {
     const adapter = {
       id: "google-search-ai-overview", version: 1, matches: () => true,
       configure,
-      probe: vi.fn(() => ({ status: "ineligible", reason: "target-missing" } as const)),
+      probe: vi.fn(() => {
+        expect(configure).toHaveBeenCalledWith(runtime.prefs);
+        return { status: "ineligible", reason: "target-missing" } as const;
+      }),
       apply: () => false, restore: vi.fn(), isTransformed: () => false,
-      ensureShowMoreWatcher: () => expect(configure).toHaveBeenCalledWith(runtime.prefs),
     };
     vi.spyOn(runtime.adapterRegistry, "findMatchingAdapter").mockReturnValue(adapter);
     runtime.prefs = { ...DEFAULT_PREFERENCES, googleSearchAiOverviewSide: "right" };
@@ -88,7 +90,7 @@ describe("ContentRuntime request ordering", () => {
     runtime.destroy();
   });
 
-  it("stops a pending Site View watcher when its domain is excluded before relocation", async () => {
+  it("restores a Site View when its domain is excluded before relocation", async () => {
     installChrome(vi.fn());
     const { ContentRuntime } = await import("../../src/content/index");
     const runtime = new ContentRuntime() as unknown as RuntimeContract;
@@ -100,17 +102,14 @@ describe("ContentRuntime request ordering", () => {
       apply: () => false,
       restore: vi.fn(),
       isTransformed: () => false,
-      ensureShowMoreWatcher: vi.fn(),
     };
     vi.spyOn(runtime.adapterRegistry, "findMatchingAdapter").mockReturnValue(adapter);
     runtime.prefs = { ...DEFAULT_PREFERENCES };
     runtime.started = true;
     runtime.runCycle();
-    expect(adapter.ensureShowMoreWatcher).toHaveBeenCalledOnce();
     runtime.prefs = { ...runtime.prefs, siteViewsExcludedDomains: ["localhost"] };
     runtime.runCycle();
     expect(adapter.restore).toHaveBeenCalledOnce();
-    expect(adapter.ensureShowMoreWatcher).toHaveBeenCalledOnce();
     runtime.destroy();
   });
 
