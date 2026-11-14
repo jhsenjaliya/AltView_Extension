@@ -2,6 +2,7 @@ import type { AdapterProbeResult, SiteAdapter, UserPreferences } from "../../sha
 import { TransactionLedger } from "./transaction-ledger";
 import { GoogleEdgePanel } from "./google-edge-panel";
 import { attachGoogleToolbarControl, canPlaceGoogleToolbar } from "./google-search-toolbar";
+import { AI_OVERVIEW_TITLE, assessIdentity, isRendered, qualifiesAsAiOverview } from "./google-search-safety";
 
 // How long to wait for Google to react to our single "Show more" click before
 // giving up and leaving the native control for the user to click.
@@ -24,7 +25,6 @@ const OVERVIEW_EXPANDER_CONTROLS = `${GOOGLE_AI_ANSWER_EXPANDER}, .in7vHe, .niO4
 const GOOGLE_ANSWER_CLAMP = ".h7Tj7e";
 
 const GOOGLE_WEB_RESULT = ".tF2Cxc, [data-snc]";
-const AI_OVERVIEW_TITLE = /^[✨✦✧]?\s*ai\s+overview(?:\s*[✨✦✧])?$/i;
 const GOOGLE_AI_CONTENT = '#Odp5De, #ai-overview-block, .ai-overview-container, .hdzaWe, [data-attrid="AIOverview"], [data-component="uni-ai-generated-summary"]';
 const TWO_COLUMN_MIN_VIEWPORT = 1100;
 
@@ -1359,43 +1359,11 @@ export class GoogleSearchAdapter implements SiteAdapter {
   }
 
   private isValidAiOverview(element: HTMLElement): boolean {
-    const hasKnownMarker =
-      element.id === "Odp5De" ||
-      element.id === "ai-overview-block" ||
-      element.classList.contains("ai-overview-container") ||
-      this.isGoogleAiAnswer(element) ||
-      element.getAttribute("data-attrid") === "AIOverview" ||
-      element.getAttribute("data-component") === "uni-ai-generated-summary" ||
-      Boolean(element.querySelector('[data-attrid="AIOverview"]')) ||
-      Boolean(element.querySelector('[data-component="uni-ai-generated-summary"]'));
-
-    const hasTitle = Array.from(element.querySelectorAll<HTMLElement>('h1, h2, h3, [role="heading"]')).some((heading) =>
-      AI_OVERVIEW_TITLE.test((heading.textContent || "").trim()),
-    ) || /^ai\s+overview$/i.test(element.getAttribute("aria-label") || "");
-    if (!hasKnownMarker && !hasTitle) return false;
-    const walker = element.ownerDocument.createTreeWalker(element, 4);
-    const parts: string[] = [];
-    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-      const excluded = node.parentElement?.closest('h1, h2, h3, h4, [role="heading"], button, [role="button"], textarea, script, style, [hidden], [aria-hidden="true"], .ai-sources, [aria-label="Sources"]');
-      if (!excluded || !element.contains(excluded)) parts.push(node.textContent || "");
-    }
-    const text = parts.join(" ").replace(/\s+/g, " ").replace(/^[✨✦✧]\s*/, "").replace(/^ai\s+overview\s*/i, "").trim();
-    if (!/[\p{L}\p{N}]/u.test(text) || /^(?:(?:(?:an? )?ai overview )?(?:is not|isn't|is currently not) available(?: for this search)?|(?:generating|loading|thinking)(?: an? ai overview)?|something went wrong|ai responses may include mistakes(?:\. Learn more)?)[.!…\s]*$/i.test(text)) return false;
-    return this.isVisible(element);
+    return qualifiesAsAiOverview(assessIdentity(element));
   }
 
   private isVisible(element: HTMLElement): boolean {
-    const win = element.ownerDocument.defaultView;
-    if (!win) return true;
-    // A visible child style does not override display:none on a native loading wrapper.
-    for (let node: HTMLElement | null = element; node; node = node.parentElement) {
-      const style = win.getComputedStyle(node);
-      if (style.display === "none" || style.visibility === "hidden" ||
-        style.visibility === "collapse" || style.opacity === "0" || style.contentVisibility === "hidden") {
-        return false;
-      }
-    }
-    return true;
+    return isRendered(element);
   }
 
   private resolveOverviewContainer(element: HTMLElement): HTMLElement {
