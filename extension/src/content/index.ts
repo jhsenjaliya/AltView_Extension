@@ -1103,6 +1103,8 @@ export class ContentRuntime {
       if (typeof window !== "undefined" && window.location.href !== this.lastUrl) {
         this.lastUrl = window.location.href;
         this.failureLogged = false;
+        // The background clears a tab's badge when it loads; report a surviving latch again.
+        this.reportedAdapterSafety = "";
         this.adapterRegistry.restoreActive();
         this.dismissedPlacementIds.clear();
         this.stablePlacements = [];

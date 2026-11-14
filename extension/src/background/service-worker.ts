@@ -127,3 +127,56 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
   return true;
 });
+
+/* Google layout safety: a tab whose layout was disabled after a failure gets a badge. */
+
+const SAFETY_BADGE_COLOR = "#b45309";
+
+export function adapterSafetyKey(tabId: number): string {
+  return `adapterSafety:${tabId}`;
+}
+
+async function showAdapterSafety(tabId: number, state: string, reason: string | null): Promise<void> {
+  // State name and reason code only: nothing about the page is stored.
+  await chrome.storage.session?.set({ [adapterSafetyKey(tabId)]: { state, reason } });
+  await chrome.action.setBadgeText({ tabId, text: "!" });
+  await chrome.action.setBadgeBackgroundColor({ tabId, color: SAFETY_BADGE_COLOR });
+  await chrome.action.setTitle({
+    tabId,
+    title: state === "restoration-incomplete"
+      ? "AltView restored Google's layout on this page, but some content may be out of place. Reload to try again."
+      : "AltView left this page as Google made it after a layout problem. Reload to try again.",
+  });
+}
+
+async function clearAdapterSafety(tabId: number, tabClosed: boolean): Promise<void> {
+  await chrome.storage.session?.remove(adapterSafetyKey(tabId));
+  if (tabClosed) return;
+  // A null value drops the tab's override so the global badge and title show again.
+  await chrome.action.setBadgeText({ tabId, text: null as unknown as string });
+  await chrome.action.setTitle({ tabId, title: null as unknown as string });
+}
+
+chrome.runtime.onMessage.addListener((message, sender) => {
+  if (message?.type !== "MYSPACE_ASSIST_ADAPTER_SAFETY") {
+    return false;
+  }
+  const tabId = sender?.tab?.id;
+  const state = message.state;
+  if (typeof tabId === "number" && (state === "disabled" || state === "restoration-incomplete")) {
+    const reason = typeof message.reason === "string" ? message.reason : null;
+    void showAdapterSafety(tabId, state, reason).catch(() => {});
+  }
+  return false;
+});
+
+// The latch lasts for one document: a tab that loads a new one starts clean.
+chrome.tabs.onUpdated?.addListener((tabId, changeInfo) => {
+  if (changeInfo.status === "loading") {
+    void clearAdapterSafety(tabId, false).catch(() => {});
+  }
+});
+
+chrome.tabs.onRemoved?.addListener((tabId) => {
+  void clearAdapterSafety(tabId, true).catch(() => {});
+});

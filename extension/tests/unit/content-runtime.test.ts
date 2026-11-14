@@ -66,6 +66,113 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
+describe("ContentRuntime Site View safety flow", () => {
+  const start = async (sendMessage: Mock = vi.fn()) => {
+    installChrome(sendMessage);
+    const { ContentRuntime } = await import("../../src/content/index");
+    const runtime = new ContentRuntime() as unknown as RuntimeContract;
+    runtime.prefs = { ...DEFAULT_PREFERENCES };
+    runtime.started = true;
+    return runtime;
+  };
+  const target = document.createElement("div");
+
+  it("adds late modules through amend while a layout is active, without applying again", async () => {
+    const runtime = await start();
+    const adapter = {
+      id: "google-search-ai-overview", version: 1, matches: () => true,
+      probe: vi.fn(() => ({ status: "eligible", reason: "transformed", target } as const)),
+      apply: vi.fn(() => true), restore: vi.fn(), isTransformed: () => true, amend: vi.fn(),
+    };
+    vi.spyOn(runtime.adapterRegistry, "findMatchingAdapter").mockReturnValue(adapter);
+    runtime.runCycle();
+    expect(adapter.amend).toHaveBeenCalledOnce();
+    expect(adapter.apply).not.toHaveBeenCalled();
+    runtime.destroy();
+  });
+
+  it("answers an invalidated plan with a planned restore and a new plan in the same cycle", async () => {
+    const runtime = await start();
+    let transformed = true;
+    const calls: string[] = [];
+    const adapter = {
+      id: "google-search-ai-overview", version: 1, matches: () => true,
+      probe: vi.fn(() => {
+        calls.push("probe");
+        return transformed
+          ? ({ status: "ineligible", reason: "target-invalidated" } as const)
+          : ({ status: "eligible", reason: "transformed", target } as const);
+      }),
+      apply: vi.fn(() => { calls.push("apply"); transformed = true; return true; }),
+      restore: vi.fn(() => { calls.push("restore"); transformed = false; }),
+      isTransformed: () => transformed,
+    };
+    vi.spyOn(runtime.adapterRegistry, "findMatchingAdapter").mockReturnValue(adapter);
+    runtime.runCycle();
+    expect(calls).toEqual(["probe", "restore", "probe", "apply"]);
+    adapter.restore.mockClear();
+    runtime.destroy();
+  });
+
+  it("restores without evaluating again when the page left the supported surface", async () => {
+    const runtime = await start();
+    let transformed = true;
+    const adapter = {
+      id: "google-search-ai-overview", version: 1, matches: () => true,
+      probe: vi.fn(() => ({ status: "ineligible", reason: "destination-unsafe" } as const)),
+      apply: vi.fn(() => true),
+      restore: vi.fn(() => { transformed = false; }),
+      isTransformed: () => transformed,
+    };
+    vi.spyOn(runtime.adapterRegistry, "findMatchingAdapter").mockReturnValue(adapter);
+    runtime.runCycle();
+    expect(adapter.restore).toHaveBeenCalledOnce();
+    expect(adapter.probe).toHaveBeenCalledOnce();
+    expect(adapter.apply).not.toHaveBeenCalled();
+    runtime.destroy();
+  });
+
+  it("reports a latched adapter once, with the state name and reason code only", async () => {
+    const sendMessage = vi.fn(() => Promise.resolve());
+    const runtime = await start(sendMessage);
+    let status = { state: "idle", reason: null as string | null };
+    const adapter = {
+      id: "google-search-ai-overview", version: 1, matches: () => true,
+      probe: () => ({ status: "ineligible", reason: "disabled" } as const),
+      apply: () => false, restore: vi.fn(), isTransformed: () => false,
+      safetyStatus: () => status,
+    };
+    vi.spyOn(runtime.adapterRegistry, "findMatchingAdapter").mockReturnValue(adapter);
+    const safetyMessages = () => sendMessage.mock.calls
+      .map((call) => (call as unknown[])[0] as { type?: string })
+      .filter((message) => message?.type === "MYSPACE_ASSIST_ADAPTER_SAFETY");
+    runtime.runCycle();
+    expect(safetyMessages()).toHaveLength(0);
+    status = { state: "disabled", reason: "POST_APPLY_OVERLAP" };
+    runtime.runCycle();
+    runtime.runCycle();
+    expect(safetyMessages()).toEqual([
+      { type: "MYSPACE_ASSIST_ADAPTER_SAFETY", state: "disabled", reason: "POST_APPLY_OVERLAP" },
+    ]);
+    runtime.destroy();
+  });
+
+  it("does not inject the generic assistant when the adapter is latched", async () => {
+    const runtime = await start();
+    const adapter = {
+      id: "google-search-ai-overview", version: 1, matches: () => true,
+      probe: () => ({ status: "ineligible", reason: "disabled" } as const),
+      apply: () => false, restore: vi.fn(), isTransformed: () => false,
+      safetyStatus: () => ({ state: "disabled", reason: "POST_APPLY_OVERLAP" }),
+    };
+    vi.spyOn(runtime.adapterRegistry, "findMatchingAdapter").mockReturnValue(adapter);
+    runtime.runCycle();
+    expect(runtime.stablePlacements).toEqual([]);
+    expect(document.querySelector("[data-myspace-assist-root], #myspace-assist-root")).toBeNull();
+    runtime.destroy();
+  });
+});
+
 describe("ContentRuntime request ordering", () => {
   it("configures a Site View from saved preferences before its first probe", async () => {
     installChrome(vi.fn());

@@ -1,5 +1,6 @@
 import { DEFAULT_PREFERENCES } from "../shared/constants";
 import { SitePreferencesController } from "./site-preferences";
+import { SAFETY_REASON_TEXT, type SafetyReason } from "../content/adapters/google-search-safety";
 import {
   removeDomainPreset,
   resolveDomainPlacementPreset,
@@ -180,6 +181,35 @@ function clampBoxCount(value: number): 1 | 2 | 3 | 4 | 5 {
     return 5;
   }
   return rounded as 2 | 3 | 4;
+}
+
+/** Says why the Google layout is off for the current tab after a safety failure. */
+async function renderAdapterSafetyStatus(): Promise<void> {
+  const line = document.getElementById("adapterSafetyStatus");
+  const tabId = activeTabContext.tabId;
+  if (!line || tabId === null || typeof chrome === "undefined" || !chrome.storage?.session) {
+    return;
+  }
+  const key = `adapterSafety:${tabId}`;
+  const show = (value: unknown): void => {
+    const record = value as { state?: string; reason?: string | null } | undefined;
+    if (!record?.state) {
+      line.hidden = true;
+      line.textContent = "";
+      return;
+    }
+    const text = SAFETY_REASON_TEXT[record.reason as SafetyReason] ?? "Google's own layout was restored on this page.";
+    line.textContent = `Google layout is off for this page. ${text} Reload the page to try again.`;
+    line.hidden = false;
+  };
+  try {
+    show((await chrome.storage.session.get(key))[key]);
+    chrome.storage.onChanged?.addListener((changes, areaName) => {
+      if (areaName === "session" && changes[key]) show(changes[key].newValue);
+    });
+  } catch {
+    line.hidden = true;
+  }
 }
 
 async function loadActiveTabContext(): Promise<void> {
@@ -944,6 +974,7 @@ function bootstrap(): void {
 
   // 2. Query tab context asynchronously without blocking UI render
   void loadActiveTabContext().then(() => {
+    void renderAdapterSafetyStatus();
     sitePreferences.selectActiveDomain(activeTabContext.hostname);
     return refreshCurrentSitePresetStatus();
   });
