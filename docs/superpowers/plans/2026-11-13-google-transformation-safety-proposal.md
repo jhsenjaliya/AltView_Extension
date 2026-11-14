@@ -1,13 +1,13 @@
 # Google transformation safety proposal
 
-**Status:** Draft for review, revision 2. This document authorizes no implementation.
+**Status:** Draft for review, revision 3. This document authorizes no implementation.
 **Date:** November 13, 2026
 **Code reference:** `2c74a2f` on `main`, following the Google layout repairs. Extension source is unchanged since.
 **Goal:** Transform Google search only when the native base state satisfies an explicit contract, and retain the transformation only while its target state preserves content, placement, and native interactions.
 **Architecture:** Read-only discovery → base-state validation → reversible application → target-state validation → monitoring. Abort before application when evidence is insufficient; restore and disable after a safety failure.
 **Implementation constraint:** Reuse the existing TypeScript adapter, transaction ledger, runtime, toolbar, and panels. No new dependencies, remote selector service, or AI-based page reconstruction.
 
-Revision 2 responds to the first review. It moves the decisions to the top, states the identity contract, defines the lifecycle as a transition table, and adds sections on current behavior, cost, user-visible outcome, and verification evidence. Items that remain the author's call are collected in section 13.
+Revision 2 responds to the first review. It moves the decisions to the top, states the identity contract, defines the lifecycle as a transition table, and adds sections on current behavior, cost, user-visible outcome, and verification evidence. Revision 3 records four decisions the author made on the open questions; they are listed in section 13 with the two questions that remain.
 
 ## 1. Decisions for review
 
@@ -61,7 +61,7 @@ The Google adapter is one transaction. Operations fall into three classes, which
 | Class | Operations | Failed precondition |
 |---|---|---|
 | Primary | Position the AI component (when a candidate exists); the layout, spacing, and source-card hiding that depend on it | Decline the whole page |
-| Optional module | Move People Also Ask, related searches, or videos into a panel or column | Absent: nothing to do. Ambiguous at initial evaluation: decline the whole page. Unqualified on late arrival: leave that module native |
+| Optional module | Move People Also Ask, related searches, or videos into a panel or column | Absent: nothing to do. Ambiguous or unqualified, at first evaluation or on late arrival: leave that module native; the rest of the plan proceeds |
 | Additive | Toolbar controls, result density styling | Skip that operation; the rest of the plan proceeds |
 
 Once written, every operation belongs to the same transaction. A failed *postcondition* in any class restores the whole transaction and disables the adapter for the document. This keeps one reviewable rollback path while stopping a missing toolbar slot from preventing the layout.
@@ -97,7 +97,7 @@ A candidate qualifies when it carries **at least one identity signal** and passe
 
 | Identity signal | Definition | Locale |
 |---|---|---|
-| I1 Recognized label | A heading or accessible name inside the component that matches a listed AI Overview title | Listed languages only. English at first |
+| I1 Recognized label | A heading or accessible name inside the component that matches a listed AI Overview title | English only in this proposal |
 | I2 Semantic marker | A Google attribute that names the component: `data-attrid="AIOverview"`, `data-component="uni-ai-generated-summary"` | Independent of language |
 | I3 Opaque marker | A known opaque ID or class such as `#Odp5De` or `.hdzaWe` | Independent of language |
 
@@ -113,8 +113,8 @@ Discovery may use semantic headings, accessible names, component relationships, 
 
 Consequences that should be explicit:
 
-- If Google changes its IDs and classes, an English page still qualifies through I1 and a page that keeps its semantic attributes still qualifies through I2. A page in an unlisted language whose markers have all changed is declined. Text shape is never used to guess a language.
-- I3 is the weakest signal, because an opaque marker can be reused for other content. It qualifies only because M1–M5 must also hold. Whether I3 alone should be sufficient is an open question (section 13).
+- If Google changes its IDs and classes, an English page still qualifies through I1 and a page that keeps its semantic attributes still qualifies through I2. A non-English page whose markers have all changed is declined. Text shape is never used to guess a language.
+- I3 is the weakest signal, because an opaque marker can be reused for other content. It is sufficient on its own, as it is today, only because M1–M5 must also hold. This keeps pages in other languages working while their markers last.
 - No exact child count, paragraph count, citation count, or English phrase is a universal requirement.
 - An overview may legitimately omit citations, a follow-up input, or expansion controls. Validate the controls that exist.
 - **Streaming.** A component that fails M1 because it is still loading is `waiting`, not declined. Controls that arrive after the boundary was chosen require the boundary to be re-established before any write.
@@ -328,7 +328,9 @@ No remote telemetry, automatically persisted site denylist, or new configuration
 
 ### 9.3 What the user sees
 
-After a decline the user sees native Google, which needs no explanation. After a failure the layout visibly returns to native, and in `restoration-incomplete` a reload is needed. Recommended: the extension popup shows one status line for the current tab with the plain-language reason and, where relevant, "Reload to try again". No in-page banner. The surface is an open question (section 13).
+After a decline the user sees native Google, which needs no explanation. After a failure the layout visibly returns to native, and in `restoration-incomplete` a reload is needed. The extension shows a badge on its toolbar icon for that tab, and the popup shows one status line with the plain-language reason and, where relevant, "Reload to try again". No in-page banner.
+
+The badge is set per tab by the background script on a message from the content script that carries only the state name and reason code. It clears when the tab loads a new document. A decline sets no badge.
 
 ## 10. Verification evidence
 
@@ -390,7 +392,7 @@ Each stage is an independently reviewable commit with focused tests. These check
 
 - [ ] Apply the same contract to `extension/src/content/adapters/google-search-toolbar.ts` and the existing edge-panel implementation.
 - [ ] Observe supported native updates without observer feedback loops or unbounded scans, within the cost budget.
-- [ ] Surface the terminal state and reason in the popup, if approved.
+- [ ] Show the per-tab toolbar badge and the popup status line for terminal states; verify the badge clears on a new document and never appears for a decline.
 - [ ] Verify manual expansion, typing, focus, menus, panel positioning, late modules, resize, zoom, and root replacement.
 
 ### Stage 7: Complete acceptance and packaging checks
@@ -403,19 +405,21 @@ Each stage is an independently reviewable commit with focused tests. These check
 | Scenario | Expected behavior |
 |---|---|
 | IDs/classes change; a recognized label or semantic marker remains; mandatory checks pass | Still qualifies |
-| IDs/classes change on a page in an unlisted language with no semantic marker | Decline |
+| IDs/classes change on a non-English page with no semantic marker | Decline |
+| Only an opaque marker identifies the component; mandatory checks pass | Qualifies |
 | Familiar IDs remain but now wrap unrelated content | Decline before writes |
 | Large summary resembles an answer but carries no identity signal | Decline; do not treat it as an overview |
 | Multiple visible plausible overview components | Decline; no marker breaks the tie |
 | Overview still loading at first evaluation | Wait without writes; apply when it qualifies, or decline when the limit expires |
 | Overview missing, optional visible modules safely supported | Apply only the supported no-overview plan after its own checks |
 | Overview arrives while the no-overview plan is active | Planned restore, then a fresh evaluation; bounded by the re-plan limit |
+| Optional module is ambiguous at first evaluation | Leave it native; apply the rest of the plan |
 | Late optional module does not qualify | Leave it native; the active transaction is unaffected |
 | No free toolbar space | Skip the toolbar controls; apply the rest of the plan |
 | Hidden People Also Ask inside an AI Mode promotion | Leave hidden and native |
 | Complete overview uses transparent wrappers | Validate rendered layout participants; do not assume direct-parent grid ownership |
 | Input or sources sit outside the selected inner answer | Select the justified complete component or decline |
-| Text or columns overlap after placement | Restore and disable |
+| Text or columns overlap after placement | Restore and disable; badge the toolbar icon for the tab |
 | Answer grows after application without violating an invariant | Remain active |
 | User opens an intentional popover | Validate its own bounds; do not reject merely because it overlays content |
 | Native input is active during a proposed move | Defer; re-evaluate when the interaction ends |
@@ -434,13 +438,16 @@ Each stage is an independently reviewable commit with focused tests. These check
 
 ## 13. Open questions and limits
 
-These need the author's answer before implementation is authorized:
+Decided in review:
+
+- **Opaque markers.** I3 alone is a sufficient identity signal when M1–M5 hold.
+- **Languages.** The label signal recognizes English titles only.
+- **Ambiguous modules.** An ambiguous or unqualified optional module is left native, at first evaluation and on late arrival alike. It never declines the page.
+- **User-visible status.** A per-tab toolbar badge plus a popup status line for terminal states.
+
+Still open before implementation is authorized:
 
 1. **Motivating incidents.** Which observed failures should this prevent? Listing them lets the acceptance matrix be checked against real cases.
-2. **Opaque markers.** Is I3 alone a sufficient identity signal, or must it be accompanied by I1 or I2? Requiring a second signal is stricter than today and would decline non-English pages that carry only an opaque marker.
-3. **Languages.** Which AI Overview titles are listed for I1 beyond English?
-4. **Late modules.** An ambiguous module at initial evaluation declines the page, while an unqualified late module is only left native. Is that asymmetry acceptable, or should the initial case also leave the module native?
-5. **User-visible status.** Is the popup the right surface for a terminal state, and is any signal wanted at all?
-6. **Calibration values.** Waiting and deferral limits, the re-plan limit, the validation budget, and the geometry thresholds are all to be measured, not assumed.
+2. **Calibration values.** Waiting and deferral limits, the re-plan limit, the validation budget, and the geometry thresholds are to be measured during Stages 1 and 5, not assumed.
 
 This proposal has not implemented or validated the behaviors it describes. It cannot prove arbitrary future native event delegation, guarantee exact restoration after native ownership changes, or eliminate every visible frame before a geometry failure is detected. Those limits must remain explicit in the implementation and release evidence.
