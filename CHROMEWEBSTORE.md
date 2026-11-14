@@ -2,6 +2,11 @@
 
 > Last Updated: 2026-09-28
 
+> **Historical draft — not ready for submission.** Privacy declarations, feature claims,
+> screenshots, defaults and publisher contact details need reconciliation with current
+> behavior. Use the [November release-readiness audit](docs/chrome-web-store-release-readiness.md)
+> for the current blockers and verification status; do not copy this draft into the dashboard unchanged.
+
 ## Store Listing
 
 **Extension Name** [REQUIRED]
@@ -134,4 +139,4 @@ https://github.com/jhsenjaliya/XSpace
 
 | Version | Date | Changes | Status |
 |---------|------|---------|--------|
-| 0.1.0 | 2026-09-28 | Initial production release: Adaptive whitespace panel injection, Google Search AI Overview restructuring, 15+ modular widget tiles, visual theme engine, and interactive config center. | Ready for Submission |
+| 0.1.0 | 2026-09-28 | Historical initial-release proposal; feature claims and disclosures require reconciliation. | Draft — release gates outstanding |
