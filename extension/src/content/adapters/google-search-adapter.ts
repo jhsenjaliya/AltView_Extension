@@ -1,6 +1,7 @@
 import type { AdapterProbeResult, AdapterSafetyStatus, SiteAdapter, UserPreferences } from "../../shared/types";
 import { TransactionLedger, type RestoreOutcome } from "./transaction-ledger";
 import { GoogleEdgePanel } from "./google-edge-panel";
+import { AiOverviewExpander, GOOGLE_AI_ANSWER_EXPANDER } from "./google-ai-expansion";
 import { attachGoogleToolbarControl, canPlaceGoogleToolbar, googleToolbarBoxes } from "./google-search-toolbar";
 import {
   AI_OVERVIEW_TITLE,
@@ -37,11 +38,6 @@ interface BaseState {
 // Identity of the search roots, so a declined page is evaluated again when Google replaces one.
 const rootIdentities = new WeakMap<Element, number>();
 let nextRootIdentity = 1;
-
-// Google's AI answer expander ("Show more AI Overview"). Its presence identifies the answer
-// component structurally; the adapter never activates it.
-const GOOGLE_AI_ANSWER_EXPANDER =
-  '[jsname="rPRdsc"], [aria-label*="AI Overview" i][role="button"], [jsaction*="OiPALb"]';
 
 const GOOGLE_WEB_RESULT = ".tF2Cxc, [data-snc]";
 const GOOGLE_AI_CONTENT = '#Odp5De, #ai-overview-block, .ai-overview-container, .hdzaWe, [data-attrid="AIOverview"], [data-component="uni-ai-generated-summary"]';
@@ -115,6 +111,8 @@ export class GoogleSearchAdapter implements SiteAdapter {
   private readonly ledger = new TransactionLedger();
   private transformed = false;
   private currentTarget: HTMLElement | null = null;
+  // Expands Google's collapsed AI Overview once the layout is active (google-ai-expansion.ts).
+  private readonly expander = new AiOverviewExpander();
   // What the right rail currently holds: the AI Overview, or Google's custom answer blocks
   private mode: "ai-overview" | "custom-answers" | null = null;
   // Page grids shifted to center the layout, with their own inline grid-template-columns
@@ -334,7 +332,20 @@ export class GoogleSearchAdapter implements SiteAdapter {
     this.lifecycle.activate();
     writeDocumentMarker(doc, "transformed");
     this.startMonitoring(doc);
+    this.startExpansion();
     return true;
+  }
+
+  /** Expands the collapsed overview, now or when Google finishes rendering it. */
+  private startExpansion(): void {
+    const answer = this.currentTarget;
+    if (this.mode !== "ai-overview" || !answer) return;
+    const generation = this.lifecycle.generation;
+    this.expander.start(this.panes?.overview ?? answer, answer, {
+      mayAct: () =>
+        this.transformed && this.lifecycle.state === "active" && generation === this.lifecycle.generation,
+      onExpanded: () => this.requestVerification?.(),
+    });
   }
 
   /**
@@ -346,6 +357,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
     this.movePeopleAlsoAsk(doc);
     this.moveRelatedSearches(doc);
     this.attachTimeFilter(doc);
+    this.startExpansion();
     this.requestVerification?.();
   }
 
@@ -683,6 +695,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
 
   /** Stops all scheduled work and runs every inverse operation whose ownership is established. */
   private teardown(): RestoreOutcome {
+    this.expander.stop();
     this.stopMonitoring?.();
     this.detachInteractionWait?.();
     this.resultModulesObserver?.disconnect();
@@ -734,6 +747,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
     if (this.doc !== doc) {
       this.doc = doc;
       this.lastHref = href;
+      this.expander.reset();
       if (!this.transformed && !this.ledger.isActive()) {
         const inherited = inheritedTerminalState(doc);
         if (inherited) this.lifecycle.fail("ORPHANED_STATE", inherited === "disabled");
@@ -741,6 +755,8 @@ export class GoogleSearchAdapter implements SiteAdapter {
     } else if (href !== this.lastHref) {
       this.lastHref = href;
       this.lastDecline = null;
+      this.expander.reset();
+      delete doc.documentElement.dataset.myspaceAiOverviewExpanded;
       this.lifecycle.navigated();
     }
   }

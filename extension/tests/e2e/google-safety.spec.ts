@@ -118,7 +118,7 @@ test("rolls back while the user is typing and keeps the field, its value and foc
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(`${FIXTURE_ROOT}/google-search-solar-panels.html`);
   await expectState(page, "transformed");
-  await page.locator("#rhs #solar-show-more").click();
+  await expect(page.locator("#rhs #solar-show-more")).toHaveAttribute("aria-expanded", "true");
   const followUp = page.locator('#Odp5De .lACQkd input[placeholder="Ask anything"]');
   await expect(followUp).toBeVisible();
   await followUp.fill("how efficient are they in winter");
@@ -171,7 +171,7 @@ test("does not treat a large summary without an identity signal as an AI Overvie
   await expect(page.locator("#rhs-knowledge-panel")).toBeVisible();
 });
 
-test("dispatches no synthetic interaction in any state", async ({ page }) => {
+test("dispatches one synthetic click to expand the overview and nothing else", async ({ page }) => {
   await page.addInitScript(() => {
     (window as unknown as { synthetic: string[] }).synthetic = [];
     for (const type of ["click", "mousedown", "mouseup", "pointerdown", "pointerup", "keydown", "input"]) {
@@ -186,6 +186,23 @@ test("dispatches no synthetic interaction in any state", async ({ page }) => {
   await page.waitForTimeout(2500);
   await injectOverlap(page);
   await expectState(page, "disabled");
+  expect(await page.evaluate(() => (window as unknown as { synthetic: string[] }).synthetic)).toEqual(["click"]);
+  await expect(page.locator("#solar-show-more")).toHaveAttribute("aria-expanded", "true");
+});
+
+test("dispatches no synthetic interaction on a page it declines", async ({ page }) => {
+  await page.addInitScript(() => {
+    (window as unknown as { synthetic: string[] }).synthetic = [];
+    for (const type of ["click", "mousedown", "mouseup", "pointerdown", "pointerup", "keydown", "input"]) {
+      document.addEventListener(type, (event) => {
+        if (!event.isTrusted) (window as unknown as { synthetic: string[] }).synthetic.push(type);
+      }, true);
+    }
+  });
+  // Below the two-column minimum the layout is not applied, so the overview stays native.
+  await page.setViewportSize({ width: 900, height: 900 });
+  await page.goto(`${FIXTURE_ROOT}/google-search-solar-panels.html`);
+  await page.waitForTimeout(3000);
   expect(await page.evaluate(() => (window as unknown as { synthetic: string[] }).synthetic)).toEqual([]);
   await expect(page.locator("#solar-show-more")).toHaveAttribute("aria-expanded", "false");
 });

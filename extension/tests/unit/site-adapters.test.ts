@@ -37,21 +37,43 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
 
   afterEach(() => adapter.restore());
 
-  it("never activates Google's 'Show more' control", () => {
+  it("expands a collapsed AI Overview with one click once the layout is active", () => {
     const button = document.getElementById("show-more-button") as HTMLButtonElement;
-    const onClick = vi.fn();
-    for (const type of ["click", "mousedown", "mouseup", "pointerdown", "pointerup"]) {
-      document.addEventListener(type, onClick, true);
-    }
+    const onClick = vi.fn(() => button.setAttribute("aria-expanded", "true"));
+    button.addEventListener("click", onClick);
     vi.useFakeTimers();
     try {
       expect(adapter.apply(document, adapter.probe(document))).toBe(true);
       vi.advanceTimersByTime(30000);
-      adapter.probe(document);
     } finally {
       vi.useRealTimers();
     }
-    expect(onClick).not.toHaveBeenCalled();
+    expect(onClick).toHaveBeenCalledTimes(1);
+    expect(document.documentElement.dataset.myspaceAiOverviewExpanded).toBe("true");
+    expect(adapter.isTransformed()).toBe(true);
+    delete document.documentElement.dataset.myspaceAiOverviewExpanded;
+  });
+
+  it("stops after two clicks when Google ignores them, and dispatches nothing but clicks", () => {
+    const button = document.getElementById("show-more-button") as HTMLButtonElement;
+    const onClick = vi.fn();
+    const onOther = vi.fn();
+    document.addEventListener("click", onClick, true);
+    for (const type of ["mousedown", "mouseup", "pointerdown", "pointerup", "keydown"]) {
+      document.addEventListener(type, onOther, true);
+    }
+    vi.useFakeTimers();
+    try {
+      expect(adapter.apply(document, adapter.probe(document))).toBe(true);
+      vi.advanceTimersByTime(60000);
+      adapter.amend(document);
+      vi.advanceTimersByTime(60000);
+    } finally {
+      vi.useRealTimers();
+      document.removeEventListener("click", onClick, true);
+    }
+    expect(onClick).toHaveBeenCalledTimes(2);
+    expect(onOther).not.toHaveBeenCalled();
     expect(button.getAttribute("aria-expanded")).toBe("false");
     expect(document.documentElement.dataset.myspaceAiOverviewExpanded).toBeUndefined();
   });

@@ -16,7 +16,7 @@ Approving this proposal means approving these decisions:
 1. **Contract-based detection.** Component identity requires one recognized identity signal plus every mandatory structural check (section 4.1). Selectors are identity signals and discovery hints, never the only gate.
 2. **One Google transaction, one document-wide failure latch.** Preconditions are judged per operation; postconditions are judged for the transaction as a whole (section 3).
 3. **Planned re-plans are not retries.** A restore caused by a preference change, a route or viewport leaving support, or a newly arrived AI Overview returns to `idle` and may be evaluated again. A restore caused by a safety failure latches (section 8).
-4. **No automatic expansion clicks or guessed repair actions.** This removes an existing feature and is its own decision and commit (section 9.1).
+4. **No automatic expansion clicks or guessed repair actions.** This removes an existing feature and is its own decision and commit (section 9.1). *Reversed for expansion on 2026-11-14: see section 15.*
 5. **Content-preserving partial restoration** when Google has removed the original destination, with reload required afterward (section 7.4).
 6. **Geometry thresholds and cost budgets calibrated through rendered acceptance tests before release** (sections 6.2 and 6.4).
 
@@ -316,6 +316,8 @@ Before any evaluation, a starting runtime reads the marker and looks for managed
 
 ### 9.1 Remove automatic expansion
 
+> **Superseded on 2026-11-14.** Automatic expansion was restored as a bounded step (section 15). The rest of this section records the original decision.
+
 Remove automatic "Show more" clicking from the transformation lifecycle. Synthetic clicks can change Google state or initiate requests, and a DOM transaction cannot undo them. Observe user-triggered expansion and revalidate afterward. Also avoid automatic scrolling, navigation, or reload as recovery actions.
 
 This removes a feature users have today. After the change, the overview appears in its pane in Google's collapsed state until the user expands it. Geometry thresholds are calibrated for both states. The removal ships as its own commit so it can be reviewed, and reverted, separately from the read-only refactor.
@@ -488,3 +490,28 @@ These held on the rendered fixtures at 1920, 1536, 1280 and 1100 CSS pixels (192
 - **Not measured:** the per-pass time ceiling of section 6.4. The pass interval is enforced by a unit test; pass duration is not.
 
 The implementation cannot prove arbitrary future native event delegation, guarantee exact restoration after native ownership changes, or eliminate every visible frame before a geometry failure is detected. Those limits must remain explicit in the implementation and release evidence.
+
+## 15. Amendment (2026-11-14): automatic expansion restored
+
+The removal in section 9.1 was reversed at the owner's request: the AI Overview should appear expanded in its pane. The click still cannot be undone by the ledger, so it is bounded instead of reversible. It lives in `extension/src/content/adapters/google-ai-expansion.ts`.
+
+| Scenario | Behavior |
+|---|---|
+| Layout not active (declined, waiting, disabled, narrow viewport, fallback modules) | No click. The overview stays native. |
+| Overview already expanded by Google | No click. |
+| Collapsed overview, expander present | One `click` event on Google's expander, after the layout is active and verified. |
+| Expander arrives late (streaming) | Watched for 20 s per overview, by mutation observer and a 250 ms poll. |
+| Answer not yet rendered into its clamp | Waits. A click before that is swallowed by Google and can leave the control dead. |
+| User is typing or selecting inside the overview | Waits. |
+| Google ignores the click | One retry after 3 s, only while the control still declares `aria-expanded="false"`. Then the control is left for the user. |
+| Google reports expansion late | Accepted with no second click. |
+| User collapses the overview again | Left collapsed: a control that expanded once is never clicked again. |
+| Overview re-rendered in the same search | The new control may be clicked, up to 4 clicks per search. |
+| New search or new document | State is reset. |
+| Layout restored or disabled | Watching stops. |
+
+Rules that make the click safe to repeat: only a control inside the identified overview that declares `aria-expanded="false"` is clicked, and the declared state is read immediately before each click, so a click cannot collapse an expanded overview. Menus, feedback, and other disclosure buttons are never candidates. Expansion asks the layout monitor to revalidate.
+
+Evidence: unit tests in `tests/unit/google-ai-expansion.test.ts`; rendered tests in `tests/e2e` assert exactly one synthetic click on a transformed page and none on a declined page. On live Google (2026-11-14, query "github") a single `click` event on `[jsname="rPRdsc"]` flipped `aria-expanded` synchronously and the layout stayed `transformed`.
+
+Stage 4's checkbox "no synthetic click is dispatched in any state" no longer holds and is replaced by the two rendered tests above.
