@@ -127,7 +127,9 @@ export function findSideSections(doc: Document, options: { skip?: (block: HTMLEl
     for (const heading of scope.querySelectorAll<HTMLElement>('h2, h3, [role="heading"]')) {
       if (innermostScope(heading) !== scope) continue;
       const rule = ruleForHeading(heading.textContent || "");
-      if (!rule || !isRendered(heading) || heading.closest(NEVER_MOVED)) continue;
+      // Google hides some section titles visually and keeps them for screen readers (People also
+      // ask, live 2026-11-14), so only the section itself must be rendered.
+      if (!rule || heading.closest(NEVER_MOVED)) continue;
       if (isMainAnswer(doc, rule.kind)) continue;
       let block = heading.closest<HTMLElement>(".MjjYud, .ULSxyf");
       if (!block || !scope.contains(block)) {

@@ -94,6 +94,13 @@ describe("Google side column for extra sections", () => {
     expect(document.querySelector(`#rso > #${id}`)).not.toBeNull();
   });
 
+  it("recognizes a section whose title Google keeps only for screen readers, but not a hidden section", () => {
+    document.body.innerHTML = page(result("r1") +
+      '<div class="ULSxyf" id="paa"><div class="MjjYud"><div style="display:none"><h2>People also ask</h2></div><button>Why?</button></div></div>' +
+      '<div class="ULSxyf" id="gone" style="display:none"><div class="MjjYud"><h2>Top stories</h2></div></div>');
+    expect(findSideSections(document).map((found) => found.block.id)).toEqual(["paa"]);
+  });
+
   it("does not move a wrapper holding two different sections", () => {
     document.body.innerHTML = page(
       '<div class="ULSxyf" id="shared"><div class="MjjYud"><h2>Top stories</h2><h2>Videos</h2></div></div>' + result("r1"),
