@@ -44,7 +44,8 @@ describe("conservative Google module placement", () => {
     const probe = adapter.probe(document);
     expect(probe.targets?.map((node) => node.id)).toEqual(["related", "questions"]);
     expect(adapter.apply(document, probe)).toBe(true);
-    expect(Array.from(document.getElementById("rhs")!.children).map((node) => node.id)).toEqual(["context", "questions", "related"]);
+    expect(Array.from(document.getElementById("rhs")!.children).map((node) => node.id)).toEqual(["context", "questions"]);
+    expect(document.querySelector("#myspace-google-related-panel > #related")).not.toBeNull();
     expect(document.getElementById("myspace-google-side")).toBeNull();
     expect(document.getElementById("myspace-google-paa")).toBeNull();
     adapter.restore();
@@ -59,7 +60,8 @@ describe("conservative Google module placement", () => {
     expect(probe.targets?.map((node) => node.id)).toEqual(["related", "questions"]);
     expect(adapter.apply(document, probe)).toBe(true);
     if (viewport >= 1100) {
-      expect(Array.from(document.getElementById("myspace-google-side")!.children).map((node) => node.id)).toEqual(["questions", "related"]);
+      expect(Array.from(document.getElementById("myspace-google-side")!.children).map((node) => node.id)).toEqual(["questions"]);
+      expect(document.querySelector("#myspace-google-related-panel > #related")).not.toBeNull();
     } else {
       expect(document.getElementById("myspace-google-side")).toBeNull();
       expect(document.querySelector("#myspace-google-related-panel > #related")).not.toBeNull();
@@ -87,8 +89,8 @@ describe("conservative Google module placement", () => {
     adapter.configure(SIDE);
     document.body.innerHTML = page(relatedModule + questions, `<div id="rhs" ${attribute}><div>Hidden native card</div></div>`);
     expect(adapter.apply(document, adapter.probe(document))).toBe(true);
-    expect(document.querySelector("#myspace-google-side > #related")).not.toBeNull();
-    expect(document.querySelector("#rhs #related")).toBeNull();
+    expect(document.querySelector("#myspace-google-side > #questions")).not.toBeNull();
+    expect(document.querySelector("#rhs #questions")).toBeNull();
     expect(document.getElementById("rhs")!.getAttribute("style")).toBe(attribute.startsWith("style") ? "display:none" : null);
   });
 
@@ -210,7 +212,8 @@ describe("conservative Google module placement", () => {
         expect(document.querySelector("#rso > #related")).not.toBeNull();
       } else {
         expect(adapter.apply(document, probe)).toBe(true);
-        expect(document.querySelector(placement === "edge" ? "#myspace-google-related-panel > #related" : "#myspace-google-side > #related")).not.toBeNull();
+        // Related searches take their dropdown in both edge and side modes.
+        expect(document.querySelector("#myspace-google-related-panel > #related")).not.toBeNull();
       }
     }
     adapter.restore();

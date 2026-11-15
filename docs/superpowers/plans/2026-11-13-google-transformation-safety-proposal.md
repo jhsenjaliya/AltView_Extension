@@ -548,3 +548,15 @@ Moves use the ledger as before. A subtree containing `<details>` is moved by pla
 because Chromium 153 left a `<details>` moved with `moveBefore` from the content script rendering
 closed after it opened (reproduced in `tests/e2e/google-ai-overview.spec.ts`, "stacks a late
 Questions section below the overview").
+
+Follow-ups from live checks on 2026-11-14:
+
+- People also search for / Related searches keep their Tools row dropdown in `side` mode too, with
+  or without an AI Overview (the user's request: a list of links reads best as a pop-up). They fall
+  back to the side column only when the Tools row has no room. A page whose only extra section is
+  related searches gets the dropdown and no side column.
+- `#Odp5De` alone is no longer an AI Overview signal. Google also puts other top modules in it
+  (the Businesses map on "plumber near me"); it counts only with `#eKIzJc`, `.hdzaWe`, or an
+  "AI Overview" lead inside.
+- A section whose content is hidden (a content blocker hid People also ask with a rule on what it
+  contains) stays where it is.

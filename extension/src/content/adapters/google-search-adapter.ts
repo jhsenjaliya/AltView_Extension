@@ -818,9 +818,11 @@ export class GoogleSearchAdapter implements SiteAdapter {
     if (this.sectionsPlacement !== "side") return true;
     // The side column needs room; dropdowns give way to it once the window is wide enough.
     const room = this.canUseSideColumn(doc);
-    // Dropdowns were only the fallback for a missing column, and they hide what they hold from
-    // the classifier, so room alone is reason to plan again.
-    return this.sideActive ? room : !room;
+    if (this.sideActive) return room;
+    // Dropdowns were the fallback for a missing column, and they hide what they hold from the
+    // classifier, so room is reason to plan again unless only related searches (which keep their
+    // dropdown) are there and nothing waits for the column.
+    return !room || (!this.questionModules.size && !this.videoModules.size && findSideSections(doc).length === 0);
   }
 
   private awaitInteractionEnd(doc: Document): void {
@@ -1002,18 +1004,21 @@ export class GoogleSearchAdapter implements SiteAdapter {
 
   private applyFallback(doc: Document, modules: HTMLElement[]): boolean {
     if (this.sectionsPlacement === "side" && this.canUseSideColumn(doc)) {
-      // Results keep the left column; extra sections fill the free right side.
-      const host = this.nativeSidePanel(doc) ?? this.createSideColumn(doc);
-      if (!host) {
-        this.abortReason = "INSUFFICIENT_LAYOUT_SPACE";
-        return false;
+      // Related searches take their Tools row dropdown; the other sections fill the free right side.
+      this.moveRelatedSearches(doc);
+      if (findSideSections(doc).length) {
+        const host = this.nativeSidePanel(doc) ?? this.createSideColumn(doc);
+        if (!host) {
+          this.abortReason = "INSUFFICIENT_LAYOUT_SPACE";
+          return false;
+        }
+        this.sideActive = true;
+        this.sideHost = host;
+        const results = doc.getElementById("center_col") ?? doc.getElementById("rso");
+        if (results) this.panes = { results, overview: host };
+        this.placeSideSections(doc);
       }
-      this.sideActive = true;
-      this.sideHost = host;
-      const results = doc.getElementById("center_col") ?? doc.getElementById("rso");
-      if (results) this.panes = { results, overview: host };
-      this.placeSideSections(doc);
-      if (!this.sideSections.size) {
+      if (!this.sideSections.size && !this.relatedModules.size) {
         this.abortReason = "UNSAFE_MOVEMENT_BOUNDARY";
         return false;
       }
@@ -1330,8 +1335,8 @@ export class GoogleSearchAdapter implements SiteAdapter {
   }
 
   private refreshResultModules(doc: Document, overview: HTMLElement | null, results: HTMLElement | null): void {
-    this.placeSideSections(doc);
     this.moveRelatedSearches(doc);
+    this.placeSideSections(doc);
     if (this.relatedEdgePanel && !Array.from(this.relatedModules).some((block) => doc.contains(block))) {
       this.relatedEdgePanel.destroy();
       this.relatedEdgePanel = null;
@@ -1962,6 +1967,11 @@ export class GoogleSearchAdapter implements SiteAdapter {
             }
           }));
           if (queries.size >= 2 && this.isVisible(block)) {
+            // Take the wrappers that hold only this module, so no empty shell stays in the results.
+            while (block.parentElement && block.parentElement.children.length === 1 &&
+              !block.parentElement.matches("#rcnt, #center_col, #search, #rso, #botstuff, #bres, body")) {
+              block = block.parentElement;
+            }
             const candidate = block;
             if (!blocks.some((existing) => existing.contains(candidate))) blocks.push(candidate);
             break;
@@ -2017,7 +2027,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
   }
 
   private findFallbackModules(doc: Document): HTMLElement[] {
-    const relatedSearches = this.edgeAllowed() && canPlaceGoogleToolbar(doc) ? this.findRelatedSearchBlocks(doc) : [];
+    const relatedSearches = this.sectionsPlacement !== "results" && canPlaceGoogleToolbar(doc) ? this.findRelatedSearchBlocks(doc) : [];
     return [...relatedSearches, ...this.findQuestionBlocks(doc).filter((block) =>
       !relatedSearches.some((related) => related.contains(block) || block.contains(related)),
     )];
@@ -2029,8 +2039,9 @@ export class GoogleSearchAdapter implements SiteAdapter {
     );
   }
 
+  /** Related searches are a list of links, so they take a Tools row dropdown in both edge and side modes. */
   private moveRelatedSearches(doc: Document): void {
-    if (!this.edgeAllowed() || !canPlaceGoogleToolbar(doc)) return;
+    if (this.sectionsPlacement === "results" || !canPlaceGoogleToolbar(doc)) return;
     for (const block of this.findRelatedSearchBlocks(doc)) {
       if (interactionBlocksMove(doc, [block])) continue;
       this.relatedModules.add(block);

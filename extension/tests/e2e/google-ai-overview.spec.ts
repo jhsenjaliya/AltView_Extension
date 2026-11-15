@@ -42,7 +42,10 @@ for (const mode of ["present", "missing", "unavailable"] as const) {
       const image = (await page.locator("#tie-images").boundingBox())!;
       expect(ai.x + ai.width).toBeLessThanOrEqual(image.x);
     } else {
-      await expect(page.locator("#myspace-google-side #tie-related")).toBeVisible();
+      // Related searches keep their Tools row dropdown; nothing else needs the side column.
+      await expect(page.locator("#myspace-google-related")).toBeVisible();
+      await expect(page.locator("#myspace-google-related-panel #tie-related")).toHaveCount(1);
+      await expect(page.locator("#myspace-google-side")).toHaveCount(0);
       expect(await page.evaluate(() => ({
         root: document.getElementById("rcnt")!.getAttribute("style"),
         center: document.getElementById("center_col")!.getAttribute("style"),
@@ -50,9 +53,6 @@ for (const mode of ["present", "missing", "unavailable"] as const) {
         imagesParent: document.getElementById("tie-images")!.parentElement!.id,
       }))).toEqual({ root: native.root, center: native.center, results: native.results, imagesParent: native.imagesParent });
       await expect(page.locator("#myspace-google-result-styles")).toHaveCount(0);
-      const original = (await page.locator("#center_col").boundingBox())!;
-      const fallback = (await page.locator("#myspace-google-side #tie-related").boundingBox())!;
-      expect(fallback.x).toBeGreaterThanOrEqual(original.x + original.width + 24);
     }
     await page.screenshot({ path: path.resolve(process.cwd(), `test-results/tie-ai-${mode}.png`) });
     await configure(false);

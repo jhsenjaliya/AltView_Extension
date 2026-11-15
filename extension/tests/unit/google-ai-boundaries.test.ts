@@ -61,8 +61,8 @@ describe("tie query AI boundaries and native fallback", () => {
     expect(root.getAttribute("style")).toBe(originalRoot);
     expect(center.getAttribute("style")).toBe(originalCenter);
     const column = document.getElementById("myspace-google-side")!;
-    // Priority order, not page order: Images (6) before related searches (9).
-    expect(Array.from(column.children).map((node) => node.id)).toEqual(["tie-images", "tie-related"]);
+    expect(Array.from(column.children).map((node) => node.id)).toEqual(["tie-images"]);
+    expect(document.querySelector("#myspace-google-related-panel > #tie-related")).not.toBeNull();
     adapter.restore();
     expect(imageModule.parentElement).toBe(originalImageParent);
     expect(document.getElementById("myspace-google-side")).toBeNull();

@@ -63,8 +63,10 @@ describe("Google side column for extra sections", () => {
     const markup = document.body.innerHTML;
     expect(adapter.apply(document, adapter.probe(document))).toBe(true);
     expect(ids(document.getElementById("myspace-google-side"))).toEqual(
-      ["videos", "products", "stories", "paa", "images", "talk", "songs", "related-top"],
+      ["videos", "products", "stories", "paa", "images", "talk", "songs"],
     );
+    // Related searches are links and keep their Tools row dropdown.
+    expect(document.querySelector("#myspace-google-related-panel > #related-top")).not.toBeNull();
     expect(ids(document.getElementById("rso"))).toEqual(["r1", "r2"]);
     expect(document.getElementById("myspace-google-paa")).toBeNull();
     adapter.restore();
@@ -118,13 +120,26 @@ describe("Google side column for extra sections", () => {
     expect(document.body.innerHTML).toBe(markup);
   });
 
+  it("puts related searches alone in their dropdown without opening a side column", () => {
+    document.body.innerHTML = page(result("r1"), section("related", "People also search for", relatedBody));
+    const markup = document.body.innerHTML;
+    const probe = adapter.probe(document);
+    expect(adapter.apply(document, probe)).toBe(true);
+    expect(document.getElementById("myspace-google-side")).toBeNull();
+    expect(document.querySelector("#myspace-google-related-panel > #related")).not.toBeNull();
+    // A window with room for the column does not re-plan a page that has nothing for it.
+    expect(adapter.probe(document)).toMatchObject({ status: "eligible", reason: "transformed" });
+    adapter.restore();
+    expect(document.body.innerHTML).toBe(markup);
+  });
+
   it("places a section that arrives late in its priority slot", () => {
     document.body.innerHTML = page(result("r1") + section("paa", "People also ask"), section("related", "People also search for", relatedBody));
     expect(adapter.apply(document, adapter.probe(document))).toBe(true);
-    expect(ids(document.getElementById("myspace-google-side"))).toEqual(["paa", "related"]);
+    expect(ids(document.getElementById("myspace-google-side"))).toEqual(["paa"]);
     document.getElementById("rso")!.insertAdjacentHTML("beforeend", section("videos", "Videos"));
     adapter.amend(document);
-    expect(ids(document.getElementById("myspace-google-side"))).toEqual(["videos", "paa", "related"]);
+    expect(ids(document.getElementById("myspace-google-side"))).toEqual(["videos", "paa"]);
     adapter.restore();
     expect(document.querySelector("#rso > #videos")).not.toBeNull();
     expect(document.querySelector("#bres > #related")).not.toBeNull();
@@ -183,7 +198,7 @@ describe("Google side column for extra sections", () => {
     expect(document.body.innerHTML).toBe(markup);
   });
 
-  it.each(["left", "right"] as const)("stacks sections below an AI Overview on the %s, leaving the results column alone", (side) => {
+  it.each(["left", "right"] as const)("stacks sections below an AI Overview on the %s, leaving the results column alone and related searches in their dropdown", (side) => {
     adapter.configure({ ...SIDE, googleSearchAiOverviewSide: side });
     document.body.innerHTML = page(result("r1") + section("related", "People also search for", relatedBody) +
       section("videos", "Videos") + result("r2"));
@@ -193,10 +208,11 @@ describe("Google side column for extra sections", () => {
     expect(probe.target?.id).toBe("Odp5De");
     expect(adapter.apply(document, probe)).toBe(true);
     const pane = document.getElementById("rhs")!;
-    expect(ids(pane)).toEqual(["Odp5De", "videos", "related"]);
+    expect(ids(pane)).toEqual(["Odp5De", "videos"]);
     expect(pane.style.gridColumn).toBe(side === "left" ? "2 / span 12" : "14 / -1");
     expect(ids(document.getElementById("rso"))).toEqual(["r1", "r2"]);
-    expect(document.getElementById("myspace-google-search-options")?.querySelector("#myspace-google-videos, #myspace-google-related") ?? null).toBeNull();
+    expect(document.querySelector("#myspace-google-related-panel > #related")).not.toBeNull();
+    expect(document.getElementById("myspace-google-videos")).toBeNull();
     adapter.restore();
     expect(document.body.innerHTML).toBe(markup);
   });

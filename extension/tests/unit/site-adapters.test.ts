@@ -907,7 +907,7 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
     { display: "block", side: "left" as const },
     { display: "flex", side: "left" as const },
     { display: "grid", side: "right" as const },
-  ])("uses native related searches in the side column without AI in a $display layout (AI preference: $side)", ({ display, side }) => {
+  ])("puts native related searches in their Tools row dropdown without AI in a $display layout (AI preference: $side)", ({ display, side }) => {
     adapter = new GoogleSearchAdapter(side);
     adapter.configure({ ...SIDE_PREFERENCES, googleSearchAiOverviewSide: side });
     document.body.innerHTML = relatedSearchPage;
@@ -925,10 +925,9 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
     expect(probe.status).toBe("eligible");
     expect(probe.targets).toEqual([module]);
     expect(adapter.apply(document, probe)).toBe(true);
-    const rail = document.getElementById("myspace-google-side")!;
-    expect(rail.firstElementChild).toBe(module);
-    // On a page grid the column is an in-flow grid item; elsewhere it is positioned beside results.
-    expect(rail.style.position).toBe(display === "grid" ? "" : "absolute");
+    // Related searches are links, so they keep a dropdown even when a side column has room.
+    expect(document.getElementById("myspace-google-related-panel")!.contains(module)).toBe(true);
+    expect(document.getElementById("myspace-google-side")).toBeNull();
     expect(document.getElementById("center_col")!.hasAttribute("style")).toBe(false);
     expect(module.innerHTML).toBe(moduleContent);
     expect(results.innerHTML).toBe(resultContent);
@@ -937,7 +936,7 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
     firstLink.click();
     expect(click).toHaveBeenCalledTimes(1);
     adapter.probe(document);
-    expect(document.querySelectorAll("#myspace-google-side #related-searches")).toHaveLength(1);
+    expect(document.querySelectorAll("#myspace-google-related-panel #related-searches")).toHaveLength(1);
     adapter.restore();
     expect(document.body.innerHTML).toBe(nativeMarkup);
   });
@@ -949,32 +948,34 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
     const probe = adapter.probe(document);
     expect(probe.targets?.map((node) => node.id)).toEqual(["related-searches"]);
     expect(adapter.apply(document, probe)).toBe(true);
-    expect(document.querySelector("#myspace-google-side #related-searches")).not.toBeNull();
-    expect(document.querySelector("#myspace-google-side #pagination")).toBeNull();
+    expect(document.querySelector("#myspace-google-related-panel #related-searches")).not.toBeNull();
+    expect(document.querySelector("#myspace-google-related-panel #pagination")).toBeNull();
   });
 
-  it("moves Questions and related searches to the side column in priority order and keeps other answers native", () => {
+  it("moves Questions to the side column and related searches to their dropdown, keeping other answers native", () => {
     adapter.configure(SIDE_PREFERENCES);
     document.body.innerHTML = customAnswersHtml;
     document.getElementById("rso")!.insertAdjacentHTML("beforeend", relatedSearchesHtml.replace("<section ", '<section class="ULSxyf" '));
     const probe = adapter.probe(document);
     expect(probe.targets?.map((node) => node.id)).toEqual(["paa", "related-searches"]);
     expect(adapter.apply(document, probe)).toBe(true);
-    expect(Array.from(document.getElementById("myspace-google-side")!.children).map((node) => node.id)).toEqual(["paa", "related-searches"]);
+    expect(Array.from(document.getElementById("myspace-google-side")!.children).map((node) => node.id)).toEqual(["paa"]);
+    expect(document.querySelector("#myspace-google-related-panel #related-searches")).not.toBeNull();
     expect(document.querySelector("#rso #weather")).not.toBeNull();
     expect(document.querySelector("#rso #web-1")).not.toBeNull();
     expect(document.querySelector("#rso #web-2")).not.toBeNull();
     expect(document.getElementById("myspace-google-paa")).toBeNull();
   });
 
-  it("adds related searches that arrive after Questions were placed to the same side column", () => {
+  it("puts related searches that arrive after Questions were placed in their dropdown", () => {
     adapter.configure(SIDE_PREFERENCES);
     document.body.innerHTML = customAnswersHtml;
     expect(adapter.apply(document, adapter.probe(document))).toBe(true);
     document.getElementById("center_col")!.insertAdjacentHTML("beforeend", `<div id="bres">${relatedSearchesHtml}</div>`);
     expect(adapter.probe(document)).toMatchObject({ status: "eligible", reason: "transformed" });
     adapter.amend(document);
-    expect(Array.from(document.getElementById("myspace-google-side")!.children).map((node) => node.id)).toEqual(["paa", "related-searches"]);
+    expect(Array.from(document.getElementById("myspace-google-side")!.children).map((node) => node.id)).toEqual(["paa"]);
+    expect(document.querySelector("#myspace-google-related-panel #related-searches")).not.toBeNull();
     adapter.restore();
     expect(document.querySelector("#bres > #related-searches")).not.toBeNull();
     expect(document.querySelector("#mixed-wrapper > #paa")).not.toBeNull();
@@ -1010,18 +1011,17 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
     expect(fallbackProbe.target?.id).toBe("related-searches");
     expect(adapter.apply(document, fallbackProbe)).toBe(true);
     expect(document.getElementById("center_col")!.hasAttribute("style")).toBe(false);
-    expect(document.querySelector("#myspace-google-side > #related-searches")).not.toBeNull();
+    expect(document.querySelector("#myspace-google-related-panel #related-searches")).not.toBeNull();
   });
 
-  it("puts related searches below the AI Overview when one is present", () => {
+  it("puts related searches in their dropdown when an AI Overview is present", () => {
     adapter.configure({ ...SIDE_PREFERENCES, googleSearchAiOverviewSide: "right" });
     document.getElementById("center_col")!.insertAdjacentHTML("beforeend", `<div id="bres">${relatedSearchesHtml}</div>`);
     const markup = document.body.innerHTML;
     expect(adapter.probe(document).targets).toBeUndefined();
     expect(adapter.apply(document, adapter.probe(document))).toBe(true);
-    const pane = document.getElementById("rhs")!;
-    expect(pane.lastElementChild!.id).toBe("related-searches");
-    expect(pane.querySelector("#related-searches")!.compareDocumentPosition(pane.querySelector("#ai-overview-block, #Odp5De, .hdzaWe")!) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
+    expect(document.querySelector("#myspace-google-related-panel #related-searches")).not.toBeNull();
+    expect(document.querySelector("#rhs #related-searches")).toBeNull();
     expect(document.getElementById("myspace-google-side")).toBeNull();
     adapter.restore();
     expect(document.body.innerHTML).toBe(markup);
