@@ -68,7 +68,12 @@ const AI_OVERVIEW_ACCESSIBLE_NAME = /^ai\s+overview$/i;
 
 const SEMANTIC_MARKERS = '[data-attrid="AIOverview"], [data-component="uni-ai-generated-summary"]';
 // Opaque ids and classes Google uses today, plus the canonical fixture container.
-const OPAQUE_MARKERS = "#Odp5De, #eKIzJc, #ai-overview-block, .ai-overview-container, .hdzaWe";
+const OPAQUE_MARKERS = "#eKIzJc, #ai-overview-block, .ai-overview-container, .hdzaWe";
+// Google's top-of-results slot. It holds the AI Overview on some pages and other modules, such as
+// the Businesses map, on others (live 2026-11-14), so it is evidence only with AI content inside.
+const SHARED_SLOT = "#Odp5De";
+const AI_CONTENT_MARKERS = "#eKIzJc, .hdzaWe";
+const AI_OVERVIEW_LEAD = /^\s*[✨✦✧]?\s*ai\s+overview/i;
 
 const PLACEHOLDER_TEXT =
   /^(?:(?:(?:an? )?ai overview )?(?:is not|isn't|is currently not) available(?: for this search)?|(?:generating|loading|thinking)(?: an? ai overview)?|something went wrong|ai responses may include mistakes(?:\. Learn more)?)[.!…\s]*$/i;
@@ -88,7 +93,11 @@ export function identitySignals(element: HTMLElement): IdentitySignal[] {
     ) || AI_OVERVIEW_ACCESSIBLE_NAME.test(element.getAttribute("aria-label") || "");
   if (hasLabel) signals.push("label");
   if (matchesOrContains(element, SEMANTIC_MARKERS)) signals.push("semantic-marker");
-  if (element.matches(OPAQUE_MARKERS) || Boolean(element.querySelector(".hdzaWe"))) signals.push("opaque-marker");
+  const sharedSlotWithAi = element.matches(SHARED_SLOT) &&
+    (Boolean(element.querySelector(AI_CONTENT_MARKERS)) || AI_OVERVIEW_LEAD.test(element.textContent || ""));
+  if (element.matches(OPAQUE_MARKERS) || sharedSlotWithAi || Boolean(element.querySelector(".hdzaWe"))) {
+    signals.push("opaque-marker");
+  }
   return signals;
 }
 

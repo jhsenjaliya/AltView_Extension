@@ -34,11 +34,21 @@ describe("AI Overview identity contract", () => {
     ["a recognized accessible name", `<div aria-label="AI Overview"><p>Plants convert light.</p></div>`, ["label"]],
     ["a semantic marker", `<div data-attrid="AIOverview"><p>Plants convert light.</p></div>`, ["semantic-marker"]],
     ["a nested semantic marker", `<div><div data-component="uni-ai-generated-summary"><p>Plants convert light.</p></div></div>`, ["semantic-marker"]],
-    ["an opaque marker alone", `<div id="Odp5De"><p>Plants convert light.</p></div>`, ["opaque-marker"]],
+    ["an opaque marker alone", `<div id="eKIzJc"><p>Plants convert light.</p></div>`, ["opaque-marker"]],
+    ["Google's top slot holding AI content", `<div id="Odp5De"><div class="hdzaWe"><p>Plants convert light.</p></div></div>`, ["opaque-marker"]],
   ])("qualifies through %s", (_name, html, signals) => {
     const assessment = assessIdentity(mount(html));
     expect(assessment.signals).toEqual(signals);
     expect(qualifiesAsAiOverview(assessment)).toBe(true);
+  });
+
+  it("does not treat Google's top slot as an overview when it holds another module", () => {
+    // Live 2026-11-14, q=plumber near me: #Odp5De held the Businesses map and list.
+    const assessment = assessIdentity(mount(
+      `<div id="Odp5De"><h2>Businesses</h2><div aria-label="Businesses: Location results"><p>Counsil Plumbing, open 24 hours.</p></div></div>`,
+    ));
+    expect(assessment.signals).toEqual([]);
+    expect(qualifiesAsAiOverview(assessment)).toBe(false);
   });
 
   it("does not treat a large summary with links as an overview", () => {
