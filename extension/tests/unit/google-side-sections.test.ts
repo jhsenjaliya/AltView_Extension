@@ -101,6 +101,13 @@ describe("Google side column for extra sections", () => {
     expect(findSideSections(document).map((found) => found.block.id)).toEqual(["paa"]);
   });
 
+  it("leaves a section whose content another extension hid", () => {
+    document.body.innerHTML = page(result("r1") +
+      '<div class="ULSxyf" id="paa"><div class="MjjYud"><div class="A6K0A" style="display:none"><h2>People also ask</h2><button>Why?</button></div></div></div>' +
+      '<div class="ULSxyf" id="stories"><div class="MjjYud"><div style="visibility:hidden"><h2>Top stories</h2></div><a href="/story">Story</a></div></div>');
+    expect(findSideSections(document).map((found) => found.block.id)).toEqual(["stories"]);
+  });
+
   it("does not move a wrapper holding two different sections", () => {
     document.body.innerHTML = page(
       '<div class="ULSxyf" id="shared"><div class="MjjYud"><h2>Top stories</h2><h2>Videos</h2></div></div>' + result("r1"),

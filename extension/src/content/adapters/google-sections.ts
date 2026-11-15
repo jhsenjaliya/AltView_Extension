@@ -109,6 +109,30 @@ function linksToSearches(doc: Document, block: HTMLElement): boolean {
   return queries.size >= 2;
 }
 
+const CONTENT_ELEMENTS = new Set(["A", "BUTTON", "IMG", "SVG", "VIDEO", "INPUT", "G-IMG"]);
+
+/**
+ * Whether anything in the block is shown. A rendered wrapper can hold only hidden content: a
+ * content blocker can hide a section's body with a rule on what it contains (People also ask
+ * under uBlock Origin Lite, live 2026-11-14), which leaves an empty, zero-height block.
+ */
+function hasRenderedContent(block: HTMLElement): boolean {
+  const doc = block.ownerDocument;
+  const win = doc.defaultView;
+  if (!win) return true;
+  const walker = doc.createTreeWalker(block, NodeFilter.SHOW_ELEMENT, {
+    acceptNode(node) {
+      const style = win.getComputedStyle(node as Element);
+      if (style.display === "none" || style.contentVisibility === "hidden") return NodeFilter.FILTER_REJECT;
+      if (style.visibility === "hidden" || style.visibility === "collapse") return NodeFilter.FILTER_SKIP;
+      if (CONTENT_ELEMENTS.has(node.nodeName.toUpperCase())) return NodeFilter.FILTER_ACCEPT;
+      const ownText = Array.from(node.childNodes).some((child) => child.nodeType === 3 && child.textContent?.trim());
+      return ownText ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP;
+    },
+  });
+  return walker.nextNode() !== null;
+}
+
 /**
  * Read-only: every recognized section currently on the page, in page order. A block is the
  * widest wrapper inside its results container that holds this one section and nothing that
@@ -143,7 +167,7 @@ export function findSideSections(doc: Document, options: { skip?: (block: HTMLEl
         block = block.parentElement;
       }
       if (block.matches(NEVER_MOVED) || block.querySelector(NEVER_MOVED) || !holdsOnly(block, rule)) continue;
-      if (!isRendered(block) || (rule.kind === "related" && !linksToSearches(doc, block))) continue;
+      if (!isRendered(block) || !hasRenderedContent(block) || (rule.kind === "related" && !linksToSearches(doc, block))) continue;
       if (options.skip?.(block)) continue;
       const candidate = block;
       if (found.some((section) => section.block === candidate || section.block.contains(candidate) || candidate.contains(section.block))) {
