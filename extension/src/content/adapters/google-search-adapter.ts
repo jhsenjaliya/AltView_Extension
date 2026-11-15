@@ -1942,7 +1942,9 @@ export class GoogleSearchAdapter implements SiteAdapter {
   private findRelatedSearchBlocks(doc: Document): HTMLElement[] {
     const root = doc.getElementById("rcnt") ?? doc.getElementById("center_col") ?? doc.body;
     const blocks: HTMLElement[] = [];
-    const scopes = new Set([root, doc.getElementById("bres")]);
+    // The side column may sit outside #rcnt (positioned layouts) and can hold related searches
+    // placed while the Tools row had no room.
+    const scopes = new Set([root, doc.getElementById("bres"), this.sideHost]);
     for (const scope of scopes) {
       if (!scope) continue;
       for (const heading of scope.querySelectorAll<HTMLElement>('h2, h3, [role="heading"]')) {
@@ -1969,7 +1971,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
           if (queries.size >= 2 && this.isVisible(block)) {
             // Take the wrappers that hold only this module, so no empty shell stays in the results.
             while (block.parentElement && block.parentElement.children.length === 1 &&
-              !block.parentElement.matches("#rcnt, #center_col, #search, #rso, #botstuff, #bres, body")) {
+              !block.parentElement.matches("#rcnt, #center_col, #search, #rso, #botstuff, #bres, #rhs, #myspace-google-side, body")) {
               block = block.parentElement;
             }
             const candidate = block;
@@ -2045,6 +2047,8 @@ export class GoogleSearchAdapter implements SiteAdapter {
     for (const block of this.findRelatedSearchBlocks(doc)) {
       if (interactionBlocksMove(doc, [block])) continue;
       this.relatedModules.add(block);
+      // Placed in the side column while the Tools row had no room: the dropdown takes it over.
+      if (this.sideSections.delete(block)) this.ledger.setAttribute(block, "data-myspace-side-section", null);
       if (!this.relatedEdgePanel) {
         this.relatedEdgePanel = new GoogleEdgePanel(doc, "myspace-google-related", "Related searches", "Related searches", 30);
         this.ledger.recordCreatedElement(this.relatedEdgePanel.host);

@@ -133,6 +133,25 @@ describe("Google side column for extra sections", () => {
     expect(document.body.innerHTML).toBe(markup);
   });
 
+  it("hands related searches from the side column to their dropdown once the Tools row has room", () => {
+    document.body.innerHTML = '<nav id="top_nav"><a role="tab">All</a><button>Tools</button></nav>' +
+      page(result("r1") + section("paa", "People also ask"), section("related", "People also search for", relatedBody));
+    const tools = document.querySelector<HTMLElement>("#top_nav button")!;
+    document.querySelector("#top_nav a")!.getBoundingClientRect = () => new DOMRect(180, 180, 30, 40);
+    tools.getBoundingClientRect = () => new DOMRect(1500, 180, 80, 40);
+    const markup = document.body.innerHTML;
+    expect(adapter.apply(document, adapter.probe(document))).toBe(true);
+    expect(ids(document.getElementById("myspace-google-side"))).toEqual(["paa", "related"]);
+    tools.getBoundingClientRect = () => new DOMRect(300, 180, 80, 40);
+    adapter.amend(document);
+    expect(ids(document.getElementById("myspace-google-side"))).toEqual(["paa"]);
+    const related = document.getElementById("related")!;
+    expect(document.getElementById("myspace-google-related-panel")!.contains(related)).toBe(true);
+    expect(related.hasAttribute("data-myspace-side-section")).toBe(false);
+    adapter.restore();
+    expect(document.body.innerHTML).toBe(markup);
+  });
+
   it("places a section that arrives late in its priority slot", () => {
     document.body.innerHTML = page(result("r1") + section("paa", "People also ask"), section("related", "People also search for", relatedBody));
     expect(adapter.apply(document, adapter.probe(document))).toBe(true);
