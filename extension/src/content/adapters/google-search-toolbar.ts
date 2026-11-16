@@ -13,6 +13,19 @@ const toolbars = new WeakMap<Document, {
 const navigation = "#top_nav, #hdtb, #hdtb-tls, .crJ18e, .IUQgvd, #hdtb-msb, [role='tablist']";
 const controls = '[role="tab"], [aria-current="page"], .hdtb-mitem, [role="link"], a, button, [role="button"]';
 
+export interface GoogleToolbarTabStyle {
+  isDark: boolean;
+  fontFamily: string;
+  fontSize: string;
+  fontWeight: string;
+  color: string;
+  hoverColor: string;
+  hoverBg: string;
+  panelBg: string;
+  panelBorder: string;
+  panelText: string;
+}
+
 function toolbarLayout(doc: Document) {
   const rows = Array.from(doc.querySelectorAll<HTMLElement>(navigation));
   if (!rows.length) rows.push(...doc.querySelectorAll<HTMLElement>('[role="navigation"], header'));
@@ -22,10 +35,47 @@ function toolbarLayout(doc: Document) {
   const bounds = items.map((item) => item.getBoundingClientRect()).filter((rect) => rect.width > 0 && rect.height > 0);
   // Native wrappers may have zero height while their positioned tabs are visible.
   const row = bounds[0] ?? rows.map((node) => node.getBoundingClientRect()).find((rect) => rect.width > 0 && rect.height > 0);
-  if (!row) return { rows, middle: undefined, available: 0, bounds };
+  if (!row) return { rows, items, middle: undefined, left: undefined, available: 0, bounds };
   const middle = row.top + row.height / 2;
   const right = Math.max(0, ...bounds.filter((rect) => Math.abs(rect.top + rect.height / 2 - middle) < Math.max(8, row.height / 2)).map((rect) => rect.right));
-  return { rows, middle, available: Math.max(0, (doc.defaultView?.innerWidth ?? 1024) - 24 - (right ? right + 16 : 24)), bounds };
+  const left = right > 0 ? right + 16 : undefined;
+  return { rows, items, middle, left, available: Math.max(0, (doc.defaultView?.innerWidth ?? 1024) - 24 - (left ?? 24)), bounds };
+}
+
+/** Sample Google's native tab styling so injected toolbar buttons blend into the tab row. */
+export function googleToolbarTabStyle(doc: Document): GoogleToolbarTabStyle {
+  const win = doc.defaultView;
+  const bodyStyle = doc.body && win ? win.getComputedStyle(doc.body) : null;
+  const bg = bodyStyle?.backgroundColor || "";
+  const isDark =
+    doc.documentElement.getAttribute("data-darkmode") === "true" ||
+    doc.body?.getAttribute("data-darkmode") === "true" ||
+    bg === "rgb(32, 33, 36)" ||
+    bg === "#202124" ||
+    bg.includes("32, 33, 36") ||
+    bg.includes("20, 21, 24");
+  const { items } = toolbarLayout(doc);
+  const unselected = items.find((item) =>
+    item.getAttribute("aria-selected") !== "true" &&
+    item.getAttribute("aria-current") !== "page",
+  ) ?? items[0];
+  const tabStyle = unselected && win ? win.getComputedStyle(unselected) : null;
+  const fontFamily = tabStyle?.fontFamily?.trim() || '"Google Sans", Arial, sans-serif';
+  const fontSize = tabStyle?.fontSize && tabStyle.fontSize !== "16px" ? tabStyle.fontSize : "14px";
+  const fontWeight = tabStyle?.fontWeight && tabStyle.fontWeight !== "400" ? tabStyle.fontWeight : "500";
+  const rawTabColor = tabStyle?.color?.trim() || "";
+  const isGenericColor =
+    !rawTabColor ||
+    rawTabColor === "rgb(0, 0, 0)" ||
+    rawTabColor === "CanvasText" ||
+    rawTabColor === bodyStyle?.color;
+  const color = !isGenericColor ? rawTabColor : (isDark ? "#bdc1c6" : "#5f6368");
+  const hoverColor = isDark ? "#e8eaed" : "#202124";
+  const hoverBg = isDark ? "rgba(255, 255, 255, 0.08)" : "rgba(60, 64, 67, 0.08)";
+  const panelBg = isDark ? "#303134" : (bg && bg !== "rgba(0, 0, 0, 0)" ? bg : "Canvas");
+  const panelBorder = isDark ? "#5f6368" : "#dadce0";
+  const panelText = isDark ? "#e8eaed" : (bodyStyle?.color || "CanvasText");
+  return { isDark, fontFamily, fontSize, fontWeight, color, hoverColor, hoverBg, panelBg, panelBorder, panelText };
 }
 
 /** The rendered toolbar and the native navigation targets it must not cover. */
@@ -50,23 +100,37 @@ export function attachGoogleToolbarControl(doc: Document, host: HTMLElement, ord
     element.setAttribute("data-myspace-managed", "true");
     element.setAttribute("role", "group");
     element.setAttribute("aria-label", "Search result options");
-    element.style.cssText = "position:fixed;right:24px;display:flex;align-items:center;gap:4px;max-width:calc(100vw - 48px);overflow-x:auto;scrollbar-width:thin;white-space:nowrap;z-index:1000;visibility:hidden;";
+    element.style.cssText = "position:fixed;display:flex;align-items:center;gap:4px;max-width:calc(100vw - 48px);overflow-x:auto;scrollbar-width:thin;white-space:nowrap;z-index:1000;visibility:hidden;";
     const controls = new Map<HTMLElement, Control>();
     const win = doc.defaultView;
     const observed = new Set<Element>();
     const observer = typeof win?.ResizeObserver === "function" ? new win.ResizeObserver(() => update()) : null;
     const update = () => {
-      const { rows, middle, available } = toolbarLayout(doc);
-      for (const row of [...rows, doc.body, element]) {
-        if (!observed.has(row)) {
-          observed.add(row);
-          observer?.observe(row);
-          if (rows.includes(row as HTMLElement)) mutation?.observe(row, {
-            childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["class", "style"],
-          });
+      const { rows, middle, left, available } = toolbarLayout(doc);
+      const grids = Array.from(doc.querySelectorAll<HTMLElement>(".YNk70c"));
+      for (const node of [...rows, ...grids, doc.body, element]) {
+        if (!observed.has(node)) {
+          observed.add(node);
+          observer?.observe(node);
+          if (rows.includes(node as HTMLElement) || grids.includes(node as HTMLElement)) {
+            mutation?.observe(node, {
+              childList: true,
+              subtree: rows.includes(node as HTMLElement),
+              characterData: true,
+              attributes: true,
+              attributeFilter: ["class", "style"],
+            });
+          }
         }
       }
       if (middle === undefined) { element.style.visibility = "hidden"; return; }
+      if (left !== undefined) {
+        element.style.left = `${left}px`;
+        element.style.right = "";
+      } else {
+        element.style.left = "";
+        element.style.right = "24px";
+      }
       element.style.maxWidth = `${available}px`;
       element.style.top = `${middle - element.getBoundingClientRect().height / 2}px`;
       element.style.visibility = middle > 0 && available >= 88 ? "visible" : "hidden";

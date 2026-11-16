@@ -1,4 +1,4 @@
-import { attachGoogleToolbarControl } from "./google-search-toolbar";
+import { attachGoogleToolbarControl, googleToolbarTabStyle, type GoogleToolbarTabStyle } from "./google-search-toolbar";
 
 /** Shared hover timing for the Google toolbar menus: open on enter, close this long after leave. */
 export const HOVER_CLOSE_DELAY_MS = 500;
@@ -10,6 +10,7 @@ export class GoogleEdgePanel {
   readonly panel: HTMLDivElement;
   readonly button: HTMLButtonElement;
   private readonly label: HTMLSpanElement;
+  private readonly tabStyle: GoogleToolbarTabStyle;
   private closeTimer: ReturnType<typeof setTimeout> | null = null;
   private opened = false;
   private pinned = false;
@@ -18,6 +19,7 @@ export class GoogleEdgePanel {
   private readonly detach: () => void;
 
   constructor(private readonly doc: Document, id: string, title: string, label: string, order: number) {
+    this.tabStyle = googleToolbarTabStyle(doc);
     this.host = doc.createElement("div");
     this.host.id = id;
     this.host.setAttribute("data-myspace-managed", "true");
@@ -26,7 +28,7 @@ export class GoogleEdgePanel {
     this.panel.setAttribute("popover", "manual");
     this.panel.setAttribute("role", "region");
     this.panel.setAttribute("aria-label", title);
-    this.panel.style.cssText = "position:fixed;inset:auto;margin:0;width:min(" + (title === "Videos" ? 680 : 440) + "px,calc(100vw - 24px));max-height:calc(100dvh - 24px);overflow:auto;box-sizing:border-box;padding:16px;border:1px solid #dadce0;border-radius:12px;background:Canvas;color:CanvasText;box-shadow:0 4px 20px #0002;display:none;visibility:visible;z-index:100001;";
+    this.panel.style.cssText = `position:fixed;inset:auto;margin:0;width:min(${title === "Videos" ? 680 : 440}px,calc(100vw - 24px));max-height:calc(100dvh - 24px);overflow:auto;box-sizing:border-box;padding:16px;border:1px solid ${this.tabStyle.panelBorder};border-radius:12px;background:${this.tabStyle.panelBg};color:${this.tabStyle.panelText};box-shadow:0 4px 20px #0002;display:none;visibility:visible;z-index:100001;`;
     this.button = doc.createElement("button");
     this.button.type = "button";
     this.button.setAttribute("aria-label", title);
@@ -34,7 +36,7 @@ export class GoogleEdgePanel {
     this.button.setAttribute("aria-expanded", "false");
     this.button.setAttribute("aria-pressed", "false");
     this.button.setAttribute("popovertarget", this.panel.id);
-    this.button.style.cssText = "font:inherit;font-size:13px;line-height:20px;padding:6px 8px;cursor:pointer;border:0;border-radius:4px;background:transparent;color:inherit;display:flex;align-items:center;gap:4px;white-space:nowrap;";
+    this.button.style.cssText = `font-family:${this.tabStyle.fontFamily};font-size:${this.tabStyle.fontSize};font-weight:${this.tabStyle.fontWeight};line-height:20px;padding:6px 10px;cursor:pointer;border:0;border-radius:4px;background-color:transparent;color:${this.tabStyle.color};display:inline-flex;align-items:center;gap:4px;white-space:nowrap;transition:color 0.15s ease,background-color 0.15s ease;`;
     this.label = doc.createElement("span");
     this.label.textContent = label;
     this.button.append(this.label);
@@ -45,16 +47,11 @@ export class GoogleEdgePanel {
     close.style.cssText = "float:right;font:inherit;background:transparent;border:0;padding:4px;cursor:pointer;color:inherit;";
     close.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg>';
     close.addEventListener("click", (event) => { event.stopPropagation(); this.close(true); });
-    const pageStyle = doc.defaultView?.getComputedStyle(doc.body);
-    const surface = pageStyle?.backgroundColor && pageStyle.backgroundColor !== "rgba(0, 0, 0, 0)" ? pageStyle.backgroundColor : "Canvas";
-    for (const element of [this.panel, this.button]) {
-      element.style.color = pageStyle?.color || "CanvasText";
-    }
-    this.panel.style.backgroundColor = surface;
     this.panel.append(close);
     this.host.append(this.button, this.panel);
     this.button.addEventListener("mouseenter", () => {
       if (this.destroyed) return;
+      this.setButtonHighlight(true);
       this.open();
     });
     this.button.addEventListener("focus", () => { if (!this.suppressFocus) this.open(); });
@@ -71,6 +68,7 @@ export class GoogleEdgePanel {
     });
     const leave = (event: MouseEvent | FocusEvent) => {
       if (this.destroyed) return;
+      if (!this.opened) this.setButtonHighlight(false);
       const next = event.relatedTarget;
       if (next && "nodeType" in next && this.host.contains(next as Node)) return;
       this.cancelTimers();
@@ -134,6 +132,7 @@ export class GoogleEdgePanel {
     }
     this.button.setAttribute("aria-expanded", "true");
     this.button.setAttribute("aria-pressed", String(this.pinned));
+    this.setButtonHighlight(true);
   }
 
   close(restoreFocus = false): void {
@@ -145,12 +144,18 @@ export class GoogleEdgePanel {
     this.pinned = false;
     this.button.setAttribute("aria-expanded", "false");
     this.button.setAttribute("aria-pressed", "false");
+    this.setButtonHighlight(false);
     if (activePanels.get(this.doc) === this) activePanels.delete(this.doc);
     if (returnFocus) {
       this.suppressFocus = true;
       this.button.focus({ preventScroll: true });
       this.suppressFocus = false;
     }
+  }
+
+  private setButtonHighlight(active: boolean): void {
+    this.button.style.color = active ? this.tabStyle.hoverColor : this.tabStyle.color;
+    this.button.style.backgroundColor = active ? this.tabStyle.hoverBg : "transparent";
   }
 
   private cancelTimers(): void {

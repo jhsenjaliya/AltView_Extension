@@ -156,4 +156,19 @@ describe("Google edge panels", () => {
     expect(video.panel.style.top).toBe("12px");
     expect(video.button.getAttribute("aria-expanded")).toBe("true");
   });
+
+  it("matches native tab bar typography, muted resting color and hover/open highlight", () => {
+    expect(video.button.style.fontSize).toBe("14px");
+    expect(video.button.style.fontWeight).toBe("500");
+    expect(video.button.style.color).toBe("rgb(95, 99, 104)");
+    expect(video.button.style.backgroundColor).toBe("transparent");
+
+    video.button.dispatchEvent(new MouseEvent("mouseenter"));
+    expect(video.button.style.color).toBe("rgb(32, 33, 36)");
+    expect(video.button.style.backgroundColor).toBe("rgba(60, 64, 67, 0.08)");
+
+    video.close();
+    expect(video.button.style.color).toBe("rgb(95, 99, 104)");
+    expect(video.button.style.backgroundColor).toBe("transparent");
+  });
 });

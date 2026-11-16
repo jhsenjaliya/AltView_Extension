@@ -1871,7 +1871,7 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
     const host = document.getElementById("myspace-google-search-options")!;
     expect(host.style.position).toBe("fixed");
     expect(host.style.top).toBe("205px");
-    expect(host.style.right).toBe("24px");
+    expect(host.style.left).toBe("246px");
     tabTop = 108;
     window.dispatchEvent(new Event("scroll"));
     expect(host.style.top).toBe("125px");

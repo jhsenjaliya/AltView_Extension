@@ -217,19 +217,19 @@ describe("Google side column for extra sections", () => {
     expect(document.body.innerHTML).toBe(markup);
   });
 
-  it.each(["left", "right"] as const)("stacks sections below an AI Overview on the %s, leaving the results column alone and related searches in their dropdown", (side) => {
+  it.each(["left", "right"] as const)("stacks non-video sections below an AI Overview on the %s, keeps videos with results and related searches in their dropdown", (side) => {
     adapter.configure({ ...SIDE, googleSearchAiOverviewSide: side });
     document.body.innerHTML = page(result("r1") + section("related", "People also search for", relatedBody) +
-      section("videos", "Videos") + result("r2"));
+      section("videos", "Videos") + section("paa", "People also ask") + result("r2"));
     document.getElementById("center_col")!.insertAdjacentHTML("afterbegin", overview);
     const markup = document.body.innerHTML;
     const probe = adapter.probe(document);
     expect(probe.target?.id).toBe("Odp5De");
     expect(adapter.apply(document, probe)).toBe(true);
     const pane = document.getElementById("rhs")!;
-    expect(ids(pane)).toEqual(["Odp5De", "videos"]);
+    expect(ids(pane)).toEqual(["Odp5De", "paa"]);
     expect(pane.style.gridColumn).toBe(side === "left" ? "2 / span 12" : "14 / -1");
-    expect(ids(document.getElementById("rso"))).toEqual(["r1", "r2"]);
+    expect(ids(document.getElementById("rso"))).toEqual(["r1", "videos", "r2"]);
     expect(document.querySelector("#myspace-google-related-panel > #related")).not.toBeNull();
     expect(document.getElementById("myspace-google-videos")).toBeNull();
     adapter.restore();

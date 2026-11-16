@@ -3,7 +3,7 @@ import { TransactionLedger, type RestoreOutcome } from "./transaction-ledger";
 import { GoogleEdgePanel, HOVER_CLOSE_DELAY_MS } from "./google-edge-panel";
 import { AiOverviewExpander, GOOGLE_AI_ANSWER_EXPANDER } from "./google-ai-expansion";
 import { findSideSections } from "./google-sections";
-import { attachGoogleToolbarControl, canPlaceGoogleToolbar, googleToolbarBoxes } from "./google-search-toolbar";
+import { attachGoogleToolbarControl, canPlaceGoogleToolbar, googleToolbarBoxes, googleToolbarTabStyle } from "./google-search-toolbar";
 import {
   AI_OVERVIEW_TITLE,
   SafetyLifecycle,
@@ -1096,6 +1096,8 @@ export class GoogleSearchAdapter implements SiteAdapter {
       skip: (block) => this.sideSections.has(block) || host.contains(block) || block.contains(host),
     });
     for (const { block, rule } of sections) {
+      // Keep Videos inline with the organic links column when AI Overview is active.
+      if (this.mode === "ai-overview" && rule.kind === "videos") continue;
       if (interactionBlocksMove(doc, [block])) continue;
       const before = Array.from(host.children).find((child) =>
         (this.sideSections.get(child as HTMLElement) ?? 0) > rule.priority) ?? null;
@@ -1505,21 +1507,13 @@ export class GoogleSearchAdapter implements SiteAdapter {
     host.id = "myspace-google-time-filter";
     host.setAttribute("data-myspace-managed", "true");
 
-    const pageStyle = win?.getComputedStyle(doc.body);
-    const background = pageStyle?.backgroundColor;
-    const isDark =
-      background === "rgb(32, 33, 36)" ||
-      background === "#202124" ||
-      doc.documentElement.getAttribute("data-darkmode") === "true";
+    const tabStyle = googleToolbarTabStyle(doc);
+    const isDark = tabStyle.isDark;
 
     const isFiltered = Boolean(activeOption.param);
-    const linkColor = isFiltered
-      ? "#1a73e8"
-      : isDark ? "#bdc1c6" : "#5f6368";
-    const linkHoverColor = isFiltered
-      ? "#174ea6"
-      : isDark ? "#e8eaed" : "#202124";
-    const linkHoverBg = isDark ? "rgba(255, 255, 255, 0.08)" : "rgba(60, 64, 67, 0.08)";
+    const linkColor = isFiltered ? "#1a73e8" : tabStyle.color;
+    const linkHoverColor = isFiltered ? "#174ea6" : tabStyle.hoverColor;
+    const linkHoverBg = tabStyle.hoverBg;
     const menuBg = isDark ? "#303134" : "#ffffff";
     const menuHoverBg = linkHoverBg;
 
@@ -1540,11 +1534,11 @@ export class GoogleSearchAdapter implements SiteAdapter {
       border-radius: 4px;
       background: transparent;
       color: ${linkColor};
-      font: inherit;
-      font-size: 13px;
-      font-weight: 500;
+      font-family: ${tabStyle.fontFamily};
+      font-size: ${tabStyle.fontSize};
+      font-weight: ${tabStyle.fontWeight};
       cursor: pointer;
-      line-height: 16px;
+      line-height: 20px;
       white-space: nowrap;
       box-shadow: none;
       transition: color 0.15s ease, background-color 0.15s ease;

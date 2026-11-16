@@ -32,7 +32,7 @@ describe("Google Tools row controls", () => {
     toolbar.getBoundingClientRect = () => new DOMRect(1016, 184, 400, 32);
     window.dispatchEvent(new Event("resize"));
     expect(Array.from(toolbar.children, (node) => node.id)).toEqual(["questions", "videos", "related", "time"]);
-    expect(toolbar.style.right).toBe("24px");
+    expect(toolbar.style.left).toBe("766px");
     expect(toolbar.style.top).toBe("184px");
     expect(toolbar.style.maxWidth).toBe("650px");
     expect(document.getElementById("top_nav")!.outerHTML).toBe(native);
