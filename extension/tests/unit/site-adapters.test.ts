@@ -1956,6 +1956,59 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
     }
   });
 
+  it("opens Any time on hover after 250ms and closes 1s after hover-out unless re-entered or pinned", () => {
+    vi.useFakeTimers();
+    try {
+      document.body.innerHTML = `
+        <div id="searchform">
+          <div class="crJ18e" role="navigation" style="display:block;width:720px">
+            <div role="tablist"><div role="tab">All</div><div role="tab">Images</div></div>
+          </div>
+        </div>
+        <div id="rcnt">
+          <div class="bzXtMb M8OgIe dRpWwb"><div id="Odp5De">AI Overview Content</div></div>
+          <div id="center_col"><div id="search">Organic Results</div></div>
+        </div>`;
+      expect(adapter.apply(document, adapter.probe(document))).toBe(true);
+      const button = document.getElementById("myspace-time-filter-button")!;
+      const menu = document.getElementById("myspace-time-filter-menu")!;
+      const expanded = () => button.getAttribute("aria-expanded");
+
+      button.dispatchEvent(new MouseEvent("mouseenter"));
+      vi.advanceTimersByTime(249);
+      expect(expanded()).toBe("false");
+      vi.advanceTimersByTime(1);
+      expect(expanded()).toBe("true");
+
+      button.dispatchEvent(new MouseEvent("mouseleave", { relatedTarget: menu }));
+      vi.advanceTimersByTime(2000);
+      expect(expanded()).toBe("true");
+
+      menu.dispatchEvent(new MouseEvent("mouseleave", { relatedTarget: document.body }));
+      vi.advanceTimersByTime(999);
+      expect(expanded()).toBe("true");
+      menu.dispatchEvent(new MouseEvent("mouseenter"));
+      vi.advanceTimersByTime(2000);
+      expect(expanded()).toBe("true");
+
+      menu.dispatchEvent(new MouseEvent("mouseleave", { relatedTarget: document.body }));
+      vi.advanceTimersByTime(1000);
+      expect(expanded()).toBe("false");
+
+      button.click();
+      expect(expanded()).toBe("true");
+      button.blur();
+      button.dispatchEvent(new MouseEvent("mouseleave", { relatedTarget: document.body }));
+      vi.advanceTimersByTime(2000);
+      expect(expanded()).toBe("true");
+      button.click();
+      expect(expanded()).toBe("false");
+    } finally {
+      adapter.restore();
+      vi.useRealTimers();
+    }
+  });
+
   it("delays People also ask hover-out by one second and cancels closing on re-entry or restore", () => {
     vi.useFakeTimers();
     try {

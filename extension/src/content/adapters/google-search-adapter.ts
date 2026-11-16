@@ -1590,7 +1590,20 @@ export class GoogleSearchAdapter implements SiteAdapter {
       menu.style.right = `${Math.max(16, winWidth - rect.right)}px`;
     };
 
-    const openMenu = () => {
+    // Hover behaviour mirrors GoogleEdgePanel (Related searches): open after
+    // 250ms, close 1000ms after the pointer leaves; a click pins it open.
+    let pinned = false;
+    let openTimer: ReturnType<typeof setTimeout> | null = null;
+    let closeTimer: ReturnType<typeof setTimeout> | null = null;
+    const cancelHoverTimers = () => {
+      if (openTimer !== null) clearTimeout(openTimer);
+      if (closeTimer !== null) clearTimeout(closeTimer);
+      openTimer = closeTimer = null;
+    };
+
+    const openMenu = (pin = false) => {
+      cancelHoverTimers();
+      pinned = pinned || pin;
       positionMenu();
       // An author display:none overrides the browser's open-popover rendering.
       menu.style.removeProperty("display");
@@ -1609,6 +1622,8 @@ export class GoogleSearchAdapter implements SiteAdapter {
     };
 
     const closeMenu = () => {
+      cancelHoverTimers();
+      pinned = false;
       try {
         if (typeof menu.hidePopover === "function") menu.hidePopover();
       } catch {
@@ -1668,12 +1683,33 @@ export class GoogleSearchAdapter implements SiteAdapter {
       } catch {
         isOpen = menu.style.display === "flex";
       }
-      if (isOpen) {
+      if (isOpen && pinned) {
         closeMenu();
       } else {
-        openMenu();
+        openMenu(true);
       }
     });
+
+    button.addEventListener("mouseenter", () => {
+      cancelHoverTimers();
+      openTimer = setTimeout(() => {
+        openTimer = null;
+        openMenu();
+      }, 250);
+    });
+    const onHoverLeave = (event: MouseEvent | FocusEvent) => {
+      const next = event.relatedTarget;
+      if (next && "nodeType" in next && host.contains(next as Node)) return;
+      cancelHoverTimers();
+      closeTimer = setTimeout(() => {
+        closeTimer = null;
+        if (!pinned && !host.contains(doc.activeElement)) closeMenu();
+      }, 1000);
+    };
+    button.addEventListener("mouseleave", onHoverLeave);
+    host.addEventListener("focusout", onHoverLeave);
+    menu.addEventListener("mouseenter", cancelHoverTimers);
+    menu.addEventListener("mouseleave", onHoverLeave);
 
     menu.addEventListener("toggle", (event) => {
       if ((event as ToggleEvent).newState === "closed") closeMenu();
@@ -1693,7 +1729,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
     button.addEventListener("keydown", (event) => {
       if (event.key !== "ArrowDown") return;
       event.preventDefault();
-      openMenu();
+      openMenu(true);
       menu.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
     });
     const onDocClick = (event: Event) => {
