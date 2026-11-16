@@ -112,7 +112,7 @@ describe("conservative Google module placement", () => {
     expect(probe.targets).toBeUndefined();
     expect(probe.target?.id).toBe("Odp5De");
     expect(adapter.apply(document, probe)).toBe(true);
-    expect(document.getElementById("rhs")!.style.gridColumn).toBe("2 / span 12");
+    expect(document.getElementById("rhs")!.style.gridColumn).toBe("14 / -1");
     expect(document.querySelectorAll("#myspace-google-paa")).toHaveLength(1);
   });
 
@@ -129,7 +129,7 @@ describe("conservative Google module placement", () => {
     expect(probe.target?.id).toBe("native-ai");
     expect(probe.targets).toBeUndefined();
     expect(adapter.apply(document, probe)).toBe(true);
-    expect(document.getElementById("rhs")!.style.gridColumn).toBe("2 / span 12");
+    expect(document.getElementById("rhs")!.style.gridColumn).toBe("14 / -1");
   });
 
   it.each([
@@ -187,7 +187,7 @@ describe("conservative Google module placement", () => {
     expect(document.querySelector("#myspace-google-related-panel > #related")).not.toBeNull();
     expect(trigger.getAttribute("aria-expanded")).toBe("true");
     expect(trigger.getAttribute("aria-pressed")).toBe("true");
-    expect(document.getElementById("rhs")!.style.gridColumn).toBe("2 / span 12");
+    expect(document.getElementById("rhs")!.style.gridColumn).toBe("14 / -1");
   });
 
   it("removes an empty Related widget without resurrecting Google's deleted content", async () => {

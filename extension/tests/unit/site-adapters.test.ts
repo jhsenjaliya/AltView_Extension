@@ -984,7 +984,7 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
 
   it("gives a late AI Overview priority and falls back again when Google removes it", () => {
     adapter = new GoogleSearchAdapter("left");
-    adapter.configure(SIDE_PREFERENCES);
+    adapter.configure({ ...SIDE_PREFERENCES, googleSearchAiOverviewSide: "left" });
     document.body.innerHTML = relatedSearchPage;
     expect(adapter.apply(document, adapter.probe(document))).toBe(true);
     document.getElementById("center_col")!.insertAdjacentHTML("afterbegin",

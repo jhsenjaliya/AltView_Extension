@@ -23,7 +23,7 @@ export class SitePreferencesController {
   private selectionTouched = false;
   private loaded = false;
   private lastActiveHostname = "";
-  private aiOverviewSide: UserPreferences["googleSearchAiOverviewSide"] = "left";
+  private aiOverviewSide: UserPreferences["googleSearchAiOverviewSide"] = "right";
 
   constructor(
     private readonly status: (message: string) => void,

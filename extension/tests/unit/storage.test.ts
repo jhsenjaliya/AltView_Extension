@@ -62,9 +62,9 @@ describe("preference storage migration", () => {
 
   it.each([undefined, "left", "right", "invalid", null])("validates the Google AI side setting %s", async (side) => {
     installStorage({ googleSearchAiOverviewSide: side });
-    expect((await getUserPreferences()).googleSearchAiOverviewSide).toBe(side === "right" ? "right" : "left");
-    await saveUserPreferences({ googleSearchAiOverviewSide: "right" });
-    expect((await getUserPreferences()).googleSearchAiOverviewSide).toBe("right");
+    expect((await getUserPreferences()).googleSearchAiOverviewSide).toBe(side === "left" ? "left" : "right");
+    await saveUserPreferences({ googleSearchAiOverviewSide: "left" });
+    expect((await getUserPreferences()).googleSearchAiOverviewSide).toBe("left");
   });
   it("normalizes partial domain overrides without granting a neighboring permission", async () => {
     installStorage({

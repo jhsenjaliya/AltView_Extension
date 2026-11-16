@@ -134,7 +134,7 @@ test.beforeEach(async ({ context, extensionId }) => {
   await settings.close();
 });
 
-test("defaults AI to the left and switches sides from configuration without rewriting results", async ({ page, context, extensionId }) => {
+test("defaults AI to the right and switches sides from configuration without rewriting results", async ({ page, context, extensionId }) => {
   const settings = await context.newPage();
   await settings.goto(`chrome-extension://${extensionId}/config.html`);
   await settings.evaluate(async () => {
@@ -144,13 +144,13 @@ test("defaults AI to the left and switches sides from configuration without rewr
   await settings.locator("#siteDomain").selectOption("google.com");
   const leftToggle = settings.locator('#googleSearchAiOverviewSide [data-ai-side="left"]');
   const rightToggle = settings.locator('#googleSearchAiOverviewSide [data-ai-side="right"]');
-  await expect(leftToggle).toHaveAttribute("aria-pressed", "true");
+  await expect(rightToggle).toHaveAttribute("aria-pressed", "true");
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(`${FIXTURE_ROOT}/google-search-solar-panels.html`);
   const ai = page.locator("#rhs #Odp5De");
   const results = page.locator("#center_col #rso");
   await expect(ai).toBeVisible();
-  await expect.poll(async () => (await ai.boundingBox())!.x < (await results.boundingBox())!.x).toBe(true);
+  await expect.poll(async () => (await ai.boundingBox())!.x > (await results.boundingBox())!.x).toBe(true);
   await page.evaluate(() => {
     (window as any).__nativeResult = document.querySelector("#rso .g");
     (window as any).__resultMarkup = document.getElementById("rso")!.innerHTML;
@@ -160,19 +160,19 @@ test("defaults AI to the left and switches sides from configuration without rewr
     await expect(ai).toBeVisible();
     const aiBox = (await ai.boundingBox())!;
     const resultsBox = (await results.boundingBox())!;
-    expect(aiBox.x + aiBox.width).toBeLessThanOrEqual(resultsBox.x);
-    expect(resultsBox.x + resultsBox.width).toBeLessThanOrEqual(width);
+    expect(resultsBox.x + resultsBox.width).toBeLessThanOrEqual(aiBox.x);
+    expect(aiBox.x + aiBox.width).toBeLessThanOrEqual(width);
   }
-  await page.screenshot({ path: path.resolve(process.cwd(), "test-results/google-ai-left.png"), fullPage: true });
-  await rightToggle.click();
-  await expect.poll(async () => (await ai.boundingBox())!.x > (await results.boundingBox())!.x).toBe(true);
+  await page.screenshot({ path: path.resolve(process.cwd(), "test-results/google-ai-right.png"), fullPage: true });
+  await leftToggle.click();
+  await expect.poll(async () => (await ai.boundingBox())!.x < (await results.boundingBox())!.x).toBe(true);
   expect(await page.evaluate(() =>
     (window as any).__nativeResult === document.querySelector("#rso .g") &&
     (window as any).__resultMarkup === document.getElementById("rso")!.innerHTML,
   )).toBe(true);
   await settings.reload();
   await settings.locator("#siteDomain").selectOption("google.com");
-  await expect(settings.locator('#googleSearchAiOverviewSide [data-ai-side="right"]')).toHaveAttribute("aria-pressed", "true");
+  await expect(settings.locator('#googleSearchAiOverviewSide [data-ai-side="left"]')).toHaveAttribute("aria-pressed", "true");
   await settings.close();
 });
 

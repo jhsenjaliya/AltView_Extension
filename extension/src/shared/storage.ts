@@ -456,7 +456,7 @@ function sanitizePreferences(input: StoredUserPreferences): UserPreferences {
       typeof input.siteRestructuringEnabled === "boolean"
         ? input.siteRestructuringEnabled
         : DEFAULT_PREFERENCES.siteRestructuringEnabled,
-    googleSearchAiOverviewSide: input.googleSearchAiOverviewSide === "right" ? "right" : "left",
+    googleSearchAiOverviewSide: input.googleSearchAiOverviewSide === "left" ? "left" : "right",
     googleSearchExtraSections: normalizeExtraSections(input),
     googleSearchHideAiSourceCards: typeof input.googleSearchHideAiSourceCards === "boolean" ? input.googleSearchHideAiSourceCards : DEFAULT_PREFERENCES.googleSearchHideAiSourceCards,
     googleSearchResultDensity: input.googleSearchResultDensity === "native" ? "native" : "compact",

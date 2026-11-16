@@ -13,17 +13,17 @@ describe("Google layout configuration", () => {
     const side = document.getElementById("googleSearchAiOverviewSide") as HTMLElement;
     const leftBtn = side.querySelector('[data-ai-side="left"]') as HTMLButtonElement;
     const rightBtn = side.querySelector('[data-ai-side="right"]') as HTMLButtonElement;
-    expect(side.dataset.value).toBe("left");
-    expect(leftBtn.getAttribute("aria-pressed")).toBe("true");
-    expect(rightBtn.disabled).toBe(false);
+    expect(side.dataset.value).toBe("right");
+    expect(rightBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(leftBtn.disabled).toBe(false);
 
-    rightBtn.click();
+    leftBtn.click();
     // A catalog refresh must not discard the layout choice.
     await Promise.resolve();
     await Promise.resolve();
-    expect(side.dataset.value).toBe("right");
-    expect(rightBtn.getAttribute("aria-pressed")).toBe("true");
-    expect(controller.getAiOverviewSide()).toBe("right");
+    expect(side.dataset.value).toBe("left");
+    expect(leftBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(controller.getAiOverviewSide()).toBe("left");
 
     const toggle = document.getElementById("siteAlternateViewEnabled") as HTMLInputElement;
     expect(toggle.checked).toBe(true);
@@ -40,7 +40,7 @@ describe("Google layout configuration", () => {
     selector.value = "google.com";
     selector.dispatchEvent(new Event("change"));
     expect(document.getElementById("googleSearchLayout")!.hidden).toBe(false);
-    expect(side.dataset.value).toBe("right");
+    expect(side.dataset.value).toBe("left");
     expect(controller.getDomainSettings()["google.com"].alternateViewEnabled).toBe(false);
   });
 
@@ -50,11 +50,11 @@ describe("Google layout configuration", () => {
     let lastStatus = "";
     const controller = new SitePreferencesController((msg) => { lastStatus = msg; });
     controller.load(DEFAULT_PREFERENCES, "google.com");
-    const rightBtn = document.querySelector('#googleSearchAiOverviewSide [data-ai-side="right"]') as HTMLButtonElement;
-    rightBtn.click();
+    const leftBtn = document.querySelector('#googleSearchAiOverviewSide [data-ai-side="left"]') as HTMLButtonElement;
+    leftBtn.click();
     await Promise.resolve();
-    expect(controller.getAiOverviewSide()).toBe("right");
-    expect(lastStatus).toContain("AI Overview on right");
+    expect(controller.getAiOverviewSide()).toBe("left");
+    expect(lastStatus).toContain("AI Overview on left");
   });
 
   it("leaves the site selector empty for unlisted sites and reveals Placement Engine only when Show my content is on", () => {

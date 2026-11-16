@@ -166,10 +166,10 @@ export class GoogleSearchAdapter implements SiteAdapter {
   private requestVerification: (() => void) | null = null;
   private detachInteractionWait: (() => void) | null = null;
 
-  constructor(private aiOverviewSide: "left" | "right" = "left") {}
+  constructor(private aiOverviewSide: "left" | "right" = "right") {}
 
   configure(prefs: UserPreferences): void {
-    const side = prefs.googleSearchAiOverviewSide === "right" ? "right" : "left";
+    const side = prefs.googleSearchAiOverviewSide === "left" ? "left" : "right";
     const sections = prefs.googleSearchExtraSections === "edge" || prefs.googleSearchExtraSections === "results" ? prefs.googleSearchExtraSections : "side";
     const hideSources = prefs.googleSearchHideAiSourceCards !== false;
     const density = prefs.googleSearchResultDensity === "native" ? "native" : "compact";

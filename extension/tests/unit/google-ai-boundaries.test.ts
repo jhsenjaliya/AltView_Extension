@@ -36,7 +36,7 @@ describe("tie query AI boundaries and native fallback", () => {
     expect(adapter.apply(document, probe)).toBe(true);
     const ai = document.querySelector("#rhs #Odp5De");
     expect(ai).not.toBeNull();
-    expect(document.getElementById("rhs")!.style.gridColumn).toBe("2 / span 12");
+    expect(document.getElementById("rhs")!.style.gridColumn).toBe("14 / -1");
     expect(document.getElementById("center_col")!.contains(imageModule)).toBe(true);
     expect(document.getElementById("rhs")!.contains(imageModule)).toBe(false);
     expect(imageModule.querySelector("img")).toBe(image);
@@ -80,14 +80,14 @@ describe("tie query AI boundaries and native fallback", () => {
     expect(adapter.probe(document).targets?.map((node) => node.id)).toEqual(["tie-related"]);
   });
 
-  it("still places AI on the left when the Tools row has no space for extra controls", () => {
+  it("still places AI on the right when the Tools row has no space for extra controls", () => {
     document.body.innerHTML = `<nav id="top_nav"><a role="tab">All</a><button>Tools</button></nav><div id="rcnt"><div id="center_col">${answer}<div id="search"><div id="rso">${images}<div class="g">Native result</div></div></div></div></div>`;
     document.querySelector("#top_nav a")!.getBoundingClientRect = () => new DOMRect(180, 180, 30, 40);
     document.querySelector("#top_nav button")!.getBoundingClientRect = () => new DOMRect(1580, 180, 70, 40);
     const probe = adapter.probe(document);
     expect(probe.target?.id).toBe("Odp5De");
     expect(adapter.apply(document, probe)).toBe(true);
-    expect(document.getElementById("rhs")!.style.gridColumn).toBe("2 / span 12");
+    expect(document.getElementById("rhs")!.style.gridColumn).toBe("14 / -1");
     // Sections go below the overview, which needs no room in the Tools row.
     expect(document.querySelector("#rhs > #tie-images")).not.toBeNull();
     expect(document.getElementById("myspace-google-search-options")).toBeNull();

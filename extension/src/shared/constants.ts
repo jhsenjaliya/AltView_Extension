@@ -102,7 +102,7 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   providerRecommendationsEnabled: true,
   debugShowAllWhitespace: false,
   siteRestructuringEnabled: true,
-  googleSearchAiOverviewSide: "left",
+  googleSearchAiOverviewSide: "right",
   googleSearchExtraSections: "side",
   googleSearchHideAiSourceCards: true,
   googleSearchResultDensity: "compact",

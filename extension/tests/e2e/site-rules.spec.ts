@@ -88,7 +88,7 @@ for (const surface of ["config.html", "options.html"]) {
 
     await settings.locator("#siteDomain").selectOption("google.com");
     await expect(settings.locator("#siteViewDescription")).toHaveText("Show AI Overview and search results side by side, with People also ask in a popover.");
-    await expect(settings.locator('#googleSearchAiOverviewSide [data-ai-side="left"]')).toHaveAttribute("aria-pressed", "true");
+    await expect(settings.locator('#googleSearchAiOverviewSide [data-ai-side="right"]')).toHaveAttribute("aria-pressed", "true");
     await expect(settings.locator("#siteViewTags")).toHaveText("AI Overview");
     await expect(settings.locator("#siteViewsExcludedDomains")).toHaveCount(0);
     await expect(settings.locator("#allowedDomains")).toHaveCount(0);
