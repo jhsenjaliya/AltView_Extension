@@ -4,6 +4,7 @@ import config from "./playwright.config";
 export default defineConfig({
   ...config,
   testDir: "./tests/live",
+  testIgnore: [],
   webServer: [],
   outputDir: "test-results/google-live",
   reporter: [
