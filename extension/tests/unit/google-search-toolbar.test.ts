@@ -32,6 +32,7 @@ describe("Google Tools row controls", () => {
     toolbar.getBoundingClientRect = () => new DOMRect(1016, 184, 400, 32);
     window.dispatchEvent(new Event("resize"));
     expect(Array.from(toolbar.children, (node) => node.id)).toEqual(["questions", "videos", "related", "time"]);
+    expect(toolbar.style.position).toBe("absolute");
     expect(toolbar.style.right).toBe("24px");
     expect(toolbar.style.top).toBe("184px");
     expect(toolbar.style.maxWidth).toBe("650px");
@@ -101,5 +102,25 @@ describe("Google Tools row controls", () => {
     document.querySelector("#top_nav nav")!.appendChild(extra);
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(toolbar.style.maxWidth).toBe("420px");
+  });
+
+  it("stays anchored in document coordinates when the page scrolls rather than floating in the viewport", () => {
+    const originalScrollY = window.scrollY;
+    const { host, order } = add("videos", 20);
+    dispose.push(attachGoogleToolbarControl(document, host, order));
+    const toolbar = host.parentElement!;
+    toolbar.getBoundingClientRect = () => new DOMRect(1016, 184, 400, 32);
+    window.dispatchEvent(new Event("resize"));
+    expect(toolbar.style.position).toBe("absolute");
+    expect(toolbar.style.top).toBe("184px");
+    expect(toolbar.style.visibility).toBe("visible");
+
+    Object.defineProperty(window, "scrollY", { configurable: true, value: 120 });
+    document.getElementById("all")!.getBoundingClientRect = () => new DOMRect(180, 60, 30, 40);
+    document.getElementById("tools")!.getBoundingClientRect = () => new DOMRect(700, 60, 50, 40);
+    window.dispatchEvent(new Event("scroll"));
+    expect(toolbar.style.top).toBe("184px");
+    expect(toolbar.style.visibility).toBe("visible");
+    Object.defineProperty(window, "scrollY", { configurable: true, value: originalScrollY });
   });
 });

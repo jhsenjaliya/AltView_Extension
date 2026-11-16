@@ -12,6 +12,7 @@ const toolbars = new WeakMap<Document, {
 
 const navigation = "#top_nav, #hdtb, #hdtb-tls, .crJ18e, .IUQgvd, #hdtb-msb, [role='tablist']";
 const controls = '[role="tab"], [aria-current="page"], .hdtb-mitem, [role="link"], a, button, [role="button"]';
+const TOP_BAR_EXCLUDED = "#rcnt, #center_col, #rso, #rhs, #botstuff";
 
 export interface GoogleToolbarTabStyle {
   isDark: boolean;
@@ -46,8 +47,10 @@ export function clearOpenGoogleToolbarPopup(doc: Document, close: () => void): v
 }
 
 function toolbarLayout(doc: Document) {
-  const rows = Array.from(doc.querySelectorAll<HTMLElement>(navigation));
-  if (!rows.length) rows.push(...doc.querySelectorAll<HTMLElement>('[role="navigation"], header'));
+  const rows = Array.from(doc.querySelectorAll<HTMLElement>(navigation)).filter((row) => !row.closest(TOP_BAR_EXCLUDED));
+  if (!rows.length) {
+    rows.push(...Array.from(doc.querySelectorAll<HTMLElement>('[role="navigation"], header')).filter((row) => !row.closest(TOP_BAR_EXCLUDED)));
+  }
   const items = [...new Set(rows.flatMap((row) => [
     ...(row.matches(controls) ? [row] : []), ...Array.from(row.querySelectorAll<HTMLElement>(controls)),
   ]))].filter((item) => !item.closest("#myspace-google-search-options"));
@@ -118,7 +121,7 @@ export function attachGoogleToolbarControl(doc: Document, host: HTMLElement, ord
     element.setAttribute("data-myspace-managed", "true");
     element.setAttribute("role", "group");
     element.setAttribute("aria-label", "Search result options");
-    element.style.cssText = "position:fixed;right:24px;display:flex;align-items:center;gap:4px;max-width:calc(100vw - 48px);overflow-x:auto;scrollbar-width:thin;white-space:nowrap;z-index:1000;visibility:hidden;";
+    element.style.cssText = "position:absolute;right:24px;display:flex;align-items:center;gap:4px;max-width:calc(100vw - 48px);overflow-x:auto;scrollbar-width:thin;white-space:nowrap;z-index:1;visibility:hidden;";
     const controls = new Map<HTMLElement, Control>();
     const win = doc.defaultView;
     const observed = new Set<Element>();
@@ -142,9 +145,19 @@ export function attachGoogleToolbarControl(doc: Document, host: HTMLElement, ord
         }
       }
       if (middle === undefined) { element.style.visibility = "hidden"; return; }
+      const parent = element.offsetParent as HTMLElement | null;
+      const isRoot =
+        !parent ||
+        parent === doc.documentElement ||
+        (parent === doc.body && win?.getComputedStyle(parent).position === "static");
+      const origin = parent?.getBoundingClientRect();
+      const y = isRoot
+        ? -(win?.scrollY ?? 0)
+        : (origin?.top ?? 0) + (parent?.clientTop ?? 0) - (parent?.scrollTop ?? 0);
+      const docMiddle = middle - y;
       element.style.maxWidth = `${available}px`;
-      element.style.top = `${middle - element.getBoundingClientRect().height / 2}px`;
-      element.style.visibility = middle > 0 && available >= 88 ? "visible" : "hidden";
+      element.style.top = `${docMiddle - element.getBoundingClientRect().height / 2}px`;
+      element.style.visibility = docMiddle > 0 && available >= 88 ? "visible" : "hidden";
       for (const control of controls.values()) control.position();
     };
     doc.body.appendChild(element);

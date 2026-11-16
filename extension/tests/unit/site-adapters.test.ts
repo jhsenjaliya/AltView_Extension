@@ -1808,7 +1808,7 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
     const menu = document.getElementById("myspace-time-filter-menu")!;
     expect(host.parentElement).toBe(document.body);
     expect(document.getElementById("myspace-google-time-filter")!.parentElement).toBe(host);
-    expect(host.style.position).toBe("fixed");
+    expect(host.style.position).toBe("absolute");
     expect(host.style.right).toBe("24px");
     expect(host.style.top).toBe("200px");
     expect(row.getAttribute("style")).toBe(originalStyle);
@@ -1869,7 +1869,7 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
     tab.getBoundingClientRect = () => new DOMRect(200, tabTop, 30, 34);
     expect(adapter.apply(document, adapter.probe(document))).toBe(true);
     const host = document.getElementById("myspace-google-search-options")!;
-    expect(host.style.position).toBe("fixed");
+    expect(host.style.position).toBe("absolute");
     expect(host.style.top).toBe("205px");
     expect(host.style.right).toBe("24px");
     tabTop = 108;
