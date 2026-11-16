@@ -37,7 +37,19 @@ export function getSiteViewConfiguration(hostname: string, catalog: SiteViewConf
   const domain = normalizeSiteDomain(hostname) ?? hostname;
   const match = catalog.filter((entry) => matchesDomain(domain, entry.domain))
     .sort((a, b) => b.domain.length - a.domain.length)[0];
-  if (match) return { ...match, domain };
+  if (match) {
+    if (isGoogleDomain(domain) && match.alternateView.adapterIds.length === 0) {
+      return {
+        ...match,
+        domain,
+        alternateView: {
+          ...match.alternateView,
+          adapterIds: [...BUNDLED_SITE_VIEW_CATALOG[0].alternateView.adapterIds],
+        },
+      };
+    }
+    return { ...match, domain };
+  }
   if (isGoogleDomain(domain)) return { ...BUNDLED_SITE_VIEW_CATALOG[0], domain };
   return {
     domain,

@@ -9,10 +9,10 @@ AltView transforms unused webpage gutters and margins into an adaptive productiv
 ## Key Features
 
 - **Adaptive Whitespace Detection**: Automatically identifies idle side margins on web pages and positions assistive panels without breaking responsive page layouts or causing layout shifts.
-- **Site Views**: Google AI Overview and native search results side by side, with AI on the left by default. In Configuration Center → Site preferences → Google Search AI Overview, choose left or right. People also ask opens from a bottom-right button on hover, click, or keyboard, retaining native question expansion. Per-domain exclusions keep selected sites native.
+- **Site Views**: Google AI Overview and native search results side by side, with AI on the left by default. In Configuration Center → Site preferences → Google Search AI Overview, toggle between Left and Right on the same line. People also ask opens from a bottom-right button on hover, click, or keyboard, retaining native question expansion. Per-domain exclusions keep selected sites native.
 - **Contextual Productivity Hub**: Embeds modular cards in margins—calendar schedules, reminders, weather, news headlines, market updates, jokes, quotes, or custom remote feeds.
 - **Daypart-Aware Content Rotation**: Rotates relevant content based on time of day (morning weather, midday headlines, evening leisure).
-- **Native Color Blending**: Samples the host webpage's background and typography to blend seamlessly into the site with multiple visual themes (Matched, Mist, Integrated, Warm, Sage, Cloud).
+- **Native Color Blending**: Samples the host webpage's background and typography automatically to blend seamlessly into the site without manual theme configuration.
 - **Privacy by Design**: 100% on-device layout analysis with zero personal browsing data collection or external tracking.
 
 ---
@@ -34,23 +34,22 @@ AltView transforms unused webpage gutters and margins into an adaptive productiv
 
 ### 2. Configuration
 
-Click the AltView icon in your browser toolbar to open the **Configuration Center**:
-- **Site preferences**: Select or add a website, then configure **Alternate site view** and **Allow Content Boxes** independently. Inline descriptions and tags explain that site's supported changes. One alternate-view switch controls the whole domain's layout bundle.
-- **Placement Engine**: Visually test and adjust whitespace occupancy percentage and padding.
-- **Content Sources**: Toggle active cards (Calendar, Reminders, News, Weather, etc.) and configure external feeds.
-- **Visual Comfort**: Choose your preferred aesthetic theme.
-- **Content Box Placement And Dev**: Manage per-site placement overrides and whitespace debugging. Presets only control placement on already allowed pages.
+Click the AltView icon in your browser toolbar to open the **Configuration Center** (see [Product Scope & Principles](./docs/product-principles.md)):
+- **Site preferences**: Automatically selects the current site when supported or already listed (or stays empty for unlisted sites until you pick or **+ Add** one). Configure **Alternate site view** and **Show my content** independently, plus inline site layout options such as the **Google Search AI Overview** Left/Right switch. All changes save immediately with no Save or Close buttons.
+- **Placement Engine**: Shown when **Show my content** is enabled; visually adjust whitespace occupancy percentage, padding, maximum box count, and side preference. Manual drags and resizes on a page are remembered automatically.
+- **My content sources**: Toggle active sources (Calendar, Reminders, News, Weather, etc.) and optional external endpoints. Live API-backed feeds are provided through a managed proxy without per-user API key fields.
 
-Content Boxes stay off without an explicit permission. Once enabled for a site,
-expand **Page rules** to restrict them to matching URLs. Rules use case-sensitive
+My content stays off without an explicit permission. Once enabled for a site,
+expand **Page rules** to restrict it to matching URLs. Rules use case-sensitive
 JavaScript regex sources, one per line, tested against the full HTTP(S) URL within
 that domain. Enter patterns without slash delimiters or flags. Invalid rules must
-be corrected before saving or switching sites.
+be corrected before applying or switching sites.
 
-The website picker starts on the current web domain when available. Unsupported
-sites retain the two generic rows, with the alternate-view switch unavailable;
-Content Boxes can still be allowed there. The packaged layout currently supports
-Google Search. YouTube tile changes shown during design exploration are not implemented.
+The website picker selects the current web domain when supported or listed, and
+remains empty otherwise. Unsupported sites retain the two generic rows, with the
+alternate-view switch unavailable; my content can still be allowed there after adding
+the site. The packaged layout currently supports Google Search. YouTube tile changes
+shown during design exploration are not implemented.
 
 Old domain allows, blocks, URL regex grants and view exclusions remain as fallback
 for untouched permissions. Per-domain edits override only the switch you change;

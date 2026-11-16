@@ -14,6 +14,7 @@ import { derivePageStyle } from "./page-style";
 import {
   buildDomainPresetFromPlacement,
   resolveDomainPlacementPreset,
+  upsertDomainPreset,
 } from "../shared/domain-placement-presets";
 import { isContentBoxAllowed } from "../shared/domain-rules";
 import {
@@ -30,6 +31,7 @@ import {
   getPagePanelOverride,
   getUserPreferences,
   savePagePanelOverride,
+  saveUserPreferences,
   STORAGE_KEYS,
 } from "../shared/storage";
 import type {
@@ -727,6 +729,31 @@ export class ContentRuntime {
           : panelX + panelWidth < window.innerWidth * 0.5
             ? "left"
             : "center";
+
+      const target = placement ?? rendered;
+      if (target && target.mode === "panel" && window.location.hostname) {
+        const preset = buildDomainPresetFromPlacement(
+          window.location.hostname,
+          window.location.pathname,
+          {
+            ...target,
+            panelX: panelX - window.scrollX,
+            panelY: panelY - window.scrollY,
+          },
+          window.innerWidth,
+          window.innerHeight,
+        );
+        if (preset) {
+          const nextPresets = upsertDomainPreset(
+            this.prefs?.domainPlacementPresets ?? [],
+            preset,
+          );
+          if (this.prefs) {
+            this.prefs = { ...this.prefs, domainPlacementPresets: nextPresets };
+          }
+          void saveUserPreferences({ domainPlacementPresets: nextPresets });
+        }
+      }
     }
   }
 

@@ -547,6 +547,46 @@
         color: var(--success);
       }
 
+      .segmented-switch {
+        display: inline-flex;
+        border: 1px solid var(--line-strong);
+        border-radius: 999px;
+        background: var(--surface-soft);
+        padding: 2px;
+        gap: 2px;
+        flex-shrink: 0;
+      }
+
+      .segmented-btn {
+        border: 0;
+        border-radius: 999px;
+        background: transparent;
+        color: var(--muted);
+        font: inherit;
+        font-size: 12px;
+        font-weight: 650;
+        padding: 4px 12px;
+        cursor: pointer;
+        line-height: 1.2;
+      }
+
+      .segmented-btn.active {
+        background: var(--brand);
+        color: #ffffff;
+      }
+
+      .segmented-btn:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
+      }
+
+      .number-control {
+        width: 72px;
+        text-align: center;
+        padding: 6px 8px;
+        flex: 0 0 72px;
+      }
+
       /* Full-page options tab (wider than a side panel) */
       @media (min-width: 700px) {
         body {
@@ -586,7 +626,7 @@
           <p class="eyebrow">AltView</p>
           <h1 class="title">Configuration Center</h1>
           <p class="subtitle">
-            Choose alternate site views and Content Boxes for each website.
+            Choose alternate site views and my content for each website.
           </p>
         </header>
         <p class="hint" id="adapterSafetyStatus" role="status" hidden></p>
@@ -596,7 +636,10 @@
             <h2 class="section-title" id="sitePreferencesHeading">Site preferences</h2>
             <div class="site-picker">
               <label for="siteDomain">Website</label>
-              <select class="control" id="siteDomain" disabled><option value="google.com">google.com</option></select>
+              <select class="control" id="siteDomain" disabled>
+                <option value=""></option>
+                <option value="google.com">google.com</option>
+              </select>
               <button class="ghost-btn" id="addSiteButton" type="button" disabled>+ Add</button>
             </div>
             <div class="site-add" id="addSiteField" hidden>
@@ -612,11 +655,13 @@
               <input class="site-toggle" id="siteAlternateViewEnabled" type="checkbox" role="switch" aria-label="Alternate site view" aria-describedby="siteViewDescription" disabled />
             </div>
             <div class="field" id="googleSearchLayout" hidden>
-              <label class="label" for="googleSearchAiOverviewSide">Google Search AI Overview</label>
-              <select class="control" id="googleSearchAiOverviewSide" disabled>
-                <option value="left">Left of search results (default)</option>
-                <option value="right">Right of search results</option>
-              </select>
+              <div class="toggle-field ai-side-field">
+                <span class="label" id="googleSearchAiOverviewSideLabel">Google Search AI Overview</span>
+                <div class="segmented-switch" id="googleSearchAiOverviewSide" role="group" aria-labelledby="googleSearchAiOverviewSideLabel" data-value="left">
+                  <button class="segmented-btn active" type="button" data-ai-side="left" aria-pressed="true" disabled>Left</button>
+                  <button class="segmented-btn" type="button" data-ai-side="right" aria-pressed="false" disabled>Right</button>
+                </div>
+              </div>
               <label class="label" for="googleSearchExtraSections">Extra sections (Videos, products, People also ask, …)</label>
               <select class="control" id="googleSearchExtraSections" disabled>
                 <option value="side">Side column (default)</option>
@@ -636,15 +681,15 @@
             </div>
             <div class="site-preference-row">
               <label for="siteContentBoxesEnabled">
-                <span class="label">Allow Content Boxes</span>
+                <span class="label">Show my content</span>
                 <div class="site-description" id="contentBoxDescription">Use whitespace to display content you choose.</div>
               </label>
-              <input class="site-toggle" id="siteContentBoxesEnabled" type="checkbox" role="switch" aria-label="Allow Content Boxes" aria-describedby="contentBoxDescription" disabled />
+              <input class="site-toggle" id="siteContentBoxesEnabled" type="checkbox" role="switch" aria-label="Show my content" aria-describedby="contentBoxDescription" disabled />
             </div>
             <details id="sitePageRules" hidden>
               <summary>Page rules</summary>
               <div class="field">
-                <label class="label" for="siteContentBoxScope">Show Content Boxes on</label>
+                <label class="label" for="siteContentBoxScope">Show my content on</label>
                 <select class="control" id="siteContentBoxScope">
                   <option value="all">All pages on this domain</option>
                   <option value="matching">Only URLs matching a rule</option>
@@ -659,7 +704,7 @@
             </details>
           </section>
 
-          <section class="section">
+          <section class="section" id="placementEngineSection" hidden>
             <h2 class="section-title">Placement Engine</h2>
             <p class="section-note">
               Drag the green corner to model the whitespace candidate. Drag the blue corner to set how much of that chosen whitespace the panel should occupy.
@@ -690,13 +735,9 @@
             </div>
 
             <div class="field">
-              <div class="label">Maximum boxes</div>
-              <div class="tile-grid five-col">
-                <button class="tile-btn" data-box-count="1" type="button"><span class="box-number">1</span></button>
-                <button class="tile-btn" data-box-count="2" type="button"><span class="box-number">2</span></button>
-                <button class="tile-btn" data-box-count="3" type="button"><span class="box-number">3</span></button>
-                <button class="tile-btn" data-box-count="4" type="button"><span class="box-number">4</span></button>
-                <button class="tile-btn" data-box-count="5" type="button"><span class="box-number">5</span></button>
+              <div class="toggle-field">
+                <label class="label" for="maxAssistBoxes">Maximum boxes</label>
+                <input class="control number-control" id="maxAssistBoxes" type="number" min="1" max="5" step="1" value="1" />
               </div>
               <div class="hint">Default is 1. Increase only if your pages often have large stable whitespace zones.</div>
             </div>
@@ -718,9 +759,9 @@
           </section>
 
           <section class="section">
-            <h2 class="section-title">Content Sources</h2>
+            <h2 class="section-title">My content sources</h2>
             <p class="section-note">
-              Choose what Content Boxes display on allowed pages. Remote can run alongside local and social/news sources.
+              Choose what my content displays on allowed pages. Remote can run alongside local and social/news sources.
             </p>
 
             <div class="field">
@@ -806,139 +847,10 @@
               Rotation is automatic by time of day: weather in the morning, headline-heavy at midday, lighter content later.
             </div>
           </section>
-
-          <section class="section">
-            <h2 class="section-title">API Accounts</h2>
-            <p class="section-note">
-              Fill these placeholders to enable live API-backed content. Ads are configured in extension code, not in the popup.
-            </p>
-
-            <div class="field">
-              <label class="label" for="weatherLocation">Weather location</label>
-              <input class="control" id="weatherLocation" type="text" placeholder="New York" />
-            </div>
-
-            <div class="field">
-              <label class="label" for="openWeatherApiKey">OpenWeather API key</label>
-              <input class="control" id="openWeatherApiKey" type="text" placeholder="YOUR_OPENWEATHER_KEY" />
-            </div>
-
-            <div class="field">
-              <label class="label" for="newsApiKey">News API key</label>
-              <input class="control" id="newsApiKey" type="text" placeholder="YOUR_NEWSAPI_KEY" />
-            </div>
-
-            <div class="field">
-              <label class="label" for="newsCountryCode">News country code</label>
-              <input class="control" id="newsCountryCode" type="text" placeholder="us" />
-            </div>
-
-            <div class="field">
-              <label class="label" for="apiNinjasApiKey">API Ninjas key (jokes)</label>
-              <input class="control" id="apiNinjasApiKey" type="text" placeholder="YOUR_API_NINJAS_KEY" />
-            </div>
-
-            <div class="field">
-              <label class="label" for="nasaApiKey">NASA APOD key</label>
-              <input class="control" id="nasaApiKey" type="text" placeholder="DEMO_KEY" />
-            </div>
-
-            <div class="field">
-              <label class="label" for="marketAssetId">Market asset id</label>
-              <input class="control" id="marketAssetId" type="text" placeholder="bitcoin" />
-            </div>
-
-            <div class="field">
-              <label class="label" for="marketCurrency">Market currency</label>
-              <input class="control" id="marketCurrency" type="text" placeholder="usd" />
-            </div>
-
-            <div class="hint">
-              Built-in ad provider profiles are ready in extension constants for Google Ad Manager, Media.net, and Carbon Ads.
-            </div>
-          </section>
-
-          <section class="section">
-            <h2 class="section-title">Visual Comfort</h2>
-
-            <div class="field">
-              <div class="tile-grid two-col">
-                <label class="theme-option" aria-label="Matched theme">
-                  <input type="radio" name="panelTheme" value="matched" checked />
-                  <span class="tile-btn theme-tile matched"><span class="theme-name">Matched</span><span class="theme-note">Adaptive blend</span></span>
-                </label>
-                <label class="theme-option" aria-label="Mist theme">
-                  <input type="radio" name="panelTheme" value="mist" />
-                  <span class="tile-btn theme-tile mist"><span class="theme-name">Mist</span><span class="theme-note">Cool and light</span></span>
-                </label>
-                <label class="theme-option" aria-label="Integrated theme">
-                  <input type="radio" name="panelTheme" value="integrated" />
-                  <span class="tile-btn theme-tile integrated"><span class="theme-name">Integrated</span><span class="theme-note">Neutral surface</span></span>
-                </label>
-                <label class="theme-option" aria-label="Warm theme">
-                  <input type="radio" name="panelTheme" value="warm" />
-                  <span class="tile-btn theme-tile warm"><span class="theme-name">Warm</span><span class="theme-note">Gentle amber</span></span>
-                </label>
-                <label class="theme-option" aria-label="Sage theme">
-                  <input type="radio" name="panelTheme" value="sage" />
-                  <span class="tile-btn theme-tile sage"><span class="theme-name">Sage</span><span class="theme-note">Soft green</span></span>
-                </label>
-                <label class="theme-option" aria-label="Cloud theme">
-                  <input type="radio" name="panelTheme" value="cloud" />
-                  <span class="tile-btn theme-tile cloud"><span class="theme-name">Cloud</span><span class="theme-note">Blue-gray</span></span>
-                </label>
-              </div>
-            </div>
-
-          </section>
-
-          <section class="section">
-            <h2 class="section-title">Content Box Placement And Dev</h2>
-
-
-            <div class="field toggle-field">
-              <div>
-                <label class="label" for="heroCompanionPlacementEnabled">Focal media companion placement (e.g. YouTube Shorts, Reels, single videos)</label>
-                <div class="hint">Detects centered focal media and places an aesthetically matched companion box in the available flank without cluttering the page.</div>
-              </div>
-              <input class="check" id="heroCompanionPlacementEnabled" type="checkbox" />
-            </div>
-
-            <div class="field toggle-field">
-              <div>
-                <label class="label" for="preferDomainPlacementPresets">Reuse saved and built-in site presets</label>
-                <div class="hint">When enabled, known sites can reuse a saved safe placement before running whitespace detection again.</div>
-              </div>
-              <input class="check" id="preferDomainPlacementPresets" type="checkbox" />
-            </div>
-
-            <div class="field">
-              <div class="label">Current site preset</div>
-              <div class="hint" id="currentSiteSummary">Open the popup on a web page to manage a site preset.</div>
-              <div class="hint" id="currentSitePresetStatus">No active page detected.</div>
-              <div class="footer-actions">
-                <button class="ghost-btn" id="clearCurrentSitePreset" type="button">Clear override</button>
-                <button class="save-btn" id="saveCurrentSitePreset" type="button">Save current placement</button>
-              </div>
-            </div>
-
-
-            <div class="field toggle-field">
-              <div>
-                <label class="label" for="debugShowAllWhitespace">Dev: show all whitespace regions</label>
-                <div class="hint">Renders debug overlays for every detected candidate.</div>
-              </div>
-              <input class="check" id="debugShowAllWhitespace" type="checkbox" />
-            </div>
-          </section>
         </section>
 
         <footer class="footer">
           <div class="status" id="status" aria-live="polite"></div>
-          <div class="footer-actions">
-            <button class="ghost-btn" id="closeButtonFooter" type="button">Close</button>
-            <button class="save-btn" id="saveButton" type="button" disabled>Save</button>
-          </div>
         </footer>
       </div>
     </main>

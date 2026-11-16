@@ -2,21 +2,17 @@ import { DEFAULT_PREFERENCES } from "../shared/constants";
 import { SitePreferencesController } from "./site-preferences";
 import { SAFETY_REASON_TEXT, type SafetyReason } from "../content/adapters/google-search-safety";
 import {
-  removeDomainPreset,
-  resolveDomainPlacementPreset,
-  upsertDomainPreset,
-} from "../shared/domain-placement-presets";
-import {
   getUserPreferences,
   isValidRemoteEndpoint,
   saveUserPreferences,
+  STORAGE_KEYS,
 } from "../shared/storage";
 import type {
   ContentSourceMode,
   ContentType,
   FallbackMode,
   PanelSidePreference,
-  PanelTheme,
+  UserPreferences,
 } from "../shared/types";
 
 function applyRequestedWidth(): void {
@@ -125,7 +121,6 @@ interface UiState {
 interface ActiveTabContext {
   tabId: number | null;
   hostname: string;
-  pathname: string;
 }
 
 const uiState: UiState = {
@@ -139,10 +134,10 @@ const uiState: UiState = {
 const activeTabContext: ActiveTabContext = {
   tabId: null,
   hostname: "",
-  pathname: "/",
 };
 
 let sitePreferences: SitePreferencesController;
+let lastOptionsSnapshot: UserPreferences = DEFAULT_PREFERENCES;
 
 function byId<T extends HTMLElement>(id: string): T {
   const element = document.getElementById(id);
@@ -212,6 +207,12 @@ async function renderAdapterSafetyStatus(): Promise<void> {
   }
 }
 
+function latestHttpTab(tabs: chrome.tabs.Tab[]): chrome.tabs.Tab | undefined {
+  return tabs
+    .filter((tab) => typeof tab.url === "string" && /^https?:\/\//i.test(tab.url))
+    .sort((a, b) => (b.lastAccessed ?? 0) - (a.lastAccessed ?? 0))[0];
+}
+
 async function loadActiveTabContext(): Promise<void> {
   if (typeof chrome === "undefined" || !chrome.tabs?.query) {
     return;
@@ -220,11 +221,15 @@ async function loadActiveTabContext(): Promise<void> {
   try {
     const queryTab = async (): Promise<chrome.tabs.Tab | undefined> => {
       const focusedTabs = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
-      if (focusedTabs.length > 0 && focusedTabs[0]) {
+      if (focusedTabs[0]?.url && /^https?:\/\//i.test(focusedTabs[0].url)) {
         return focusedTabs[0];
       }
       const currentTabs = await chrome.tabs.query({ active: true, currentWindow: true });
-      return currentTabs[0];
+      if (currentTabs[0]?.url && /^https?:\/\//i.test(currentTabs[0].url)) {
+        return currentTabs[0];
+      }
+      const windowTabs = await chrome.tabs.query({ lastFocusedWindow: true });
+      return latestHttpTab(windowTabs) ?? focusedTabs[0] ?? currentTabs[0];
     };
 
     const timeout = new Promise<undefined>((resolve) => setTimeout(resolve, 400));
@@ -235,50 +240,22 @@ async function loadActiveTabContext(): Promise<void> {
     const url = activeTab?.url;
     if (!url) {
       activeTabContext.hostname = "";
-      activeTabContext.pathname = "/";
       return;
     }
 
     try {
       const parsed = new URL(url);
-      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return;
+      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+        activeTabContext.hostname = "";
+        return;
+      }
       activeTabContext.hostname = parsed.hostname.toLowerCase();
-      activeTabContext.pathname = parsed.pathname || "/";
     } catch {
       activeTabContext.hostname = "";
-      activeTabContext.pathname = "/";
     }
   } catch {
     activeTabContext.tabId = null;
     activeTabContext.hostname = "";
-    activeTabContext.pathname = "/";
-  }
-}
-
-function selectedTheme(): PanelTheme {
-  const checked = document.querySelector<HTMLInputElement>(
-    'input[name="panelTheme"]:checked',
-  );
-  const value = checked?.value ?? "matched";
-  if (
-    value === "matched" ||
-    value === "mist" ||
-    value === "integrated" ||
-    value === "warm" ||
-    value === "sage" ||
-    value === "cloud"
-  ) {
-    return value;
-  }
-  return "matched";
-}
-
-function setSelectedTheme(theme: PanelTheme): void {
-  const radio = document.querySelector<HTMLInputElement>(
-    `input[name="panelTheme"][value="${theme}"]`,
-  );
-  if (radio) {
-    radio.checked = true;
   }
 }
 
@@ -347,31 +324,6 @@ function previewStageSize(): { width: number; height: number } {
 function updateRemoteEndpointVisibility(): void {
   const remoteGroup = byId<HTMLDivElement>("remoteEndpointGroup");
   remoteGroup.hidden = !uiState.enabledContentTypes.has("remote");
-}
-
-function loadApiAccountInputs(): void {
-  const api = DEFAULT_PREFERENCES.apiAccounts;
-  byId<HTMLInputElement>("weatherLocation").value = api.weatherLocation;
-  byId<HTMLInputElement>("openWeatherApiKey").value = api.openWeatherApiKey;
-  byId<HTMLInputElement>("newsApiKey").value = api.newsApiKey;
-  byId<HTMLInputElement>("newsCountryCode").value = api.newsCountryCode;
-  byId<HTMLInputElement>("apiNinjasApiKey").value = api.apiNinjasApiKey;
-  byId<HTMLInputElement>("nasaApiKey").value = api.nasaApiKey;
-  byId<HTMLInputElement>("marketAssetId").value = api.marketAssetId;
-  byId<HTMLInputElement>("marketCurrency").value = api.marketCurrency;
-}
-
-function readApiAccountInputs(): typeof DEFAULT_PREFERENCES.apiAccounts {
-  return {
-    weatherLocation: byId<HTMLInputElement>("weatherLocation").value.trim(),
-    openWeatherApiKey: byId<HTMLInputElement>("openWeatherApiKey").value.trim(),
-    newsApiKey: byId<HTMLInputElement>("newsApiKey").value.trim(),
-    newsCountryCode: byId<HTMLInputElement>("newsCountryCode").value.trim().toLowerCase() || "us",
-    apiNinjasApiKey: byId<HTMLInputElement>("apiNinjasApiKey").value.trim(),
-    nasaApiKey: byId<HTMLInputElement>("nasaApiKey").value.trim() || "DEMO_KEY",
-    marketAssetId: byId<HTMLInputElement>("marketAssetId").value.trim().toLowerCase() || "bitcoin",
-    marketCurrency: byId<HTMLInputElement>("marketCurrency").value.trim().toLowerCase() || "usd",
-  };
 }
 
 function renderSizePreview(): void {
@@ -450,6 +402,45 @@ function setWhitespacePaddingPercent(nextPercent: number): void {
   renderSizePreview();
 }
 
+async function broadcastPreferencesChanged(): Promise<void> {
+  if (typeof chrome === "undefined" || !chrome.tabs?.query) {
+    return;
+  }
+  try {
+    const tabs = await chrome.tabs.query({});
+    for (const tab of tabs) {
+      if (typeof tab.id === "number") {
+        chrome.tabs.sendMessage(tab.id, {
+          type: "MYSPACE_ASSIST_PREFERENCES_CHANGED",
+        }).catch(() => undefined);
+      }
+    }
+  } catch {
+    // ignore
+  }
+}
+
+async function persistImmediate(
+  partial: Partial<UserPreferences>,
+  statusMessage = "Saved",
+): Promise<void> {
+  try {
+    await saveUserPreferences(partial);
+    setStatus(statusMessage, 1600);
+    await broadcastPreferencesChanged();
+  } catch {
+    setStatus("Could not save settings. Please try again.", 5000);
+  }
+}
+
+function persistGeometryImmediate(): void {
+  ensurePercentConstraints();
+  void persistImmediate({
+    panelOccupancyPercent: Math.round(uiState.panelUsagePercent),
+    whitespacePaddingPercent: Math.round(uiState.whitespacePaddingPercent),
+  });
+}
+
 /**
  * Follows one pointer drag on a preview handle. Capturing the pointer keeps the release
  * delivered even when it happens outside the small popup, so a drag can never stay "stuck"
@@ -459,6 +450,7 @@ function trackDrag(
   handle: HTMLElement,
   downEvent: PointerEvent,
   onMove: (moveEvent: PointerEvent) => void,
+  onComplete?: () => void,
 ): void {
   try {
     handle.setPointerCapture(downEvent.pointerId);
@@ -466,11 +458,15 @@ function trackDrag(
     // Synthetic events have no capturable pointer; window listeners still cover them.
   }
 
+  let finished = false;
   const onEnd = () => {
+    if (finished) return;
+    finished = true;
     window.removeEventListener("pointermove", onMove);
     window.removeEventListener("pointerup", onEnd);
     window.removeEventListener("pointercancel", onEnd);
     handle.removeEventListener("lostpointercapture", onEnd);
+    onComplete?.();
   };
 
   window.addEventListener("pointermove", onMove);
@@ -500,7 +496,7 @@ function attachPanelCornerDragHandle(): void {
       setPanelUsagePercent(startPercent + deltaPercent);
     };
 
-    trackDrag(handle, event, onPointerMove);
+    trackDrag(handle, event, onPointerMove, persistGeometryImmediate);
   });
 
   handle.setAttribute("role", "slider");
@@ -527,6 +523,7 @@ function attachPanelCornerDragHandle(): void {
           ? PANEL_USE_MAX_PERCENT
           : uiState.panelUsagePercent + (isIncrease ? step : -step);
     setPanelUsagePercent(nextPercent);
+    persistGeometryImmediate();
   });
 }
 
@@ -557,7 +554,7 @@ function attachWhitespaceCornerDragHandle(): void {
       setWhitespacePaddingPercent((1 - nextScale) * 50);
     };
 
-    trackDrag(handle, event, onPointerMove);
+    trackDrag(handle, event, onPointerMove, persistGeometryImmediate);
   });
 
   handle.setAttribute("role", "slider");
@@ -584,15 +581,15 @@ function attachWhitespaceCornerDragHandle(): void {
           ? PANEL_PADDING_MIN_PERCENT
           : uiState.whitespacePaddingPercent + (isIncrease ? -step / 2 : step / 2);
     setWhitespacePaddingPercent(nextPadding);
+    persistGeometryImmediate();
   });
 }
 
 function applyBoxCountSelection(): void {
-  const buttons = document.querySelectorAll<HTMLButtonElement>("[data-box-count]");
-  buttons.forEach((button) => {
-    const count = Number(button.dataset.boxCount);
-    setActiveButton(button, count === uiState.maxAssistBoxes);
-  });
+  const input = document.getElementById("maxAssistBoxes") as HTMLInputElement | null;
+  if (input && document.activeElement !== input) {
+    input.value = String(uiState.maxAssistBoxes);
+  }
 }
 
 function applyContentTypeSelection(): void {
@@ -612,114 +609,25 @@ function applySidePreferenceSelection(): void {
   });
 }
 
-async function refreshCurrentSitePresetStatus(): Promise<void> {
-  const summary = byId<HTMLDivElement>("currentSiteSummary");
-  const status = byId<HTMLDivElement>("currentSitePresetStatus");
-  const saveButton = byId<HTMLButtonElement>("saveCurrentSitePreset");
-  const clearButton = byId<HTMLButtonElement>("clearCurrentSitePreset");
-  const enabledToggle = byId<HTMLInputElement>("preferDomainPlacementPresets");
-
-  if (!activeTabContext.hostname) {
-    summary.textContent = "Open the popup on a normal web page to manage a site preset.";
-    status.textContent = "No active page detected.";
-    saveButton.disabled = true;
-    clearButton.disabled = true;
-    enabledToggle.disabled = true;
-    return;
-  }
-
-  enabledToggle.disabled = false;
-  summary.textContent = `${activeTabContext.hostname}${activeTabContext.pathname}`;
-
-  const prefs = await getUserPreferences();
-  enabledToggle.checked = prefs.preferDomainPlacementPresets;
-
-  const match = resolveDomainPlacementPreset(
-    prefs,
-    activeTabContext.hostname,
-    activeTabContext.pathname,
-  );
-
-  if (match.source === "user") {
-    status.textContent = "Using your saved placement preset for this page path.";
-  } else if (match.source === "system") {
-    status.textContent = "Using a built-in domain preset. Save to override it for this page path.";
-  } else if (prefs.preferDomainPlacementPresets) {
-    status.textContent = "No saved preset for this page. Detection will run normally.";
-  } else {
-    status.textContent = "Domain presets are disabled. Detection will run normally.";
-  }
-
-  saveButton.disabled = !prefs.preferDomainPlacementPresets || activeTabContext.tabId === null;
-  clearButton.disabled = activeTabContext.tabId === null || match.source !== "user";
-}
-
-async function saveCurrentSitePresetFromTab(): Promise<void> {
-  if (
-    typeof chrome === "undefined" ||
-    !chrome.tabs?.sendMessage ||
-    activeTabContext.tabId === null ||
-    !activeTabContext.hostname
-  ) {
-    setStatus("Active page is not available.");
-    return;
-  }
-
-  const response = await chrome.tabs.sendMessage(activeTabContext.tabId, {
-    type: "MYSPACE_ASSIST_CAPTURE_CURRENT_PLACEMENT",
-  }).catch(() => null);
-
-  const preset = response?.preset;
-  if (!preset) {
-    setStatus("No safe visible panel to save yet.");
-    return;
-  }
-
-  const prefs = await getUserPreferences();
-  await saveUserPreferences({
-    domainPlacementPresets: upsertDomainPreset(prefs.domainPlacementPresets, preset),
-  });
-
-  setStatus("Saved site preset.");
-  await refreshCurrentSitePresetStatus();
-
-  void chrome.tabs.sendMessage(activeTabContext.tabId, {
-    type: "MYSPACE_ASSIST_TAB_ACTIVATED",
-  }).catch(() => undefined);
-}
-
-async function clearCurrentSitePresetOverride(): Promise<void> {
-  if (!activeTabContext.hostname) {
-    return;
-  }
-
-  const prefs = await getUserPreferences();
-  await saveUserPreferences({
-    domainPlacementPresets: removeDomainPreset(
-      prefs.domainPlacementPresets,
-      activeTabContext.hostname,
-      activeTabContext.pathname,
-    ),
-  });
-
-  setStatus("Cleared site preset.");
-  await refreshCurrentSitePresetStatus();
-
-  if (typeof chrome !== "undefined" && chrome.tabs?.sendMessage && activeTabContext.tabId !== null) {
-    void chrome.tabs.sendMessage(activeTabContext.tabId, {
-      type: "MYSPACE_ASSIST_TAB_ACTIVATED",
-    }).catch(() => undefined);
-  }
-}
-
-function setupBoxCountTiles(): void {
-  const buttons = document.querySelectorAll<HTMLButtonElement>("[data-box-count]");
-  buttons.forEach((button) => {
-    button.addEventListener("click", () => {
-      const count = Number(button.dataset.boxCount);
-      uiState.maxAssistBoxes = clampBoxCount(count);
-      applyBoxCountSelection();
-    });
+function setupBoxCountInput(): void {
+  const input = byId<HTMLInputElement>("maxAssistBoxes");
+  const commit = (raw: string) => {
+    const parsed = Number(raw);
+    if (!Number.isFinite(parsed)) {
+      input.value = String(uiState.maxAssistBoxes);
+      return;
+    }
+    uiState.maxAssistBoxes = clampBoxCount(parsed);
+    input.value = String(uiState.maxAssistBoxes);
+    void persistImmediate({ maxAssistBoxes: uiState.maxAssistBoxes });
+  };
+  input.addEventListener("change", () => commit(input.value));
+  input.addEventListener("input", () => {
+    const parsed = Number(input.value);
+    if (Number.isFinite(parsed) && parsed >= 1 && parsed <= MAX_ASSIST_BOXES) {
+      uiState.maxAssistBoxes = clampBoxCount(parsed);
+      void persistImmediate({ maxAssistBoxes: uiState.maxAssistBoxes });
+    }
   });
 }
 
@@ -742,6 +650,14 @@ function setupContentTypeTiles(): void {
       }
 
       applyContentTypeSelection();
+      const contentTypes = CONTENT_ORDER.filter((entry) =>
+        uiState.enabledContentTypes.has(entry),
+      );
+      void persistImmediate({
+        enabledContentTypes: contentTypes,
+        fallbackMode: derivedFallbackMode(),
+        contentSource: derivedContentSource(),
+      });
     });
   });
 }
@@ -756,43 +672,25 @@ function setupSidePreferenceTiles(): void {
       }
       uiState.panelSidePreference = side;
       applySidePreferenceSelection();
+      void persistImmediate({ panelSidePreference: side });
     });
   });
 }
 
-function closeConfigSurface(): void {
-  // In a popup window.close() works; in a side panel it's a no-op.
-  // Scroll to top so the user sees the saved status message.
-  try {
-    window.close();
-  } catch {
-    // ignore — side panel or full-page tab
-  }
-  window.scrollTo({ top: 0, behavior: "smooth" });
-}
-
-async function loadOptions(): Promise<void> {
-  const prefs = await getUserPreferences();
-
+function applyPreferencesToUi(prefs: UserPreferences, initialLoad: boolean): void {
+  lastOptionsSnapshot = prefs;
   byId<HTMLInputElement>("enabled").checked = prefs.enabled;
-  sitePreferences.load(prefs, activeTabContext.hostname);
-  byId<HTMLInputElement>("heroCompanionPlacementEnabled").checked =
-    prefs.heroCompanionPlacementEnabled;
-  byId<HTMLInputElement>("preferDomainPlacementPresets").checked =
-    prefs.preferDomainPlacementPresets;
+  if (initialLoad) {
+    sitePreferences.load(prefs, activeTabContext.hostname);
+  } else {
+    sitePreferences.syncExternalPreferences(prefs);
+  }
   byId<HTMLInputElement>("providerRecommendationsEnabled").checked =
     prefs.providerRecommendationsEnabled;
-  byId<HTMLInputElement>("remoteEndpoint").value = prefs.remoteEndpoint;
-  byId<HTMLInputElement>("debugShowAllWhitespace").checked =
-    prefs.debugShowAllWhitespace;
-  byId<HTMLInputElement>("weatherLocation").value = prefs.apiAccounts.weatherLocation;
-  byId<HTMLInputElement>("openWeatherApiKey").value = prefs.apiAccounts.openWeatherApiKey;
-  byId<HTMLInputElement>("newsApiKey").value = prefs.apiAccounts.newsApiKey;
-  byId<HTMLInputElement>("newsCountryCode").value = prefs.apiAccounts.newsCountryCode;
-  byId<HTMLInputElement>("apiNinjasApiKey").value = prefs.apiAccounts.apiNinjasApiKey;
-  byId<HTMLInputElement>("nasaApiKey").value = prefs.apiAccounts.nasaApiKey;
-  byId<HTMLInputElement>("marketAssetId").value = prefs.apiAccounts.marketAssetId;
-  byId<HTMLInputElement>("marketCurrency").value = prefs.apiAccounts.marketCurrency;
+  const remoteInput = byId<HTMLInputElement>("remoteEndpoint");
+  if (document.activeElement !== remoteInput) {
+    remoteInput.value = prefs.remoteEndpoint;
+  }
 
   uiState.panelUsagePercent = clamp(
     Math.round(prefs.panelOccupancyPercent),
@@ -813,161 +711,100 @@ async function loadOptions(): Promise<void> {
   );
   uiState.panelSidePreference = prefs.panelSidePreference;
 
-  setSelectedTheme(prefs.panelTheme);
-
   renderSizePreview();
   applyBoxCountSelection();
   applyContentTypeSelection();
   applySidePreferenceSelection();
-  await refreshCurrentSitePresetStatus();
 }
 
-async function saveOptions(): Promise<void> {
-  const enabled = byId<HTMLInputElement>("enabled").checked;
-
-  ensurePercentConstraints();
-
-  if (!sitePreferences.validate()) return;
-
-  const contentTypes = CONTENT_ORDER.filter((type) =>
-    uiState.enabledContentTypes.has(type),
-  );
-
-  const remoteEndpointInput = byId<HTMLInputElement>("remoteEndpoint");
-  const remoteEndpointInputValue = remoteEndpointInput.value.trim();
-  // The endpoint field is hidden unless the Remote tile is on; a stale value there must not
-  // silently block saving everything else.
-  const remoteEnabled = uiState.enabledContentTypes.has("remote");
-  if (remoteEnabled && !isValidRemoteEndpoint(remoteEndpointInputValue)) {
-    remoteEndpointInput.setCustomValidity("Use a blank or HTTPS remote endpoint.");
-    remoteEndpointInput.reportValidity();
-    setStatus("Remote endpoint must use HTTPS");
-    return;
-  }
-  remoteEndpointInput.setCustomValidity("");
-  const remoteEndpoint = isValidRemoteEndpoint(remoteEndpointInputValue)
-    ? remoteEndpointInputValue
-    : "";
-
-  await saveUserPreferences({
-    enabled,
-    preferDomainPlacementPresets: byId<HTMLInputElement>("preferDomainPlacementPresets").checked,
-    panelOccupancyPercent: Math.round(uiState.panelUsagePercent),
-    whitespacePaddingPercent: Math.round(uiState.whitespacePaddingPercent),
-    maxAssistBoxes: uiState.maxAssistBoxes,
-    panelSidePreference: uiState.panelSidePreference,
-    enabledContentTypes: contentTypes,
-    domainSettings: sitePreferences.getDomainSettings(),
-    googleSearchAiOverviewSide: sitePreferences.getAiOverviewSide(),
-    ...sitePreferences.getGoogleLayoutPreferences(),
-    fallbackMode: derivedFallbackMode(),
-    contentSource: derivedContentSource(),
-    remoteEndpoint,
-    apiAccounts: readApiAccountInputs(),
-    panelTheme: selectedTheme(),
-    providerRecommendationsEnabled: byId<HTMLInputElement>(
-      "providerRecommendationsEnabled",
-    ).checked,
-    debugShowAllWhitespace: byId<HTMLInputElement>("debugShowAllWhitespace").checked,
-    heroCompanionPlacementEnabled: byId<HTMLInputElement>("heroCompanionPlacementEnabled").checked,
-  });
-
-  setStatus("Saved");
-  await broadcastPreferencesChanged();
-  closeConfigSurface();
-}
-
-async function broadcastPreferencesChanged(): Promise<void> {
-  if (typeof chrome === "undefined" || !chrome.tabs?.query) {
-    return;
-  }
-  try {
-    const tabs = await chrome.tabs.query({});
-    for (const tab of tabs) {
-      if (typeof tab.id === "number") {
-        chrome.tabs.sendMessage(tab.id, {
-          type: "MYSPACE_ASSIST_PREFERENCES_CHANGED",
-        }).catch(() => undefined);
-      }
-    }
-  } catch {
-    // ignore
-  }
+async function loadOptions(): Promise<void> {
+  const prefs = await getUserPreferences();
+  applyPreferencesToUi(prefs, true);
 }
 
 async function saveEnabledImmediately(): Promise<void> {
   const enabled = byId<HTMLInputElement>("enabled").checked;
-  await saveUserPreferences({ enabled });
-  setStatus(enabled ? "Extension enabled" : "Extension disabled", 1600);
-  void broadcastPreferencesChanged();
-}
-
-async function saveDomainPresetPreferenceImmediately(): Promise<void> {
-  const preferDomainPlacementPresets = byId<HTMLInputElement>(
-    "preferDomainPlacementPresets",
-  ).checked;
-  await saveUserPreferences({
-    preferDomainPlacementPresets,
-  });
-  setStatus(
-    preferDomainPlacementPresets ? "Domain presets enabled" : "Domain presets disabled",
-    1600,
+  await persistImmediate(
+    { enabled },
+    enabled ? "Extension enabled" : "Extension disabled",
   );
-  await refreshCurrentSitePresetStatus();
-
-  if (typeof chrome !== "undefined" && chrome.tabs?.sendMessage && activeTabContext.tabId !== null) {
-    void chrome.tabs.sendMessage(activeTabContext.tabId, {
-      type: "MYSPACE_ASSIST_TAB_ACTIVATED",
-    }).catch(() => undefined);
-  }
 }
-
 
 function bootstrap(): void {
-  sitePreferences = new SitePreferencesController((message) => setStatus(message, 5000));
-  loadApiAccountInputs();
+  sitePreferences = new SitePreferencesController(
+    (message) => setStatus(message, 5000),
+    (visible) => {
+      if (visible) renderSizePreview();
+    },
+  );
 
   attachPanelCornerDragHandle();
   attachWhitespaceCornerDragHandle();
 
-  setupBoxCountTiles();
+  setupBoxCountInput();
   setupContentTypeTiles();
   setupSidePreferenceTiles();
 
-  byId<HTMLInputElement>("remoteEndpoint").addEventListener("input", (event) => {
-    const input = event.currentTarget as HTMLInputElement;
-    input.setCustomValidity(
-      isValidRemoteEndpoint(input.value) ? "" : "Use a blank or HTTPS remote endpoint.",
-    );
-  });
+  const remoteInput = byId<HTMLInputElement>("remoteEndpoint");
+  const handleRemoteEndpoint = () => {
+    const trimmed = remoteInput.value.trim();
+    if (!isValidRemoteEndpoint(trimmed)) {
+      remoteInput.setCustomValidity("Use a blank or HTTPS remote endpoint.");
+      if (uiState.enabledContentTypes.has("remote")) {
+        setStatus("Remote endpoint must use HTTPS");
+      }
+      return;
+    }
+    remoteInput.setCustomValidity("");
+    if (trimmed !== lastOptionsSnapshot.remoteEndpoint) {
+      lastOptionsSnapshot = { ...lastOptionsSnapshot, remoteEndpoint: trimmed };
+      void persistImmediate({ remoteEndpoint: trimmed });
+    }
+  };
+  remoteInput.addEventListener("input", handleRemoteEndpoint);
+  remoteInput.addEventListener("change", handleRemoteEndpoint);
 
   byId<HTMLInputElement>("enabled").addEventListener("change", () => {
     void saveEnabledImmediately();
   });
 
-  byId<HTMLInputElement>("preferDomainPlacementPresets").addEventListener("change", () => {
-    void saveDomainPresetPreferenceImmediately();
-  });
-
-  byId<HTMLButtonElement>("saveCurrentSitePreset").addEventListener("click", () => {
-    void saveCurrentSitePresetFromTab();
-  });
-
-  byId<HTMLButtonElement>("clearCurrentSitePreset").addEventListener("click", () => {
-    void clearCurrentSitePresetOverride();
-  });
-
-  byId<HTMLButtonElement>("saveButton").addEventListener("click", () => {
-    void saveOptions().catch(() => setStatus("Could not save settings. Please try again.", 5000));
-  });
-
-  byId<HTMLButtonElement>("closeButtonFooter").addEventListener("click", () => {
-    closeConfigSurface();
+  byId<HTMLInputElement>("providerRecommendationsEnabled").addEventListener("change", (event) => {
+    const checked = (event.currentTarget as HTMLInputElement).checked;
+    void persistImmediate({ providerRecommendationsEnabled: checked });
   });
 
   window.addEventListener("resize", () => {
     renderSizePreview();
   });
+
+  if (typeof chrome !== "undefined" && chrome.storage?.onChanged) {
+    chrome.storage.onChanged.addListener((changes, areaName) => {
+      if (areaName !== "sync" || !changes[STORAGE_KEYS.USER_PREFERENCES]) {
+        return;
+      }
+      void getUserPreferences().then((prefs) => {
+        applyPreferencesToUi(prefs, false);
+      });
+    });
+  }
+
+  if (typeof chrome !== "undefined" && chrome.tabs) {
+    chrome.tabs.onActivated?.addListener(() => {
+      void loadActiveTabContext().then(() => {
+        void renderAdapterSafetyStatus();
+        sitePreferences.selectActiveDomain(activeTabContext.hostname, true);
+      });
+    });
+    chrome.tabs.onUpdated?.addListener((tabId, changeInfo) => {
+      if (tabId === activeTabContext.tabId && (changeInfo.url || changeInfo.status === "complete")) {
+        const force = Boolean(changeInfo.url);
+        void loadActiveTabContext().then(() => {
+          void renderAdapterSafetyStatus();
+          sitePreferences.selectActiveDomain(activeTabContext.hostname, force);
+        });
+      }
+    });
+  }
 
   // 1. Load preferences and populate all UI controls immediately (takes <5ms)
   void loadOptions().catch(() => setStatus("Could not load settings. Please reopen configuration.", 5000));
@@ -976,7 +813,6 @@ function bootstrap(): void {
   void loadActiveTabContext().then(() => {
     void renderAdapterSafetyStatus();
     sitePreferences.selectActiveDomain(activeTabContext.hostname);
-    return refreshCurrentSitePresetStatus();
   });
 }
 

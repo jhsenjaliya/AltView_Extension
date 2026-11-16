@@ -569,6 +569,41 @@ describe("ContentRuntime multi-section placement lifecycle", () => {
 
     runtime.destroy();
   });
+
+  it("automatically saves a domain placement preset when a box is moved manually", async () => {
+    const sendMessage = vi.fn();
+    installChrome(sendMessage);
+    const { ContentRuntime } = await import("../../src/content/index");
+    const runtime = new ContentRuntime() as unknown as RuntimeContract & {
+      handleManualMove(panelId: string, panelX: number, panelY: number): void;
+    };
+    runtime.prefs = { ...DEFAULT_PREFERENCES, domainPlacementPresets: [] };
+    runtime.stablePlacements = [
+      {
+        id: "primary",
+        mode: "panel",
+        panelX: 1000,
+        panelY: 100,
+        panelWidth: 320,
+        panelHeight: 400,
+      },
+    ];
+
+    runtime.handleManualMove("primary", 720, 180);
+
+    await vi.waitFor(() => {
+      expect(chrome.storage.sync.set).toHaveBeenCalledTimes(1);
+    });
+    expect(runtime.prefs.domainPlacementPresets).toHaveLength(1);
+    expect(runtime.prefs.domainPlacementPresets[0]).toMatchObject({
+      hostnamePattern: "localhost",
+      panelXPercent: 50,
+      panelYPercent: 20,
+      enabled: true,
+    });
+
+    runtime.destroy();
+  });
 });
 
 

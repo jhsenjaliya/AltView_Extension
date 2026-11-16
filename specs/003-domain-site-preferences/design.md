@@ -1,5 +1,7 @@
 # Per-domain site preferences
 
+> **Product updates:** See [Product Scope & Principles](../../docs/product-principles.md) for current UI terminology (`Show my content`, `My content sources`), empty site-selector state on unlisted domains, conditional `Placement Engine` visibility, instant auto-save without Save/Close buttons, and automatic manual-placement memory.
+
 Approved design: the Inline descriptions variant in the conversation. This replaces
 the separate Site Views exclusion and Content Boxes allow/block configuration blocks.
 

@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { SitePreferencesController } from "../../src/settings/site-preferences";
 import { DEFAULT_PREFERENCES } from "../../src/shared/constants";
 
@@ -10,21 +10,28 @@ describe("Google layout configuration", () => {
     document.body.innerHTML = new DOMParser().parseFromString(html, "text/html").body.innerHTML;
     const controller = new SitePreferencesController(() => {});
     controller.load(DEFAULT_PREFERENCES, "google.com");
-    const side = document.getElementById("googleSearchAiOverviewSide") as HTMLSelectElement;
-    expect(side.value).toBe("left");
-    expect(side.disabled).toBe(false);
-    side.value = "right";
-    side.dispatchEvent(new Event("change"));
-    // A catalog refresh must not discard the unsaved layout choice.
+    const side = document.getElementById("googleSearchAiOverviewSide") as HTMLElement;
+    const leftBtn = side.querySelector('[data-ai-side="left"]') as HTMLButtonElement;
+    const rightBtn = side.querySelector('[data-ai-side="right"]') as HTMLButtonElement;
+    expect(side.dataset.value).toBe("left");
+    expect(leftBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(rightBtn.disabled).toBe(false);
+
+    rightBtn.click();
+    // A catalog refresh must not discard the layout choice.
     await Promise.resolve();
     await Promise.resolve();
-    expect(side.value).toBe("right");
+    expect(side.dataset.value).toBe("right");
+    expect(rightBtn.getAttribute("aria-pressed")).toBe("true");
     expect(controller.getAiOverviewSide()).toBe("right");
 
     const toggle = document.getElementById("siteAlternateViewEnabled") as HTMLInputElement;
+    expect(toggle.checked).toBe(true);
     toggle.checked = false;
     toggle.dispatchEvent(new Event("change"));
-    expect(side.disabled).toBe(true);
+    expect(leftBtn.disabled).toBe(true);
+    expect(rightBtn.disabled).toBe(true);
+
     const input = document.getElementById("newSiteDomain") as HTMLInputElement;
     input.value = "youtube.com";
     document.getElementById("confirmAddSite")!.click();
@@ -33,22 +40,48 @@ describe("Google layout configuration", () => {
     selector.value = "google.com";
     selector.dispatchEvent(new Event("change"));
     expect(document.getElementById("googleSearchLayout")!.hidden).toBe(false);
-    expect(side.value).toBe("right");
+    expect(side.dataset.value).toBe("right");
     expect(controller.getDomainSettings()["google.com"].alternateViewEnabled).toBe(false);
   });
 
-  it("persists googleSearchAiOverviewSide immediately to user preferences on change", async () => {
+  it("persists googleSearchAiOverviewSide immediately to user preferences on toggle click", async () => {
     const html = readFileSync(resolve(process.cwd(), "config.html"), "utf8");
     document.body.innerHTML = new DOMParser().parseFromString(html, "text/html").body.innerHTML;
     let lastStatus = "";
     const controller = new SitePreferencesController((msg) => { lastStatus = msg; });
     controller.load(DEFAULT_PREFERENCES, "google.com");
-    const side = document.getElementById("googleSearchAiOverviewSide") as HTMLSelectElement;
-    side.value = "right";
-    side.dispatchEvent(new Event("change"));
+    const rightBtn = document.querySelector('#googleSearchAiOverviewSide [data-ai-side="right"]') as HTMLButtonElement;
+    rightBtn.click();
     await Promise.resolve();
     expect(controller.getAiOverviewSide()).toBe("right");
     expect(lastStatus).toContain("AI Overview on right");
+  });
+
+  it("leaves the site selector empty for unlisted sites and reveals Placement Engine only when Show my content is on", () => {
+    const html = readFileSync(resolve(process.cwd(), "config.html"), "utf8");
+    document.body.innerHTML = new DOMParser().parseFromString(html, "text/html").body.innerHTML;
+    const visibilitySpy = vi.fn();
+    const controller = new SitePreferencesController(() => {}, visibilitySpy);
+    controller.load(DEFAULT_PREFERENCES, "unlisted.example.com");
+
+    const selector = document.getElementById("siteDomain") as HTMLSelectElement;
+    expect(selector.value).toBe("");
+    expect(Array.from(selector.options).map((o) => o.value)).not.toContain("unlisted.example.com");
+    expect((document.getElementById("siteAlternateViewEnabled") as HTMLInputElement).disabled).toBe(true);
+    expect((document.getElementById("siteContentBoxesEnabled") as HTMLInputElement).disabled).toBe(true);
+    expect(document.getElementById("placementEngineSection")!.hidden).toBe(true);
+
+    // Selecting google.com keeps Placement Engine hidden until Show my content is turned on.
+    selector.value = "google.com";
+    selector.dispatchEvent(new Event("change"));
+    expect((document.getElementById("siteAlternateViewEnabled") as HTMLInputElement).checked).toBe(true);
+    expect(document.getElementById("placementEngineSection")!.hidden).toBe(true);
+
+    const showContent = document.getElementById("siteContentBoxesEnabled") as HTMLInputElement;
+    showContent.checked = true;
+    showContent.dispatchEvent(new Event("change"));
+    expect(document.getElementById("placementEngineSection")!.hidden).toBe(false);
+    expect(visibilitySpy).toHaveBeenLastCalledWith(true);
   });
 });
 

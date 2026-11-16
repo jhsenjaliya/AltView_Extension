@@ -136,14 +136,15 @@ test.beforeEach(async ({ context, extensionId }) => {
 
 test("defaults AI to the left and switches sides from configuration without rewriting results", async ({ page, context, extensionId }) => {
   const settings = await context.newPage();
-  await settings.addInitScript(() => { window.close = () => {}; });
   await settings.goto(`chrome-extension://${extensionId}/config.html`);
   await settings.evaluate(async () => {
     await chrome.storage.sync.set({ myspace_user_preferences: {} });
   });
   await settings.reload();
-  const side = settings.getByLabel("Google Search AI Overview", { exact: true });
-  await expect(side).toHaveValue("left");
+  await settings.locator("#siteDomain").selectOption("google.com");
+  const leftToggle = settings.locator('#googleSearchAiOverviewSide [data-ai-side="left"]');
+  const rightToggle = settings.locator('#googleSearchAiOverviewSide [data-ai-side="right"]');
+  await expect(leftToggle).toHaveAttribute("aria-pressed", "true");
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(`${FIXTURE_ROOT}/google-search-solar-panels.html`);
   const ai = page.locator("#rhs #Odp5De");
@@ -163,15 +164,15 @@ test("defaults AI to the left and switches sides from configuration without rewr
     expect(resultsBox.x + resultsBox.width).toBeLessThanOrEqual(width);
   }
   await page.screenshot({ path: path.resolve(process.cwd(), "test-results/google-ai-left.png"), fullPage: true });
-  await side.selectOption("right");
-  await settings.locator("#saveButton").click();
+  await rightToggle.click();
   await expect.poll(async () => (await ai.boundingBox())!.x > (await results.boundingBox())!.x).toBe(true);
   expect(await page.evaluate(() =>
     (window as any).__nativeResult === document.querySelector("#rso .g") &&
     (window as any).__resultMarkup === document.getElementById("rso")!.innerHTML,
   )).toBe(true);
   await settings.reload();
-  await expect(settings.getByLabel("Google Search AI Overview", { exact: true })).toHaveValue("right");
+  await settings.locator("#siteDomain").selectOption("google.com");
+  await expect(settings.locator('#googleSearchAiOverviewSide [data-ai-side="right"]')).toHaveAttribute("aria-pressed", "true");
   await settings.close();
 });
 

@@ -18,12 +18,19 @@ test("declares a side panel instead of a popup in the manifest", async ({ contex
   expect(result.sidePanelPath).toBe("config.html");
 });
 
-test("opens config.html as an extension page without layout overflow", async ({ context, extensionId }) => {
+test("opens config.html as an extension page without layout overflow or removed sections", async ({ context, extensionId }) => {
   const extensionPage = await context.newPage();
   for (const width of [360, 400, 540]) {
     await extensionPage.setViewportSize({ width, height: 720 });
     await extensionPage.goto(`chrome-extension://${extensionId}/config.html`);
-    await expect(extensionPage.locator("#saveButton")).toBeVisible();
+    await expect(extensionPage.locator("#enabled")).toBeAttached();
+    await expect(extensionPage.locator("#siteDomain")).toBeVisible();
+    await expect(extensionPage.getByRole("heading", { name: "My content sources" })).toBeVisible();
+    await expect(extensionPage.locator("#saveButton")).toHaveCount(0);
+    await expect(extensionPage.locator("#closeButtonFooter")).toHaveCount(0);
+    await expect(extensionPage.locator("#weatherLocation")).toHaveCount(0);
+    await expect(extensionPage.locator('input[name="panelTheme"]')).toHaveCount(0);
+    await expect(extensionPage.locator("#debugShowAllWhitespace")).toHaveCount(0);
     const dimensions = await extensionPage.evaluate(() => ({
       scrollWidth: document.documentElement.scrollWidth,
       clientWidth: document.documentElement.clientWidth,
@@ -32,11 +39,14 @@ test("opens config.html as an extension page without layout overflow", async ({ 
   }
 });
 
-test("supports keyboard-only config handles and reduced motion", async ({ context, extensionId }) => {
+test("supports keyboard-only config handles, numeric box limit and reduced motion", async ({ context, extensionId }) => {
   const extensionPage = await context.newPage();
   await extensionPage.emulateMedia({ reducedMotion: "reduce" });
   await extensionPage.setViewportSize({ width: 400, height: 720 });
   await extensionPage.goto(`chrome-extension://${extensionId}/config.html`);
+  await extensionPage.locator("#siteDomain").selectOption("google.com");
+  await extensionPage.getByRole("switch", { name: "Show my content", exact: true }).check();
+  await expect(extensionPage.locator("#placementEngineSection")).toBeVisible();
 
   const panelHandle = extensionPage.locator("#panelCornerHandle");
   await panelHandle.focus();
@@ -55,6 +65,17 @@ test("supports keyboard-only config handles and reduced motion", async ({ contex
   await expect(whitespaceHandle).toHaveAttribute("aria-valuenow", "60");
   await whitespaceHandle.press("End");
   await expect(whitespaceHandle).toHaveAttribute("aria-valuenow", "100");
+
+  const maxBoxes = extensionPage.locator("#maxAssistBoxes");
+  await maxBoxes.fill("3");
+  await maxBoxes.dispatchEvent("change");
+  await expect.poll(async () =>
+    extensionPage.evaluate(async () =>
+      (await chrome.storage.sync.get("myspace_user_preferences")).myspace_user_preferences as {
+        maxAssistBoxes?: number;
+        panelOccupancyPercent?: number;
+      }),
+  ).toMatchObject({ maxAssistBoxes: 3, panelOccupancyPercent: 88 });
 
   const transitionDuration = await extensionPage.locator(".switch-track").evaluate(
     (element) => getComputedStyle(element).transitionDuration,
@@ -126,6 +147,9 @@ test("resizes the preview with the mouse and ends the drag on release", async ({
   const extensionPage = await context.newPage();
   await extensionPage.setViewportSize({ width: 400, height: 600 });
   await extensionPage.goto(`chrome-extension://${extensionId}/config.html`);
+  await extensionPage.locator("#siteDomain").selectOption("google.com");
+  await extensionPage.getByRole("switch", { name: "Show my content", exact: true }).check();
+
   const occupancy = extensionPage.locator("#panelOccupancyPercent");
   await expect(occupancy).toHaveValue("50");
 
@@ -146,21 +170,27 @@ test("resizes the preview with the mouse and ends the drag on release", async ({
   // Moving after release must not keep resizing.
   await extensionPage.mouse.move(x + 120, y + 90, { steps: 4 });
   await expect(occupancy).toHaveValue(String(afterDrag));
+
+  await expect.poll(async () =>
+    extensionPage.evaluate(async () =>
+      ((await chrome.storage.sync.get("myspace_user_preferences")).myspace_user_preferences as {
+        panelOccupancyPercent?: number;
+      })?.panelOccupancyPercent),
+  ).toBe(afterDrag);
 });
 
-test("saves settings while a stale endpoint sits in the hidden remote field", async ({ context, extensionId }) => {
+test("auto-saves settings while a stale endpoint sits in the hidden remote field", async ({ context, extensionId }) => {
   const extensionPage = await context.newPage();
-  await extensionPage.addInitScript(() => { window.close = () => {}; });
   await extensionPage.setViewportSize({ width: 400, height: 600 });
   await extensionPage.goto(`chrome-extension://${extensionId}/config.html`);
+  await extensionPage.locator("#siteDomain").selectOption("google.com");
+  await extensionPage.getByRole("switch", { name: "Show my content", exact: true }).check();
   await expect(extensionPage.locator("#remoteEndpointGroup")).toBeHidden();
   await extensionPage.locator("#remoteEndpoint").evaluate((input) => {
     (input as HTMLInputElement).value = "http://insecure.example/cards";
   });
   await extensionPage.click('[data-panel-side="left"]');
 
-  // Side panel doesn't close on save, so just click and wait for status.
-  await extensionPage.click("#saveButton");
   await expect(extensionPage.locator("#status")).toHaveText("Saved");
 
   const reader = await context.newPage();
