@@ -270,8 +270,7 @@ test("aligns Any time with tabs above the divider, including zero-height navigat
     const buttonBox = (await button.boundingBox())!;
     const divider = (await page.locator("#top_nav").boundingBox())!;
     expect(buttonBox.y + buttonBox.height).toBeLessThan(divider.y);
-    const lastTab = (await page.locator('a[href="#videos"]').boundingBox())!;
-    expect(Math.abs(buttonBox.x - (lastTab.x + lastTab.width + 16))).toBeLessThan(2);
+    expect(Math.abs(width - buttonBox.x - buttonBox.width - 24)).toBeLessThan(1);
   }
   await page.evaluate(() => {
     document.body.style.position = "relative";

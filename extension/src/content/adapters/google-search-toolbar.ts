@@ -26,6 +26,25 @@ export interface GoogleToolbarTabStyle {
   panelText: string;
 }
 
+const activeToolbarPopups = new WeakMap<Document, () => void>();
+
+/** Close any other open toolbar dropdown in this document before opening a new one. */
+export function registerOpenGoogleToolbarPopup(doc: Document, close: () => void): void {
+  const previous = activeToolbarPopups.get(doc);
+  if (previous && previous !== close) {
+    activeToolbarPopups.delete(doc);
+    previous();
+  }
+  activeToolbarPopups.set(doc, close);
+}
+
+/** Clear the active toolbar popup slot when its dropdown closes. */
+export function clearOpenGoogleToolbarPopup(doc: Document, close: () => void): void {
+  if (activeToolbarPopups.get(doc) === close) {
+    activeToolbarPopups.delete(doc);
+  }
+}
+
 function toolbarLayout(doc: Document) {
   const rows = Array.from(doc.querySelectorAll<HTMLElement>(navigation));
   if (!rows.length) rows.push(...doc.querySelectorAll<HTMLElement>('[role="navigation"], header'));
@@ -35,11 +54,10 @@ function toolbarLayout(doc: Document) {
   const bounds = items.map((item) => item.getBoundingClientRect()).filter((rect) => rect.width > 0 && rect.height > 0);
   // Native wrappers may have zero height while their positioned tabs are visible.
   const row = bounds[0] ?? rows.map((node) => node.getBoundingClientRect()).find((rect) => rect.width > 0 && rect.height > 0);
-  if (!row) return { rows, items, middle: undefined, left: undefined, available: 0, bounds };
+  if (!row) return { rows, items, middle: undefined, available: 0, bounds };
   const middle = row.top + row.height / 2;
   const right = Math.max(0, ...bounds.filter((rect) => Math.abs(rect.top + rect.height / 2 - middle) < Math.max(8, row.height / 2)).map((rect) => rect.right));
-  const left = right > 0 ? right + 16 : undefined;
-  return { rows, items, middle, left, available: Math.max(0, (doc.defaultView?.innerWidth ?? 1024) - 24 - (left ?? 24)), bounds };
+  return { rows, items, middle, available: Math.max(0, (doc.defaultView?.innerWidth ?? 1024) - 24 - (right ? right + 16 : 24)), bounds };
 }
 
 /** Sample Google's native tab styling so injected toolbar buttons blend into the tab row. */
@@ -100,13 +118,13 @@ export function attachGoogleToolbarControl(doc: Document, host: HTMLElement, ord
     element.setAttribute("data-myspace-managed", "true");
     element.setAttribute("role", "group");
     element.setAttribute("aria-label", "Search result options");
-    element.style.cssText = "position:fixed;display:flex;align-items:center;gap:4px;max-width:calc(100vw - 48px);overflow-x:auto;scrollbar-width:thin;white-space:nowrap;z-index:1000;visibility:hidden;";
+    element.style.cssText = "position:fixed;right:24px;display:flex;align-items:center;gap:4px;max-width:calc(100vw - 48px);overflow-x:auto;scrollbar-width:thin;white-space:nowrap;z-index:1000;visibility:hidden;";
     const controls = new Map<HTMLElement, Control>();
     const win = doc.defaultView;
     const observed = new Set<Element>();
     const observer = typeof win?.ResizeObserver === "function" ? new win.ResizeObserver(() => update()) : null;
     const update = () => {
-      const { rows, middle, left, available } = toolbarLayout(doc);
+      const { rows, middle, available } = toolbarLayout(doc);
       const grids = Array.from(doc.querySelectorAll<HTMLElement>(".YNk70c"));
       for (const node of [...rows, ...grids, doc.body, element]) {
         if (!observed.has(node)) {
@@ -124,13 +142,6 @@ export function attachGoogleToolbarControl(doc: Document, host: HTMLElement, ord
         }
       }
       if (middle === undefined) { element.style.visibility = "hidden"; return; }
-      if (left !== undefined) {
-        element.style.left = `${left}px`;
-        element.style.right = "";
-      } else {
-        element.style.left = "";
-        element.style.right = "24px";
-      }
       element.style.maxWidth = `${available}px`;
       element.style.top = `${middle - element.getBoundingClientRect().height / 2}px`;
       element.style.visibility = middle > 0 && available >= 88 ? "visible" : "hidden";

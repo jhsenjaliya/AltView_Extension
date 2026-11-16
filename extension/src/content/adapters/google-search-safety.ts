@@ -63,7 +63,7 @@ export interface IdentityAssessment {
 }
 
 /** Recognized AI Overview titles. English only: other languages qualify through markers. */
-export const AI_OVERVIEW_TITLE = /^[✨✦✧]?\s*ai\s+overview(?:\s*[✨✦✧])?$/i;
+export const AI_OVERVIEW_TITLE = /^[✨✦✧]?\s*ai\s+overview(?:\s*[·•-]\s*ai-generated)?(?:\s*[✨✦✧])?$/i;
 const AI_OVERVIEW_ACCESSIBLE_NAME = /^ai\s+overview$/i;
 
 const SEMANTIC_MARKERS = '[data-attrid="AIOverview"], [data-component="uni-ai-generated-summary"]';

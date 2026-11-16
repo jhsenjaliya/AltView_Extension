@@ -3,7 +3,14 @@ import { TransactionLedger, type RestoreOutcome } from "./transaction-ledger";
 import { GoogleEdgePanel, HOVER_CLOSE_DELAY_MS } from "./google-edge-panel";
 import { AiOverviewExpander, GOOGLE_AI_ANSWER_EXPANDER } from "./google-ai-expansion";
 import { findSideSections } from "./google-sections";
-import { attachGoogleToolbarControl, canPlaceGoogleToolbar, googleToolbarBoxes, googleToolbarTabStyle } from "./google-search-toolbar";
+import {
+  attachGoogleToolbarControl,
+  canPlaceGoogleToolbar,
+  clearOpenGoogleToolbarPopup,
+  googleToolbarBoxes,
+  googleToolbarTabStyle,
+  registerOpenGoogleToolbarPopup,
+} from "./google-search-toolbar";
 import {
   AI_OVERVIEW_TITLE,
   SafetyLifecycle,
@@ -474,6 +481,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
         this.ledger.setStyle(suggestion, "box-sizing", "border-box", "important");
         this.ledger.setStyle(suggestion, "display", "block", "important");
         this.ledger.setStyle(suggestion, "margin-bottom", "16px", "important");
+        this.clampInternalGrids(suggestion);
         this.ledger.relocate(suggestion, centerCol, insertionPoint);
       }
     }
@@ -630,6 +638,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
       // Keep independent native modules with results, not inside the relocated AI pane.
       this.ledger.setStyle(mixedUnit, "width", "100%", "important");
       this.ledger.setStyle(mixedUnit, "max-width", "100%", "important");
+      this.clampInternalGrids(mixedUnit);
       const before = Boolean(mixedUnit.compareDocumentPosition(centerCol) & 4);
       this.ledger.relocate(mixedUnit, centerCol, before ? centerCol.firstChild : null);
     }
@@ -642,15 +651,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
       this.ledger.setStyle(railHost, "order", overviewOnLeft ? "0" : "1", "important");
     }
     this.movePeopleAlsoAsk(doc);
-    const wideSubs = railHost.querySelectorAll<HTMLElement>(".Kevs9, .SePcAf, .YNk70c, .SLPe5b");
-    for (const sub of Array.from(wideSubs)) {
-      this.ledger.setAttribute(sub, "data-myspace-managed", "true");
-      this.ledger.setStyle(sub, "max-width", "100%", "important");
-      this.ledger.setStyle(sub, "box-sizing", "border-box", "important");
-      if (sub.classList.contains("YNk70c")) {
-        this.ledger.setStyle(sub, "display", "block", "important");
-      }
-    }
+    this.clampInternalGrids(railHost);
 
     // Allow follow-up containers ("Ask anything") to expand across the full width of the card
     const followUpBars = railHost.querySelectorAll<HTMLElement>(".lACQkd, .lACQkd > div");
@@ -1106,7 +1107,23 @@ export class GoogleSearchAdapter implements SiteAdapter {
       this.ledger.setStyle(block, "width", "100%", "important");
       this.ledger.setStyle(block, "max-width", "100%", "important");
       this.ledger.setStyle(block, "box-sizing", "border-box", "important");
+      this.clampInternalGrids(block);
       this.ledger.relocate(block, host, before);
+    }
+  }
+
+  private clampInternalGrids(root: HTMLElement): void {
+    const wideSubs = [
+      ...(root.matches(".Kevs9, .SePcAf, .YNk70c, .SLPe5b") ? [root] : []),
+      ...Array.from(root.querySelectorAll<HTMLElement>(".Kevs9, .SePcAf, .YNk70c, .SLPe5b")),
+    ];
+    for (const sub of wideSubs) {
+      this.ledger.setAttribute(sub, "data-myspace-managed", "true");
+      this.ledger.setStyle(sub, "max-width", "100%", "important");
+      this.ledger.setStyle(sub, "box-sizing", "border-box", "important");
+      if (sub.classList.contains("YNk70c")) {
+        this.ledger.setStyle(sub, "display", "block", "important");
+      }
     }
   }
 
@@ -1118,8 +1135,15 @@ export class GoogleSearchAdapter implements SiteAdapter {
   private containsOtherResults(container: HTMLElement, answer: HTMLElement): boolean {
     return Array.from(container.querySelectorAll<HTMLElement>(
       '.g, .tF2Cxc, [data-snc], .ULSxyf, .MjjYud, h1, h2, [role="heading"][aria-level="2"], g-scrolling-carousel',
-    )).some((node) => node !== answer && !node.contains(answer) && !answer.contains(node) &&
-      !AI_OVERVIEW_TITLE.test((node.textContent || "").trim()));
+    )).some((node) =>
+      node !== answer &&
+      !node.contains(answer) &&
+      !answer.contains(node) &&
+      this.isVisible(node) &&
+      !this.isSearchSuggestion(node) &&
+      !node.closest("#topstuff, #taw, .spell, .spell_orig") &&
+      !AI_OVERVIEW_TITLE.test((node.textContent || "").trim()),
+    );
   }
 
   private placeOverviewOnLeft(
@@ -1546,7 +1570,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
     button.innerHTML = `<span>${activeOption.label}</span><svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" style="flex-shrink:0;margin-left:2px;vertical-align:middle;"><path d="M7 10l5 5 5-5z"></path></svg>`;
 
     button.addEventListener("mouseenter", () => {
-      button.style.backgroundColor = linkHoverBg;
+      button.style.backgroundColor = "transparent";
       button.style.color = linkHoverColor;
     });
     button.addEventListener("mouseleave", () => {
@@ -1593,8 +1617,24 @@ export class GoogleSearchAdapter implements SiteAdapter {
       closeTimer = null;
     };
 
+    const closeMenu = () => {
+      cancelHoverTimers();
+      clearOpenGoogleToolbarPopup(doc, closeMenu);
+      pinned = false;
+      try {
+        if (typeof menu.hidePopover === "function") menu.hidePopover();
+      } catch {
+        menu.style.display = "none";
+      }
+      menu.style.display = "none";
+      button.setAttribute("aria-expanded", "false");
+      button.style.backgroundColor = "transparent";
+      button.style.color = linkColor;
+    };
+
     const openMenu = (pin = false) => {
       cancelHoverTimers();
+      registerOpenGoogleToolbarPopup(doc, closeMenu);
       pinned = pinned || pin;
       positionMenu();
       // An author display:none overrides the browser's open-popover rendering.
@@ -1609,22 +1649,8 @@ export class GoogleSearchAdapter implements SiteAdapter {
         menu.style.display = "flex";
       }
       button.setAttribute("aria-expanded", "true");
-      button.style.backgroundColor = linkHoverBg;
-      button.style.color = linkHoverColor;
-    };
-
-    const closeMenu = () => {
-      cancelHoverTimers();
-      pinned = false;
-      try {
-        if (typeof menu.hidePopover === "function") menu.hidePopover();
-      } catch {
-        menu.style.display = "none";
-      }
-      menu.style.display = "none";
-      button.setAttribute("aria-expanded", "false");
       button.style.backgroundColor = "transparent";
-      button.style.color = linkColor;
+      button.style.color = linkHoverColor;
     };
 
     for (const option of GOOGLE_TIME_FILTER_OPTIONS) {
@@ -1773,12 +1799,12 @@ export class GoogleSearchAdapter implements SiteAdapter {
   }
 
   private resolveOverviewContainer(element: HTMLElement): HTMLElement {
-    // If element is or contains #Odp5De, prefer #Odp5De directly
-    if (element.id === "Odp5De") {
+    // If element is or contains #Odp5De, prefer #Odp5De directly when valid
+    if (element.id === "Odp5De" && this.isValidAiOverview(element)) {
       return element;
     }
     const odp = element.querySelector<HTMLElement>("#Odp5De");
-    if (odp) {
+    if (odp && this.isValidAiOverview(odp)) {
       return odp;
     }
 
@@ -1855,12 +1881,20 @@ export class GoogleSearchAdapter implements SiteAdapter {
       doc.getElementById("search") ??
       doc.body;
 
-    // Strategy 1: Dedicated Google AI Overview element ID (#Odp5De)
+    // Strategy 1: Dedicated Google AI Overview element IDs (#Odp5De, #eKIzJc)
     const odp5de = doc.getElementById("Odp5De");
     if (odp5de && (searchRoot.contains(odp5de) || doc.body.contains(odp5de))) {
       if (!odp5de.closest(".myspace-ai-rail, .g, .tF2Cxc, [data-snc]")) {
         if (this.isValidAiOverview(odp5de)) {
           results.push(odp5de);
+        }
+      }
+    }
+    const ekizjc = doc.getElementById("eKIzJc");
+    if (ekizjc && !ekizjc.closest("#rso") && (searchRoot.contains(ekizjc) || doc.body.contains(ekizjc))) {
+      if (!ekizjc.closest(".myspace-ai-rail, .g, .tF2Cxc, [data-snc]")) {
+        if (this.isValidAiOverview(ekizjc) && !this.isContainedOrContains(ekizjc, results)) {
+          results.push(ekizjc);
         }
       }
     }
@@ -2118,27 +2152,28 @@ export class GoogleSearchAdapter implements SiteAdapter {
     // Never classify an element that is or contains an AI Overview or organic web result as a search suggestion
     if (
       element.id === "Odp5De" ||
+      element.id === "eKIzJc" ||
       element.id === "ai-overview-block" ||
       element.classList.contains("ai-overview-container") ||
       element.classList.contains("hdzaWe") ||
       element.getAttribute("data-attrid") === "AIOverview" ||
+      Boolean(element.closest("#eKIzJc, #ai-overview-block, .ai-overview-container, .hdzaWe, [data-attrid='AIOverview']")) ||
       Boolean(element.querySelector(GOOGLE_WEB_RESULT)) ||
       Boolean(
         element.querySelector(
-          "#Odp5De, #ai-overview-block, .ai-overview-container, .hdzaWe, [data-attrid='AIOverview']",
+          "#Odp5De, #eKIzJc, #ai-overview-block, .ai-overview-container, .hdzaWe, [data-attrid='AIOverview']",
         ),
       )
     ) {
       return false;
     }
 
-    if (element.id === "topstuff" || element.id === "taw") {
-      return true;
-    }
-
     if (
+      element.id === "topstuff" ||
+      element.id === "taw" ||
       element.classList.contains("spell") ||
-      element.classList.contains("spell_orig")
+      element.classList.contains("spell_orig") ||
+      Boolean(element.closest("#topstuff, #taw, .spell, .spell_orig"))
     ) {
       return true;
     }
@@ -2152,7 +2187,8 @@ export class GoogleSearchAdapter implements SiteAdapter {
       combined.includes("search instead for") ||
       combined.includes("showing results for") ||
       combined.includes("did you mean") ||
-      combined.includes("including results for")
+      combined.includes("including results for") ||
+      combined.includes("aren't many great matches")
     );
   }
 
@@ -2166,12 +2202,11 @@ export class GoogleSearchAdapter implements SiteAdapter {
     );
 
     for (const candidate of candidates) {
-      // Skip anything inside the actual AI overview or answers
-      if (
-        candidate.closest(
-          "#Odp5De, #ai-overview-block, .ai-overview-container, .hdzaWe, [data-attrid='AIOverview'], [data-component='uni-ai-generated-summary']",
-        )
-      ) {
+      // Skip anything inside the actual AI overview or answers (except when root itself is #Odp5De wrapping #taw)
+      const aiAncestor = candidate.closest(
+        "#eKIzJc, #ai-overview-block, .ai-overview-container, .hdzaWe, [data-attrid='AIOverview'], [data-component='uni-ai-generated-summary']",
+      ) ?? (root.id !== "Odp5De" ? candidate.closest("#Odp5De") : null);
+      if (aiAncestor && aiAncestor !== root) {
         continue;
       }
 

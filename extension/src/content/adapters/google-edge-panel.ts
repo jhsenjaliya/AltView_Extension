@@ -1,4 +1,10 @@
-import { attachGoogleToolbarControl, googleToolbarTabStyle, type GoogleToolbarTabStyle } from "./google-search-toolbar";
+import {
+  attachGoogleToolbarControl,
+  clearOpenGoogleToolbarPopup,
+  googleToolbarTabStyle,
+  registerOpenGoogleToolbarPopup,
+  type GoogleToolbarTabStyle,
+} from "./google-search-toolbar";
 
 /** Shared hover timing for the Google toolbar menus: open on enter, close this long after leave. */
 export const HOVER_CLOSE_DELAY_MS = 500;
@@ -11,6 +17,7 @@ export class GoogleEdgePanel {
   readonly button: HTMLButtonElement;
   private readonly label: HTMLSpanElement;
   private readonly tabStyle: GoogleToolbarTabStyle;
+  private readonly closeFromToolbar = () => this.close();
   private closeTimer: ReturnType<typeof setTimeout> | null = null;
   private opened = false;
   private pinned = false;
@@ -122,6 +129,7 @@ export class GoogleEdgePanel {
     this.pinned = this.pinned || pin;
     this.opened = true;
     activePanels.set(this.doc, this);
+    registerOpenGoogleToolbarPopup(this.doc, this.closeFromToolbar);
     this.position();
     this.panel.style.removeProperty("display");
     try {
@@ -137,6 +145,7 @@ export class GoogleEdgePanel {
 
   close(restoreFocus = false): void {
     this.cancelTimers();
+    clearOpenGoogleToolbarPopup(this.doc, this.closeFromToolbar);
     const returnFocus = restoreFocus && this.panel.contains(this.doc.activeElement);
     try { this.panel.hidePopover?.(); } catch { /* Detached native popovers may already be closed. */ }
     this.panel.style.display = "none";
@@ -155,7 +164,7 @@ export class GoogleEdgePanel {
 
   private setButtonHighlight(active: boolean): void {
     this.button.style.color = active ? this.tabStyle.hoverColor : this.tabStyle.color;
-    this.button.style.backgroundColor = active ? this.tabStyle.hoverBg : "transparent";
+    this.button.style.backgroundColor = "transparent";
   }
 
   private cancelTimers(): void {

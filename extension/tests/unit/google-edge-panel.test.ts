@@ -157,7 +157,7 @@ describe("Google edge panels", () => {
     expect(video.button.getAttribute("aria-expanded")).toBe("true");
   });
 
-  it("matches native tab bar typography, muted resting color and hover/open highlight", () => {
+  it("matches native tab bar typography, muted resting color and hover/open highlight without background color", () => {
     expect(video.button.style.fontSize).toBe("14px");
     expect(video.button.style.fontWeight).toBe("500");
     expect(video.button.style.color).toBe("rgb(95, 99, 104)");
@@ -165,7 +165,7 @@ describe("Google edge panels", () => {
 
     video.button.dispatchEvent(new MouseEvent("mouseenter"));
     expect(video.button.style.color).toBe("rgb(32, 33, 36)");
-    expect(video.button.style.backgroundColor).toBe("rgba(60, 64, 67, 0.08)");
+    expect(video.button.style.backgroundColor).toBe("transparent");
 
     video.close();
     expect(video.button.style.color).toBe("rgb(95, 99, 104)");

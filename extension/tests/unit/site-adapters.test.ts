@@ -1871,7 +1871,7 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
     const host = document.getElementById("myspace-google-search-options")!;
     expect(host.style.position).toBe("fixed");
     expect(host.style.top).toBe("205px");
-    expect(host.style.left).toBe("246px");
+    expect(host.style.right).toBe("24px");
     tabTop = 108;
     window.dispatchEvent(new Event("scroll"));
     expect(host.style.top).toBe("125px");
@@ -2092,5 +2092,97 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
       adapter.restore();
       vi.useRealTimers();
     }
+  });
+
+  it("closes Related searches immediately when Any time opens and vice versa, with transparent buttons", () => {
+    document.body.innerHTML = `
+      <div id="top_nav"><nav><a id="all-tab" role="tab">All</a><button id="tools">Tools</button></nav></div>
+      <div id="rcnt" style="display: grid">
+        <div id="overview-rail"><div id="Odp5De"><h2>AI Overview</h2><p>Answer</p></div></div>
+        <div id="center_col">
+          <div id="search">
+            <div id="rso">
+              <div class="g">Result</div>
+              <section id="related"><h2>Related searches</h2><a href="/search?q=one">One</a><a href="/search?q=two">Two</a></section>
+            </div>
+          </div>
+        </div>
+      </div>`;
+    expect(adapter.apply(document, adapter.probe(document))).toBe(true);
+
+    const relatedButton = document.querySelector<HTMLButtonElement>("#myspace-google-related > button")!;
+    const relatedPanel = document.getElementById("myspace-google-related-panel")!;
+    const timeButton = document.getElementById("myspace-time-filter-button") as HTMLButtonElement;
+    const timeMenu = document.getElementById("myspace-time-filter-menu")!;
+
+    relatedButton.click();
+    expect(relatedButton.getAttribute("aria-expanded")).toBe("true");
+    expect(relatedPanel.style.display).not.toBe("none");
+    expect(relatedButton.style.backgroundColor).toBe("transparent");
+
+    timeButton.click();
+    expect(timeButton.getAttribute("aria-expanded")).toBe("true");
+    expect(timeMenu.style.display).toBe("flex");
+    expect(timeButton.style.backgroundColor).toBe("transparent");
+    expect(relatedButton.getAttribute("aria-expanded")).toBe("false");
+    expect(relatedPanel.style.display).toBe("none");
+
+    relatedButton.dispatchEvent(new MouseEvent("mouseenter"));
+    expect(relatedButton.getAttribute("aria-expanded")).toBe("true");
+    expect(relatedPanel.style.display).not.toBe("none");
+    expect(timeButton.getAttribute("aria-expanded")).toBe("false");
+    expect(timeMenu.style.display).toBe("none");
+
+    adapter.restore();
+  });
+
+  it("keeps AI Overview on the rail and relocates #taw spell correction with .YNk70c grid into #center_col without clipping", () => {
+    document.body.innerHTML = `
+      <div id="rcnt" style="display: grid; grid-template-columns: 260px repeat(12, 36px) minmax(0, 1fr);">
+        <div class="bzXtMb M8OgIe dRpWwb" id="ai-unit">
+          <div id="taw" class="YNk70c">
+            <div class="ULSxyf">
+              <div class="MjjYud">
+                <h2 style="display: none">Search Results</h2>
+                <div id="topstuff">
+                  <span>Showing results for <b>cortex</b> code search</span>
+                  <div>Search instead for <a href="/search?q=gortex+code+search">gortex code search</a></div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div id="eKIzJc" class="SePcAf">
+            <div class="hdzaWe">
+              <div class="Kevs9">
+                <h2>AI Overview · AI-generated</h2>
+                <p>High memory and CPU usage in code search indexers usually stems from large monorepo indexing.</p>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div id="center_col">
+          <div id="search"><div id="rso"><div class="g"><h3>Result</h3></div></div></div>
+        </div>
+      </div>`;
+
+    const probe = adapter.probe(document);
+    expect(probe.status).toBe("eligible");
+    expect(adapter.apply(document, probe)).toBe(true);
+    expect(adapter.safetyStatus().state).toBe("active");
+
+    const aiUnit = document.getElementById("ai-unit")!;
+    const ekizjc = document.getElementById("eKIzJc")!;
+    const taw = document.getElementById("taw")!;
+    const centerCol = document.getElementById("center_col")!;
+
+    expect(aiUnit.contains(ekizjc)).toBe(true);
+    expect(centerCol.contains(taw)).toBe(true);
+    expect(aiUnit.contains(taw)).toBe(false);
+    expect(taw.style.maxWidth).toBe("100%");
+    expect(taw.style.display).toBe("block");
+
+    adapter.restore();
+    expect(aiUnit.contains(taw)).toBe(true);
+    expect(centerCol.contains(taw)).toBe(false);
   });
 });
