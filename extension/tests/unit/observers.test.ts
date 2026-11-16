@@ -66,6 +66,29 @@ describe("DetectionObservers", () => {
     observers.stop();
   });
 
+  it("ignores sections relocated inside #myspace-google-search-options or #myspace-google-side", async () => {
+    window.history.replaceState({}, "", "/tests/fixtures/google-search.html");
+    document.body.innerHTML =
+      '<div id="myspace-google-search-options" data-myspace-managed="true"><div id="myspace-google-related-panel"></div></div>' +
+      '<div id="myspace-google-side" data-myspace-managed="true"></div>';
+    const callback = vi.fn();
+    const observers = new DetectionObservers(callback, 5);
+    observers.start();
+
+    document.getElementById("myspace-google-related-panel")!.insertAdjacentHTML(
+      "beforeend",
+      '<section id="related"><h2>Related searches</h2></section>',
+    );
+    document.getElementById("myspace-google-side")!.insertAdjacentHTML(
+      "beforeend",
+      '<section id="paa"><h2>People also ask</h2></section>',
+    );
+    await vi.advanceTimersByTimeAsync(20);
+
+    expect(callback).toHaveBeenCalledTimes(0);
+    observers.stop();
+  });
+
   it("schedules detection when scrolling into a new vertical section (> 1.25 viewports)", () => {
     const callback = vi.fn();
     const observers = new DetectionObservers(callback, 5);

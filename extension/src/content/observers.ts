@@ -83,34 +83,43 @@ export class DetectionObservers {
     }, this.debounceMs);
   }
 
-  private isInjectedNode(node: Node | null): boolean {
+  private matchesNodeOrAncestor(node: Node | null, selector: string): boolean {
     if (!node || node.nodeType !== Node.ELEMENT_NODE) {
       return false;
     }
 
     const element = node as Element;
-    if (
-      element.hasAttribute("data-myspace-assistant") ||
-      element.hasAttribute("data-myspace-assistant-debug") ||
-      element.hasAttribute("data-myspace-managed") ||
-      element.classList?.contains("myspace-ai-rail")
-    ) {
-      return true;
+    if (typeof element.matches === "function") {
+      try {
+        if (element.matches(selector)) return true;
+      } catch {
+        // Ignore invalid selector checks on exotic nodes.
+      }
     }
 
     if (typeof element.closest === "function") {
       try {
-        return Boolean(
-          element.closest(
-            "[data-myspace-assistant], [data-myspace-assistant-debug], [data-myspace-managed], .myspace-ai-rail",
-          ),
-        );
+        return Boolean(element.closest(selector));
       } catch {
         return false;
       }
     }
 
     return false;
+  }
+
+  private isInjectedNode(node: Node | null): boolean {
+    return this.matchesNodeOrAncestor(
+      node,
+      "[data-myspace-assistant], [data-myspace-assistant-debug], [data-myspace-managed], .myspace-ai-rail",
+    );
+  }
+
+  private isExtensionOverlayNode(node: Node | null): boolean {
+    return this.matchesNodeOrAncestor(
+      node,
+      "[data-myspace-assistant], [data-myspace-assistant-debug], #myspace-google-search-options, #myspace-google-side, .myspace-ai-rail",
+    );
   }
 
   private hasUrgentMutation(records: MutationRecord[]): boolean {
@@ -125,8 +134,11 @@ export class DetectionObservers {
 
     for (const record of records) {
       if (record.type === "childList") {
+        if (this.isExtensionOverlayNode(record.target)) {
+          continue;
+        }
         for (const node of Array.from(record.addedNodes)) {
-          if (!node || node.nodeType !== Node.ELEMENT_NODE) {
+          if (!node || node.nodeType !== Node.ELEMENT_NODE || this.isExtensionOverlayNode(node)) {
             continue;
           }
           const el = node as Element;

@@ -116,7 +116,7 @@ const CONTENT_ELEMENTS = new Set(["A", "BUTTON", "IMG", "SVG", "VIDEO", "INPUT",
  * content blocker can hide a section's body with a rule on what it contains (People also ask
  * under uBlock Origin Lite, live 2026-11-14), which leaves an empty, zero-height block.
  */
-function hasRenderedContent(block: HTMLElement): boolean {
+export function hasRenderedContent(block: HTMLElement): boolean {
   const doc = block.ownerDocument;
   const win = doc.defaultView;
   if (!win) return true;

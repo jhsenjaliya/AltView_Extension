@@ -244,6 +244,53 @@ describe("Google side column for extra sections", () => {
     expect(document.body.innerHTML).toBe(markup);
   });
 
+  it("keeps toolbar tabs stable without replanning when only Related searches and a hidden People also ask exist", () => {
+    document.body.innerHTML = '<nav id="top_nav"><a role="tab">All</a><button>Tools</button></nav>' +
+      page(
+        result("r1") + '<div class="ULSxyf" id="paa"><div class="MjjYud"><div class="A6K0A" style="display:none"><h2>People also ask</h2><button>Why?</button></div></div></div>',
+        section("related", "Related searches", relatedBody),
+      );
+    document.querySelector("#top_nav a")!.getBoundingClientRect = () => new DOMRect(180, 180, 30, 40);
+    document.querySelector("#top_nav button")!.getBoundingClientRect = () => new DOMRect(300, 180, 80, 40);
+
+    const probe = adapter.probe(document);
+    expect(probe.status).toBe("eligible");
+    expect(adapter.apply(document, probe)).toBe(true);
+    expect(document.querySelector("#myspace-google-search-options #myspace-google-related")).not.toBeNull();
+    expect(document.querySelector("#myspace-google-search-options #myspace-google-time-filter")).not.toBeNull();
+
+    for (let cycle = 0; cycle < 10; cycle++) {
+      expect(adapter.probe(document)).toMatchObject({ status: "eligible", reason: "transformed" });
+      adapter.amend(document);
+      expect(adapter.probe(document)).toMatchObject({ status: "eligible", reason: "transformed" });
+    }
+
+    expect(document.getElementById("myspace-google-paa")).toBeNull();
+    expect(document.getElementById("myspace-google-side")).toBeNull();
+    expect(adapter.safetyStatus().state).toBe("active");
+    expect(document.querySelector("#myspace-google-search-options #myspace-google-related")).not.toBeNull();
+    expect(document.querySelector("#myspace-google-search-options #myspace-google-time-filter")).not.toBeNull();
+  });
+
+  it("lazily opens the side column when a section arrives late after Related searches alone initialized", () => {
+    document.body.innerHTML = '<nav id="top_nav"><a role="tab">All</a><button>Tools</button></nav>' +
+      page(result("r1"), section("related", "Related searches", relatedBody), "display:grid");
+    document.querySelector("#top_nav a")!.getBoundingClientRect = () => new DOMRect(180, 180, 30, 40);
+    document.querySelector("#top_nav button")!.getBoundingClientRect = () => new DOMRect(300, 180, 80, 40);
+
+    expect(adapter.apply(document, adapter.probe(document))).toBe(true);
+    expect(document.getElementById("myspace-google-side")).toBeNull();
+    expect(document.querySelector("#myspace-google-related-panel > #related")).not.toBeNull();
+
+    document.getElementById("rso")!.insertAdjacentHTML("beforeend", section("videos", "Videos"));
+    adapter.amend(document);
+
+    expect(ids(document.getElementById("myspace-google-side"))).toEqual(["videos"]);
+    expect(adapter.probe(document)).toMatchObject({ status: "eligible", reason: "transformed" });
+    expect(document.querySelector("#myspace-google-related-panel > #related")).not.toBeNull();
+    expect(document.getElementById("myspace-google-videos")).toBeNull();
+  });
+
   it("lists rules in priority order after Google's own side panel (priority 1)", () => {
     const priorities = SIDE_SECTION_RULES.map((rule) => rule.priority);
     expect(priorities).toEqual([...priorities].sort((a, b) => a - b));
