@@ -1956,7 +1956,7 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
     }
   });
 
-  it("opens Any time on hover after 250ms and closes 1s after hover-out unless re-entered or pinned", () => {
+  it("opens Any time instantly on hover and closes 500ms after hover-out unless re-entered or pinned", () => {
     vi.useFakeTimers();
     try {
       document.body.innerHTML = `
@@ -1975,9 +1975,6 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
       const expanded = () => button.getAttribute("aria-expanded");
 
       button.dispatchEvent(new MouseEvent("mouseenter"));
-      vi.advanceTimersByTime(249);
-      expect(expanded()).toBe("false");
-      vi.advanceTimersByTime(1);
       expect(expanded()).toBe("true");
 
       button.dispatchEvent(new MouseEvent("mouseleave", { relatedTarget: menu }));
@@ -1985,14 +1982,14 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
       expect(expanded()).toBe("true");
 
       menu.dispatchEvent(new MouseEvent("mouseleave", { relatedTarget: document.body }));
-      vi.advanceTimersByTime(999);
+      vi.advanceTimersByTime(499);
       expect(expanded()).toBe("true");
       menu.dispatchEvent(new MouseEvent("mouseenter"));
       vi.advanceTimersByTime(2000);
       expect(expanded()).toBe("true");
 
       menu.dispatchEvent(new MouseEvent("mouseleave", { relatedTarget: document.body }));
-      vi.advanceTimersByTime(1000);
+      vi.advanceTimersByTime(500);
       expect(expanded()).toBe("false");
 
       button.click();
@@ -2009,7 +2006,7 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
     }
   });
 
-  it("delays People also ask hover-out by one second and cancels closing on re-entry or restore", () => {
+  it("opens People also ask instantly, delays hover-out by 500ms and cancels closing on re-entry or restore", () => {
     vi.useFakeTimers();
     try {
       document.body.innerHTML = `
@@ -2052,33 +2049,30 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
 
       // Show panel on mouseenter
       button.dispatchEvent(new MouseEvent("mouseenter"));
-      vi.advanceTimersByTime(250);
       expect(panel.style.display).not.toBe("none");
 
-      // Both the panel and trigger allow one second to cross the gap.
+      // Both the panel and trigger allow 500ms to cross the gap.
       panel.dispatchEvent(new MouseEvent("mouseleave"));
-      vi.advanceTimersByTime(999);
+      vi.advanceTimersByTime(499);
       expect(panel.style.display).not.toBe("none");
       vi.advanceTimersByTime(1);
       expect(panel.style.display).toBe("none");
 
       button.dispatchEvent(new MouseEvent("mouseenter"));
-      vi.advanceTimersByTime(250);
       button.dispatchEvent(new MouseEvent("mouseleave"));
-      vi.advanceTimersByTime(500);
+      vi.advanceTimersByTime(250);
       panel.dispatchEvent(new MouseEvent("mouseenter"));
       vi.advanceTimersByTime(1000);
       expect(panel.style.display).not.toBe("none");
 
       panel.dispatchEvent(new MouseEvent("mouseleave"));
-      vi.advanceTimersByTime(500);
-      button.dispatchEvent(new MouseEvent("mouseenter"));
       vi.advanceTimersByTime(250);
+      button.dispatchEvent(new MouseEvent("mouseenter"));
       vi.advanceTimersByTime(1000);
       expect(panel.style.display).not.toBe("none");
 
       button.dispatchEvent(new MouseEvent("mouseleave"));
-      vi.advanceTimersByTime(1000);
+      vi.advanceTimersByTime(500);
       expect(panel.style.display).toBe("none");
       button.dispatchEvent(new MouseEvent("mouseenter"));
       vi.advanceTimersByTime(250);

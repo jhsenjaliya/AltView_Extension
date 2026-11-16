@@ -1,5 +1,8 @@
 import { attachGoogleToolbarControl } from "./google-search-toolbar";
 
+/** Shared hover timing for the Google toolbar menus: open on enter, close this long after leave. */
+export const HOVER_CLOSE_DELAY_MS = 500;
+
 const activePanels = new WeakMap<Document, GoogleEdgePanel>();
 
 export class GoogleEdgePanel {
@@ -7,7 +10,6 @@ export class GoogleEdgePanel {
   readonly panel: HTMLDivElement;
   readonly button: HTMLButtonElement;
   private readonly label: HTMLSpanElement;
-  private openTimer: ReturnType<typeof setTimeout> | null = null;
   private closeTimer: ReturnType<typeof setTimeout> | null = null;
   private opened = false;
   private pinned = false;
@@ -53,8 +55,7 @@ export class GoogleEdgePanel {
     this.host.append(this.button, this.panel);
     this.button.addEventListener("mouseenter", () => {
       if (this.destroyed) return;
-      this.cancelTimers();
-      this.openTimer = setTimeout(() => { this.openTimer = null; this.open(); }, 250);
+      this.open();
     });
     this.button.addEventListener("focus", () => { if (!this.suppressFocus) this.open(); });
     this.button.addEventListener("click", (event) => {
@@ -77,7 +78,7 @@ export class GoogleEdgePanel {
         this.closeTimer = null;
         const playing = Array.from(this.panel.querySelectorAll("video, audio")).some((media) => !(media as HTMLMediaElement).paused);
         if (!this.pinned && !playing && !this.host.contains(doc.activeElement)) this.close();
-      }, 1000);
+      }, HOVER_CLOSE_DELAY_MS);
     };
     this.button.addEventListener("mouseleave", leave);
     this.host.addEventListener("focusout", leave);
@@ -153,9 +154,8 @@ export class GoogleEdgePanel {
   }
 
   private cancelTimers(): void {
-    if (this.openTimer !== null) clearTimeout(this.openTimer);
     if (this.closeTimer !== null) clearTimeout(this.closeTimer);
-    this.openTimer = this.closeTimer = null;
+    this.closeTimer = null;
   }
 
   destroy(): void {

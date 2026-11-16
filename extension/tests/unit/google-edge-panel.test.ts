@@ -16,18 +16,11 @@ describe("Google edge panels", () => {
     vi.useRealTimers();
   });
 
-  it("opens after 250ms, cancels incidental hover and waits 1000ms to close", () => {
+  it("opens instantly on hover and waits 500ms to close", () => {
     video.button.dispatchEvent(new MouseEvent("mouseenter"));
-    vi.advanceTimersByTime(249);
-    expect(video.button.getAttribute("aria-expanded")).toBe("false");
-    video.button.dispatchEvent(new MouseEvent("mouseleave"));
-    vi.advanceTimersByTime(1000);
-    expect(video.button.getAttribute("aria-expanded")).toBe("false");
-    video.button.dispatchEvent(new MouseEvent("mouseenter"));
-    vi.advanceTimersByTime(250);
     expect(video.panel.style.display).toBe("block");
     video.panel.dispatchEvent(new MouseEvent("mouseleave"));
-    vi.advanceTimersByTime(999);
+    vi.advanceTimersByTime(499);
     expect(video.panel.style.display).toBe("block");
     vi.advanceTimersByTime(1);
     expect(video.panel.style.display).toBe("none");
@@ -35,9 +28,8 @@ describe("Google edge panels", () => {
 
   it("keeps the panel open across the gap and cancels closing on re-entry", () => {
     video.button.dispatchEvent(new MouseEvent("mouseenter"));
-    vi.advanceTimersByTime(250);
     video.button.dispatchEvent(new MouseEvent("mouseleave"));
-    vi.advanceTimersByTime(500);
+    vi.advanceTimersByTime(250);
     video.panel.dispatchEvent(new MouseEvent("mouseenter"));
     vi.advanceTimersByTime(1000);
     expect(video.button.getAttribute("aria-expanded")).toBe("true");

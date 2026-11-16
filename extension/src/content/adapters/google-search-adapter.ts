@@ -1,6 +1,6 @@
 import type { AdapterProbeResult, AdapterSafetyStatus, SiteAdapter, UserPreferences } from "../../shared/types";
 import { TransactionLedger, type RestoreOutcome } from "./transaction-ledger";
-import { GoogleEdgePanel } from "./google-edge-panel";
+import { GoogleEdgePanel, HOVER_CLOSE_DELAY_MS } from "./google-edge-panel";
 import { AiOverviewExpander, GOOGLE_AI_ANSWER_EXPANDER } from "./google-ai-expansion";
 import { findSideSections } from "./google-sections";
 import { attachGoogleToolbarControl, canPlaceGoogleToolbar, googleToolbarBoxes } from "./google-search-toolbar";
@@ -1590,15 +1590,13 @@ export class GoogleSearchAdapter implements SiteAdapter {
       menu.style.right = `${Math.max(16, winWidth - rect.right)}px`;
     };
 
-    // Hover behaviour mirrors GoogleEdgePanel (Related searches): open after
-    // 250ms, close 1000ms after the pointer leaves; a click pins it open.
+    // Hover behaviour mirrors GoogleEdgePanel (Related searches): open on
+    // enter, close HOVER_CLOSE_DELAY_MS after the pointer leaves; a click pins it open.
     let pinned = false;
-    let openTimer: ReturnType<typeof setTimeout> | null = null;
     let closeTimer: ReturnType<typeof setTimeout> | null = null;
     const cancelHoverTimers = () => {
-      if (openTimer !== null) clearTimeout(openTimer);
       if (closeTimer !== null) clearTimeout(closeTimer);
-      openTimer = closeTimer = null;
+      closeTimer = null;
     };
 
     const openMenu = (pin = false) => {
@@ -1690,13 +1688,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
       }
     });
 
-    button.addEventListener("mouseenter", () => {
-      cancelHoverTimers();
-      openTimer = setTimeout(() => {
-        openTimer = null;
-        openMenu();
-      }, 250);
-    });
+    button.addEventListener("mouseenter", () => openMenu());
     const onHoverLeave = (event: MouseEvent | FocusEvent) => {
       const next = event.relatedTarget;
       if (next && "nodeType" in next && host.contains(next as Node)) return;
@@ -1704,7 +1696,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
       closeTimer = setTimeout(() => {
         closeTimer = null;
         if (!pinned && !host.contains(doc.activeElement)) closeMenu();
-      }, 1000);
+      }, HOVER_CLOSE_DELAY_MS);
     };
     button.addEventListener("mouseleave", onHoverLeave);
     host.addEventListener("focusout", onHoverLeave);
