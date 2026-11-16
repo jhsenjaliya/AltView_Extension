@@ -79,26 +79,34 @@ const PLACEHOLDER_TEXT =
   /^(?:(?:(?:an? )?ai overview )?(?:is not|isn't|is currently not) available(?: for this search)?|(?:generating|loading|thinking)(?: an? ai overview)?|something went wrong|ai responses may include mistakes(?:\. Learn more)?)[.!…\s]*$/i;
 
 const NON_ANSWER_TEXT_HOSTS =
-  'h1, h2, h3, h4, [role="heading"], button, [role="button"], textarea, script, style, [hidden], [aria-hidden="true"], .ai-sources, [aria-label="Sources"]';
+  'h1, h2, h3, h4, [role="heading"], button, [role="button"], textarea, script, style, [hidden], [aria-hidden="true"], .ai-sources, [aria-label="Sources"], #topstuff, #taw, .spell, .spell_orig';
 
 function matchesOrContains(element: HTMLElement, selector: string): boolean {
-  return element.matches(selector) || Boolean(element.querySelector(selector));
+  if (element.matches(selector) && isRendered(element)) return true;
+  return Array.from(element.querySelectorAll<HTMLElement>(selector)).some((node) => isRendered(node));
 }
 
 export function identitySignals(element: HTMLElement): IdentitySignal[] {
   const signals: IdentitySignal[] = [];
   const hasLabel =
     Array.from(element.querySelectorAll<HTMLElement>('h1, h2, h3, [role="heading"]')).some((heading) =>
-      AI_OVERVIEW_TITLE.test((heading.textContent || "").trim()),
+      isRendered(heading) && AI_OVERVIEW_TITLE.test((heading.textContent || "").trim()),
     ) || AI_OVERVIEW_ACCESSIBLE_NAME.test(element.getAttribute("aria-label") || "");
   if (hasLabel) signals.push("label");
   if (matchesOrContains(element, SEMANTIC_MARKERS)) signals.push("semantic-marker");
   const sharedSlotWithAi = element.matches(SHARED_SLOT) &&
-    (Boolean(element.querySelector(AI_CONTENT_MARKERS)) || AI_OVERVIEW_LEAD.test(element.textContent || ""));
-  if (element.matches(OPAQUE_MARKERS) || sharedSlotWithAi || Boolean(element.querySelector(".hdzaWe"))) {
+    (matchesOrContains(element, AI_CONTENT_MARKERS) || AI_OVERVIEW_LEAD.test(element.textContent || ""));
+  if ((element.matches(OPAQUE_MARKERS) && isRendered(element)) || sharedSlotWithAi || matchesOrContains(element, ".hdzaWe")) {
     signals.push("opaque-marker");
   }
   return signals;
+}
+
+function hasExcludedAncestorWithin(node: HTMLElement | null, root: HTMLElement): boolean {
+  for (let cur = node; cur; cur = cur === root ? null : cur.parentElement) {
+    if (cur.matches(NON_ANSWER_TEXT_HOSTS)) return true;
+  }
+  return false;
 }
 
 /** M1: rendered answer text that is not a loading, unavailable, or error placeholder. */
@@ -106,8 +114,8 @@ export function answerContent(element: HTMLElement): AnswerContent {
   const walker = element.ownerDocument.createTreeWalker(element, 4);
   const parts: string[] = [];
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    const excluded = node.parentElement?.closest(NON_ANSWER_TEXT_HOSTS);
-    if (!excluded || !element.contains(excluded)) parts.push(node.textContent || "");
+    if (!node.parentElement || !isRendered(node.parentElement)) continue;
+    if (!hasExcludedAncestorWithin(node.parentElement, element)) parts.push(node.textContent || "");
   }
   const text = parts.join(" ").replace(/\s+/g, " ").replace(/^[✨✦✧]\s*/, "").replace(/^ai\s+overview\s*/i, "").trim();
   if (!/[\p{L}\p{N}]/u.test(text)) return "empty";

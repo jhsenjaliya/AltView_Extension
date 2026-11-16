@@ -2185,4 +2185,30 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
     expect(aiUnit.contains(taw)).toBe(true);
     expect(centerCol.contains(taw)).toBe(false);
   });
+
+  it("does not detect a false AI Overview or move links right when .bzXtMb holds only a spell correction and hidden/empty AI markers", () => {
+    document.body.innerHTML = `
+      <div id="rcnt" style="display: grid; grid-template-columns: 260px repeat(12, 36px) minmax(0, 1fr);">
+        <div class="bzXtMb M8OgIe dRpWwb" id="top-notice">
+          <div id="taw" class="YNk70c">
+            <div id="topstuff">
+              <span>Showing results for <b>cortex</b> code search</span>
+              <div>Search instead for <a href="/search?q=gortex+code+search">gortex code search</a></div>
+            </div>
+          </div>
+          <div id="Odp5De"><div id="eKIzJc"><div class="hdzaWe" style="display: none"><p>Hidden placeholder</p></div></div></div>
+        </div>
+        <div id="center_col">
+          <div id="search"><div id="rso"><div class="g"><h3>Result</h3></div></div></div>
+        </div>
+      </div>`;
+
+    const probe = adapter.probe(document);
+    expect(probe.status).toBe("ineligible");
+    expect(adapter.apply(document, probe)).toBe(false);
+
+    const centerCol = document.getElementById("center_col")!;
+    expect(centerCol.style.gridColumn).toBe("");
+    expect(document.getElementById("top-notice")!.contains(document.getElementById("taw")!)).toBe(true);
+  });
 });

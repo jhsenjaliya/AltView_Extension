@@ -1799,12 +1799,12 @@ export class GoogleSearchAdapter implements SiteAdapter {
   }
 
   private resolveOverviewContainer(element: HTMLElement): HTMLElement {
-    // If element is or contains #Odp5De, prefer #Odp5De directly when valid
-    if (element.id === "Odp5De" && this.isValidAiOverview(element)) {
+    // If element is or contains #Odp5De, prefer #Odp5De directly
+    if (element.id === "Odp5De") {
       return element;
     }
     const odp = element.querySelector<HTMLElement>("#Odp5De");
-    if (odp && this.isValidAiOverview(odp)) {
+    if (odp) {
       return odp;
     }
 
@@ -1828,7 +1828,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
 
     // Keep Google's answer controller and its follow-up input in the same native component.
     const nativeAnswer = element.querySelector<HTMLElement>("#eKIzJc");
-    if (nativeAnswer && this.isValidAiOverview(nativeAnswer) && !nativeAnswer.querySelector(GOOGLE_WEB_RESULT)) {
+    if (nativeAnswer && !nativeAnswer.querySelector(GOOGLE_WEB_RESULT)) {
       return nativeAnswer;
     }
 
@@ -1930,7 +1930,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
           continue;
         }
         const container = this.resolveOverviewContainer(match);
-        if (container && this.isValidAiOverview(container) && !this.isContainedOrContains(container, results)) {
+        if (container && !container.classList.contains("bzXtMb") && this.isValidAiOverview(container) && !this.isContainedOrContains(container, results)) {
           results.push(container);
         }
       }
