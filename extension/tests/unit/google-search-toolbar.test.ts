@@ -123,4 +123,17 @@ describe("Google Tools row controls", () => {
     expect(toolbar.style.visibility).toBe("visible");
     Object.defineProperty(window, "scrollY", { configurable: true, value: originalScrollY });
   });
+
+  it("layers the toolbar above Google's full-width nav wrapper and below #searchform", () => {
+    document.body.innerHTML =
+      '<div id="searchform" style="position:relative;z-index:128"></div>' +
+      '<div class="Fgyi2e" style="position:relative;z-index:126"><div role="navigation"><a id="all" role="tab">All</a><button id="tools">Tools</button></div></div>';
+    document.getElementById("all")!.getBoundingClientRect = () => new DOMRect(180, 88, 30, 48);
+    document.getElementById("tools")!.getBoundingClientRect = () => new DOMRect(700, 88, 74, 48);
+    const { host, order } = add("time", 40);
+    dispose.push(attachGoogleToolbarControl(document, host, order));
+    const toolbar = host.parentElement!;
+    expect(Number(toolbar.style.zIndex)).toBeGreaterThan(126);
+    expect(Number(toolbar.style.zIndex)).toBeLessThan(128);
+  });
 });

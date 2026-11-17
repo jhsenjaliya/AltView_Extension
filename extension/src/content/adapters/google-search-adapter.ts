@@ -7,6 +7,7 @@ import {
   attachGoogleToolbarControl,
   canPlaceGoogleToolbar,
   clearOpenGoogleToolbarPopup,
+  GOOGLE_TOOLBAR_ARROW_HTML,
   googleToolbarBoxes,
   googleToolbarTabStyle,
   registerOpenGoogleToolbarPopup,
@@ -1627,7 +1628,6 @@ export class GoogleSearchAdapter implements SiteAdapter {
     button.id = "myspace-time-filter-button";
     button.setAttribute("aria-haspopup", "menu");
     button.setAttribute("aria-controls", "myspace-time-filter-menu");
-    button.setAttribute("popovertarget", "myspace-time-filter-menu");
     button.setAttribute("aria-expanded", "false");
     button.setAttribute("aria-label", `Filter by time: ${activeOption.label}`);
     button.style.cssText = `
@@ -1648,7 +1648,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
       box-shadow: none;
       transition: color 0.15s ease, background-color 0.15s ease;
     `;
-    button.innerHTML = `<span>${activeOption.label}</span><svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" style="flex-shrink:0;margin-left:2px;vertical-align:middle;"><path d="M7 10l5 5 5-5z"></path></svg>`;
+    button.innerHTML = `<span>${activeOption.label}</span>${GOOGLE_TOOLBAR_ARROW_HTML}`;
 
     button.addEventListener("mouseenter", () => {
       button.style.backgroundColor = "transparent";
@@ -1664,7 +1664,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
     const menu = doc.createElement("div");
     menu.id = "myspace-time-filter-menu";
     menu.setAttribute("role", "menu");
-    menu.setAttribute("popover", "auto");
+    menu.setAttribute("popover", "manual");
     menu.style.cssText = `
       position: fixed;
       inset: auto;

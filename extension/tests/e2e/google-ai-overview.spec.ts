@@ -1043,4 +1043,70 @@ test.describe("extra sections in the side column", () => {
 
     await settings.close();
   });
+
+  test("Related searches and Any time toolbar menus open over Google's full-width .Fgyi2e nav wrapper and render native arrows", async ({ page, context, extensionId }) => {
+    const settings = await useSideColumn(page, context, extensionId);
+    const toolbarUrl = "https://www.google.com/search?q=how+solar+panels+work&ie=UTF-8";
+    const html = `<!doctype html><html><head><style>
+      body { margin:0; font-family:Arial,sans-serif; }
+      #searchform { position:relative; z-index:128; height:72px; padding:10px 0; }
+      .Fgyi2e { position:relative; z-index:126; width:100%; height:54px; }
+      .GG4mbd { padding-top:6px; max-width:861px; margin-left:92px; display:flex; align-items:center; gap:16px; }
+      .GG4mbd a, .GG4mbd button { display:inline-flex; align-items:center; height:40px; }
+      #rcnt.YNk70c { display:grid; grid-template-columns:120px repeat(20, 48px) 1fr; }
+      #center_col { grid-column:2 / span 12; }
+      .g { padding:16px 0; }
+    </style></head><body>
+      <div id="searchform" class="CvDJxb YNk70c"><a id="logo">Google</a></div>
+      <div class="Fgyi2e rZj61">
+        <div role="navigation" class="GG4mbd"><a id="all-tab" role="tab">All</a><button id="hdtb-tls">Tools</button></div>
+      </div>
+      <div id="rcnt" class="YNk70c">
+        <div id="center_col"><div id="search"><div id="rso">
+          <div class="MjjYud"><div class="tF2Cxc"><div class="g"><a href="https://example.com/1"><h3>Result 1</h3></a></div></div></div>
+          <div class="MjjYud"><div class="tF2Cxc"><div class="g"><a href="https://example.com/2"><h3>Result 2</h3></a></div></div></div>
+          <div class="MjjYud" id="vid-sec"><h2>Videos</h2><p>Solar panel video</p><a href="https://example.com/v">Watch</a></div>
+        </div></div>
+        <div id="botstuff"><div id="bres"><div><h2>Related searches</h2><a href="/search?q=solar+cost">solar cost</a><a href="/search?q=solar+efficiency">solar efficiency</a></div></div></div>
+        </div>
+      </div>
+    </body></html>`;
+    await page.route(toolbarUrl, (route) => route.fulfill({ contentType: "text/html", body: html }));
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(toolbarUrl);
+
+    await expect(page.locator("html")).toHaveAttribute("data-myspace-adapter-state", "transformed");
+
+    const relatedBtn = page.locator("#myspace-google-related button").first();
+    const relatedPanel = page.locator("#myspace-google-related-panel");
+    const timeBtn = page.locator("#myspace-time-filter-button");
+    const timeMenu = page.locator("#myspace-time-filter-menu");
+
+    await expect(relatedBtn).toBeVisible();
+    await expect(timeBtn).toBeVisible();
+
+    // Both buttons use Google's native top-bar arrow span + SVG
+    for (const btn of [relatedBtn, timeBtn]) {
+      const arrowSvg = btn.locator("span.FXBAof.M5dSnd.z1asCe svg");
+      await expect(arrowSvg).toHaveAttribute("viewBox", "0 -960 960 960");
+      await expect(arrowSvg.locator("path")).toHaveAttribute("d", "M480-360L280-560H680L480-360Z");
+    }
+
+    // Hover opens, click pins open (must not be blocked by .Fgyi2e z-index:126 or double-toggled by popovertarget), second click closes
+    await relatedBtn.hover();
+    await expect(relatedPanel).toBeVisible();
+    await relatedBtn.click();
+    await expect(relatedPanel).toBeVisible();
+    await expect(relatedBtn).toHaveAttribute("aria-pressed", "true");
+    await relatedBtn.click();
+    await expect(relatedPanel).toBeHidden();
+
+    await timeBtn.hover();
+    await expect(timeMenu).toBeVisible();
+    await timeBtn.click();
+    await expect(timeMenu).toBeVisible();
+    await timeBtn.click();
+    await expect(timeMenu).toBeHidden();
+    await settings.close();
+  });
 });

@@ -1,6 +1,7 @@
 import {
   attachGoogleToolbarControl,
   clearOpenGoogleToolbarPopup,
+  GOOGLE_TOOLBAR_ARROW_HTML,
   googleToolbarTabStyle,
   registerOpenGoogleToolbarPopup,
   type GoogleToolbarTabStyle,
@@ -42,12 +43,12 @@ export class GoogleEdgePanel {
     this.button.setAttribute("aria-controls", this.panel.id);
     this.button.setAttribute("aria-expanded", "false");
     this.button.setAttribute("aria-pressed", "false");
-    this.button.setAttribute("popovertarget", this.panel.id);
+    this.button.setAttribute("aria-haspopup", "true");
     this.button.style.cssText = `font-family:${this.tabStyle.fontFamily};font-size:${this.tabStyle.fontSize};font-weight:${this.tabStyle.fontWeight};line-height:20px;padding:6px 10px;cursor:pointer;border:0;border-radius:4px;background-color:transparent;color:${this.tabStyle.color};display:inline-flex;align-items:center;gap:4px;white-space:nowrap;transition:color 0.15s ease,background-color 0.15s ease;`;
     this.label = doc.createElement("span");
     this.label.textContent = label;
     this.button.append(this.label);
-    this.button.insertAdjacentHTML("beforeend", '<svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 10l5 5 5-5z"/></svg>');
+    this.button.insertAdjacentHTML("beforeend", GOOGLE_TOOLBAR_ARROW_HTML);
     const close = doc.createElement("button");
     close.type = "button";
     close.setAttribute("aria-label", `Close ${title}`);

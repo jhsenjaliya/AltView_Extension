@@ -171,4 +171,15 @@ describe("Google edge panels", () => {
     expect(video.button.style.color).toBe("rgb(95, 99, 104)");
     expect(video.button.style.backgroundColor).toBe("transparent");
   });
+
+  it("renders Google's native top-bar dropdown arrow icon without popovertarget interference", () => {
+    const arrow = video.button.querySelector("span.FXBAof.M5dSnd.z1asCe");
+    expect(arrow).not.toBeNull();
+    expect(arrow?.getAttribute("style")).toContain("height:16px");
+    expect(arrow?.getAttribute("style")).toContain("width:16px");
+    const svg = arrow?.querySelector("svg");
+    expect(svg?.getAttribute("viewBox")).toBe("0 -960 960 960");
+    expect(svg?.querySelector("path")?.getAttribute("d")).toBe("M480-360L280-560H680L480-360Z");
+    expect(video.button.hasAttribute("popovertarget")).toBe(false);
+  });
 });

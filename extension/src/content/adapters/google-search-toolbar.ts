@@ -112,6 +112,30 @@ export function canPlaceGoogleToolbar(doc: Document): boolean {
   return layout.middle === undefined ? doc.body.getBoundingClientRect().width === 0 : layout.available >= 88;
 }
 
+export const GOOGLE_TOOLBAR_ARROW_HTML =
+  '<span class="FXBAof M5dSnd z1asCe" style="display:inline-block;height:16px;line-height:16px;width:16px;flex-shrink:0"><svg focusable="false" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960" style="display:block;height:100%;width:100%;fill:currentColor"><path d="M480-360L280-560H680L480-360Z"></path></svg></span>';
+
+function parseZIndex(win: Window | null, el: Element | null): number {
+  if (!win || !el) return 0;
+  const z = Number.parseInt(win.getComputedStyle(el).zIndex, 10);
+  return Number.isFinite(z) ? z : 0;
+}
+
+function toolbarZIndex(doc: Document, rows: HTMLElement[]): string {
+  const win = doc.defaultView;
+  let navZ = 0;
+  for (const row of rows) {
+    let cur: HTMLElement | null = row;
+    while (cur && cur !== doc.body && cur !== doc.documentElement) {
+      navZ = Math.max(navZ, parseZIndex(win, cur));
+      cur = cur.parentElement;
+    }
+  }
+  const headerZ = parseZIndex(win, doc.getElementById("searchform"));
+  const minZ = Math.max(127, navZ + 1);
+  return String(headerZ > navZ + 1 ? Math.min(minZ, headerZ - 1) : minZ);
+}
+
 /** Share Google's unused Tools-row space without reparenting its native navigation. */
 export function attachGoogleToolbarControl(doc: Document, host: HTMLElement, order: number, position = () => {}): () => void {
   let toolbar = toolbars.get(doc);
@@ -121,7 +145,7 @@ export function attachGoogleToolbarControl(doc: Document, host: HTMLElement, ord
     element.setAttribute("data-myspace-managed", "true");
     element.setAttribute("role", "group");
     element.setAttribute("aria-label", "Search result options");
-    element.style.cssText = "position:absolute;right:24px;display:flex;align-items:center;gap:4px;max-width:calc(100vw - 48px);overflow-x:auto;scrollbar-width:thin;white-space:nowrap;z-index:1;visibility:hidden;";
+    element.style.cssText = "position:absolute;right:24px;display:flex;align-items:center;gap:4px;max-width:calc(100vw - 48px);overflow-x:auto;scrollbar-width:thin;white-space:nowrap;z-index:127;visibility:hidden;";
     const controls = new Map<HTMLElement, Control>();
     const win = doc.defaultView;
     const observed = new Set<Element>();
@@ -156,6 +180,7 @@ export function attachGoogleToolbarControl(doc: Document, host: HTMLElement, ord
         : (origin?.top ?? 0) + (parent?.clientTop ?? 0) - (parent?.scrollTop ?? 0);
       const docMiddle = middle - y;
       element.style.maxWidth = `${available}px`;
+      element.style.zIndex = toolbarZIndex(doc, rows);
       element.style.top = `${docMiddle - element.getBoundingClientRect().height / 2}px`;
       element.style.visibility = docMiddle > 0 && available >= 88 ? "visible" : "hidden";
       for (const control of controls.values()) control.position();
