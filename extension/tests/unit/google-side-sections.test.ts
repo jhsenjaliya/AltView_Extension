@@ -184,16 +184,21 @@ describe("Google side column for extra sections", () => {
     expect(document.getElementById("myspace-google-side")).toBeNull();
   });
 
-  it("puts the column into Google's page grid beside the results without restyling them", () => {
+  it("puts the column into Google's page grid beside the results and aligns both on the same grid row", () => {
     document.body.innerHTML = page(result("r1") + section("paa", "People also ask"), "", "display:grid");
     const center = document.getElementById("center_col")!;
     expect(adapter.apply(document, adapter.probe(document))).toBe(true);
     const column = document.getElementById("myspace-google-side")!;
     expect(column.previousElementSibling).toBe(center);
     expect(column.style.gridColumn).toBe("14 / -1");
+    expect(column.style.gridRow).toBe("1");
     expect(column.style.position).toBe("");
     expect(column.getAttribute("role")).toBe("complementary");
+    expect(center.style.gridColumn).toBe("2 / span 12");
+    expect(center.style.gridRow).toBe("1");
+    adapter.restore();
     expect(center.hasAttribute("style")).toBe(false);
+    expect(document.getElementById("myspace-google-side")).toBeNull();
   });
 
   it("falls back to Tools row dropdowns when the window narrows, and back again when it widens", () => {
@@ -289,6 +294,99 @@ describe("Google side column for extra sections", () => {
     expect(adapter.probe(document)).toMatchObject({ status: "eligible", reason: "transformed" });
     expect(document.querySelector("#myspace-google-related-panel > #related")).not.toBeNull();
     expect(document.getElementById("myspace-google-videos")).toBeNull();
+  });
+
+  it("extracts Videos, Short videos, and Images to the right grid column even when #center_col spans the full grid width", () => {
+    history.replaceState(null, "", "?q=how+solar+panels+work&tbs=qdr:y");
+    document.body.innerHTML = page(
+      result("r1") +
+        section("vid", "Videos") +
+        section("shorts", "Short videos") +
+        section("imgs", "Images"),
+      "",
+      "display:grid",
+    );
+    const center = document.getElementById("center_col")!;
+    Object.defineProperty(center, "getBoundingClientRect", {
+      configurable: true,
+      value: () => new DOMRect(280, 120, 1377, 1200),
+    });
+
+    const probe = adapter.probe(document);
+    expect(probe.status).toBe("eligible");
+    expect(adapter.apply(document, probe)).toBe(true);
+
+    const side = document.getElementById("myspace-google-side")!;
+    expect(ids(side)).toEqual(["vid", "shorts", "imgs"]);
+    expect(center.style.gridColumn).toBe("2 / span 12");
+    expect(center.style.gridRow).toBe("1");
+    expect(side.style.gridColumn).toBe("14 / -1");
+    expect(side.style.gridRow).toBe("1");
+  });
+
+  it("shifts the left gutter with a top Businesses map and puts related products & forums in the right grid column beside results", () => {
+    history.replaceState(null, "", "?q=plumber+near+me");
+    const tracks = `260px ${"36px ".repeat(20)}300px`;
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 1700 });
+    document.body.innerHTML =
+      `<div id="searchform" class="YNk70c" style="grid-template-columns:${tracks}"><a id="logo">Google</a></div>` +
+      `<div id="rcnt" style="display:grid;grid-template-columns:${tracks}">` +
+      `  <div class="bzXtMb M8OgIe dRpWwb" id="map-block"><div class="YNk70c" id="map-grid" style="grid-template-columns:${tracks}">` +
+      `    <div id="Odp5De"><h2>Businesses</h2><div aria-label="Businesses: Location results"><p>Counsil Plumbing</p></div></div>` +
+      `  </div></div>` +
+      `  <div id="center_col"><div id="search"><div id="rso">` +
+      `    ${result("r1")}` +
+      `    ${section("forums", "Discussions and forums")}` +
+      `    <div class="MjjYud" id="products-outer"><div><div class="ULSxyf" id="products"><h2><style>.x{}</style>Find related products &amp; services</h2><p>Pipe wrench</p></div></div></div>` +
+      `  </div></div></div>` +
+      `</div>`;
+
+    const rcnt = document.getElementById("rcnt")!;
+    const center = document.getElementById("center_col")!;
+    const mapGrid = document.getElementById("map-grid")!;
+    const placeBox = (el: Element, left: number, right: number, top = 0, bottom = 800) => {
+      Object.defineProperty(el, "getBoundingClientRect", {
+        configurable: true,
+        value: () => ({ left, right, width: right - left, top, bottom, height: bottom - top, x: left, y: top, toJSON: () => ({}) }),
+      });
+    };
+    placeBox(rcnt, 0, 1700, 120, 1200);
+    placeBox(center, 280, 932, 420, 1200);
+    placeBox(document.getElementById("logo")!, 124, 216, 20, 60);
+
+    const applyAndCheck = () => {
+      const probe = adapter.probe(document);
+      expect(probe.target?.id).toBe("forums");
+      expect(adapter.apply(document, probe)).toBe(true);
+    };
+    // Assign side coordinates before apply triggers centerLayout on first attach
+    const origAfter = center.after.bind(center);
+    center.after = (...nodes: (Node | string)[]) => {
+      origAfter(...nodes);
+      for (const n of nodes) {
+        if (n instanceof HTMLElement && n.id === "myspace-google-side") {
+          placeBox(n, 952, 1552, 420, 900);
+        }
+      }
+    };
+
+    applyAndCheck();
+
+    const side = document.getElementById("myspace-google-side")!;
+    expect(ids(side)).toEqual(["products-outer", "forums"]);
+    expect(center.style.gridColumn).toBe("2 / span 12");
+    expect(center.style.gridRow).toBe("2");
+    expect(side.style.gridColumn).toBe("14 / -1");
+    expect(side.style.gridRow).toBe("2");
+    const centered = `214px ${"36px ".repeat(20)}minmax(0px, 1fr)`;
+    expect(rcnt.style.gridTemplateColumns).toBe(centered);
+    expect(document.getElementById("searchform")!.style.gridTemplateColumns).toBe(centered);
+    expect(mapGrid.style.gridTemplateColumns).toBe(centered);
+
+    adapter.restore();
+    expect(rcnt.style.gridTemplateColumns).toBe(tracks);
+    expect(mapGrid.style.gridTemplateColumns).toBe(tracks);
+    expect(document.getElementById("myspace-google-side")).toBeNull();
   });
 
   it("lists rules in priority order after Google's own side panel (priority 1)", () => {

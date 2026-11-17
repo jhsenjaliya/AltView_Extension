@@ -85,11 +85,20 @@ export function isMainAnswer(doc: Document, kind: SideSectionKind): boolean {
   return false;
 }
 
+function headingText(heading: HTMLElement): string {
+  if (!heading.querySelector("style, script, template")) {
+    return heading.textContent || "";
+  }
+  const clone = heading.cloneNode(true) as HTMLElement;
+  for (const ignored of clone.querySelectorAll("style, script, template")) ignored.remove();
+  return clone.textContent || "";
+}
+
 /** Whether a block holds no section title of another kind (item titles inside it do not count). */
 function holdsOnly(block: HTMLElement, rule: SideSectionRule): boolean {
   return !Array.from(block.querySelectorAll<HTMLElement>('h2, [role="heading"][aria-level="2"]')).some((heading) => {
     if (!isRendered(heading)) return false;
-    const other = ruleForHeading(heading.textContent || "");
+    const other = ruleForHeading(headingText(heading));
     return Boolean(other && other.kind !== rule.kind);
   });
 }
@@ -150,7 +159,7 @@ export function findSideSections(doc: Document, options: { skip?: (block: HTMLEl
   for (const scope of scopes) {
     for (const heading of scope.querySelectorAll<HTMLElement>('h2, h3, [role="heading"]')) {
       if (innermostScope(heading) !== scope) continue;
-      const rule = ruleForHeading(heading.textContent || "");
+      const rule = ruleForHeading(headingText(heading));
       // Google hides some section titles visually and keeps them for screen readers (People also
       // ask, live 2026-11-14), so only the section itself must be rendered.
       if (!rule || heading.closest(NEVER_MOVED)) continue;
@@ -162,14 +171,26 @@ export function findSideSections(doc: Document, options: { skip?: (block: HTMLEl
         while (block.parentElement && block.parentElement !== scope) block = block.parentElement;
       }
       if (block === scope || block.parentElement === null) continue;
+      let sectionBlock: HTMLElement = block;
       // Climb through wrappers that hold only this section.
-      while (block.parentElement && block.parentElement !== scope && block.parentElement.children.length === 1) {
-        block = block.parentElement;
+      while (sectionBlock.parentElement && sectionBlock.parentElement !== scope) {
+        const parent: HTMLElement = sectionBlock.parentElement;
+        if (parent.matches(NEVER_MOVED) || parent.querySelector(NEVER_MOVED) || !holdsOnly(parent, rule)) {
+          break;
+        }
+        const visibleSiblings = (Array.from(parent.children) as HTMLElement[]).filter(
+          (child) => !child.matches("script, style, template") && isRendered(child),
+        );
+        if (visibleSiblings.length === 1 || parent.matches(".MjjYud, .ULSxyf")) {
+          sectionBlock = parent;
+          continue;
+        }
+        break;
       }
-      if (block.matches(NEVER_MOVED) || block.querySelector(NEVER_MOVED) || !holdsOnly(block, rule)) continue;
-      if (!isRendered(block) || !hasRenderedContent(block) || (rule.kind === "related" && !linksToSearches(doc, block))) continue;
-      if (options.skip?.(block)) continue;
-      const candidate = block;
+      if (sectionBlock.matches(NEVER_MOVED) || sectionBlock.querySelector(NEVER_MOVED) || !holdsOnly(sectionBlock, rule)) continue;
+      if (!isRendered(sectionBlock) || !hasRenderedContent(sectionBlock) || (rule.kind === "related" && !linksToSearches(doc, sectionBlock))) continue;
+      if (options.skip?.(sectionBlock)) continue;
+      const candidate = sectionBlock;
       if (found.some((section) => section.block === candidate || section.block.contains(candidate) || candidate.contains(section.block))) {
         continue;
       }

@@ -58,12 +58,19 @@ describe("tie query AI boundaries and native fallback", () => {
     const imageModule = document.getElementById("tie-images")!;
     const originalImageParent = imageModule.parentElement;
     expect(adapter.apply(document, adapter.probe(document))).toBe(true);
-    expect(root.getAttribute("style")).toBe(originalRoot);
-    expect(center.getAttribute("style")).toBe(originalCenter);
+    if (display === "grid") {
+      expect(center.style.gridColumn).toBe("2 / span 12");
+      expect(center.style.gridRow).toBe("1");
+    } else {
+      expect(root.getAttribute("style")).toBe(originalRoot);
+      expect(center.getAttribute("style")).toBe(originalCenter);
+    }
     const column = document.getElementById("myspace-google-side")!;
     expect(Array.from(column.children).map((node) => node.id)).toEqual(["tie-images"]);
     expect(document.querySelector("#myspace-google-related-panel > #tie-related")).not.toBeNull();
     adapter.restore();
+    expect(root.getAttribute("style")).toBe(originalRoot);
+    expect(center.getAttribute("style")).toBe(originalCenter);
     expect(imageModule.parentElement).toBe(originalImageParent);
     expect(document.getElementById("myspace-google-side")).toBeNull();
     expect(document.getElementById("myspace-google-result-styles")).toBeNull();

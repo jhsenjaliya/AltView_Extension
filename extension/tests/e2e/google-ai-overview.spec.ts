@@ -990,4 +990,57 @@ test.describe("extra sections in the side column", () => {
     await expect(page.locator("#myspace-google-paa")).toHaveCount(0);
     await settings.close();
   });
+
+  test("without an AI Overview on a full-width CSS grid with a top map, centers the gutter and aligns side sections beside results", async ({ page, context, extensionId }) => {
+    const settings = await useSideColumn(page, context, extensionId);
+    const gridUrl = "http://127.0.0.1:4173/tests/fixtures/google-search-map-grid.html?q=plumber+near+me";
+    const tracks = `260px ${"36px ".repeat(20)}minmax(0px, 1fr)`;
+    const html = `<!doctype html><html lang="en"><head><meta charset="UTF-8"><title>plumber near me</title><style>
+      * { box-sizing:border-box; } body { margin:0; font:14px Arial,sans-serif; }
+      .YNk70c { display:grid; grid-template-columns:${tracks}; column-gap:20px; }
+      #searchform { padding:16px 0; }
+      #logo { grid-column:1; justify-self:end; margin-right:24px; }
+      #map-block, #map-grid > div { grid-column:2 / -1; height:180px; background:#eef; }
+      #center_col { grid-column:2 / -1; }
+      .g { padding:24px 0; border-bottom:1px solid #eee; }
+    </style></head><body>
+      <div id="searchform" class="YNk70c"><a id="logo">Google</a></div>
+      <div id="rcnt" class="YNk70c">
+        <div class="bzXtMb M8OgIe" id="map-block"><div class="YNk70c" id="map-grid"><div id="Odp5De"><h2>Businesses</h2><div>Map results</div></div></div></div>
+        <div id="center_col"><div id="search"><div id="rso">
+          <div class="MjjYud"><div class="tF2Cxc"><div class="g"><a href="https://example.com/p1"><h3>Local Plumber 1</h3></a></div></div></div>
+          <div class="MjjYud"><div class="tF2Cxc"><div class="g"><a href="https://example.com/p2"><h3>Local Plumber 2</h3></a></div></div></div>
+          <div class="MjjYud"><div class="tF2Cxc"><div class="g"><a href="https://example.com/p3"><h3>Local Plumber 3</h3></a></div></div></div>
+          <div class="ULSxyf" id="vid-sec"><h2>Videos</h2><p>Pipe repair video</p><a href="https://example.com/v">Watch</a></div>
+          <div class="ULSxyf" id="shorts-sec"><h2>Short videos</h2><p>Quick fix clip</p><a href="https://example.com/s">Clip</a></div>
+          <div class="ULSxyf" id="img-sec"><h2>Images</h2><img alt="Pipe" src="data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAA="><a href="/search?q=pipe&udm=2">More images</a></div>
+          <div class="MjjYud" id="forums-sec"><h2>Discussions and forums</h2><a href="https://example.com/f">Forum thread</a></div>
+          <div class="MjjYud" id="products-sec"><h2>Find related products &amp; services</h2><a href="https://example.com/prod">Pipe kit</a></div>
+        </div></div></div>
+      </div>
+    </body></html>`;
+    await page.route(gridUrl, (route) => route.fulfill({ contentType: "text/html", body: html }));
+    await page.setViewportSize({ width: 1680, height: 1000 });
+    await page.goto(gridUrl);
+
+    await expect(page.locator("html")).toHaveAttribute("data-myspace-adapter-state", "transformed");
+    const side = page.locator("#myspace-google-side");
+    await expect(side).toBeVisible();
+    await expect(side.locator("> *")).toHaveCount(5);
+
+    const mapBox = (await page.locator("#map-block").boundingBox())!;
+    const resultsBox = (await page.locator("#center_col").boundingBox())!;
+    const sideBox = (await side.boundingBox())!;
+
+    // Left gutter was shifted left so results start closer to the left edge than Google's 260px gutter.
+    expect(resultsBox.x).toBeLessThan(260);
+    // Map spans above both columns and aligns with results on the left.
+    expect(Math.abs(mapBox.x - resultsBox.x)).toBeLessThanOrEqual(2);
+    expect(resultsBox.y).toBeGreaterThanOrEqual(mapBox.y + mapBox.height - 2);
+    // Side column sits to the right of results at the exact same vertical top (never pushed below results).
+    expect(sideBox.x).toBeGreaterThanOrEqual(resultsBox.x + resultsBox.width - 2);
+    expect(Math.abs(sideBox.y - resultsBox.y)).toBeLessThanOrEqual(2);
+
+    await settings.close();
+  });
 });

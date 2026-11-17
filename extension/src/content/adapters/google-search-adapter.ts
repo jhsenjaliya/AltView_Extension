@@ -1048,6 +1048,36 @@ export class GoogleSearchAdapter implements SiteAdapter {
     this.sideHost = host;
     const results = doc.getElementById("center_col") ?? doc.getElementById("rso");
     if (results) this.panes = { results, overview: host };
+    const centerCol = doc.getElementById("center_col");
+    const rcnt = doc.getElementById("rcnt") ?? centerCol?.parentElement ?? null;
+    const win = doc.defaultView;
+    if (
+      rcnt &&
+      centerCol &&
+      this.layoutParent(centerCol) === rcnt &&
+      this.layoutParent(host) === rcnt &&
+      win?.getComputedStyle(rcnt).display === "grid"
+    ) {
+      if (rcnt !== doc.body) {
+        this.ledger.setAttribute(rcnt, "data-myspace-managed", "true");
+        this.ledger.setStyle(rcnt, "width", "100%", "important");
+        this.ledger.setStyle(rcnt, "max-width", "100%", "important");
+        this.ledger.setStyle(rcnt, "box-sizing", "border-box", "important");
+      }
+      const paneRow = String(this.paneRow(rcnt, centerCol, host));
+      this.ledger.setAttribute(centerCol, "data-myspace-managed", "true");
+      this.ledger.setStyle(centerCol, "grid-column", "2 / span 12", "important");
+      this.ledger.setStyle(centerCol, "grid-row", paneRow, "important");
+      this.ledger.setStyle(centerCol, "align-self", "start", "important");
+      this.ledger.setStyle(host, "grid-column", "14 / -1", "important");
+      this.ledger.setStyle(host, "grid-row", paneRow, "important");
+      this.ledger.setStyle(host, "align-self", "start", "important");
+      this.stopCentering();
+      const recenter = () => this.centerLayout(doc, rcnt, centerCol, host);
+      recenter();
+      win.addEventListener("resize", recenter, { passive: true });
+      this.detachRecenterListener = () => win.removeEventListener("resize", recenter);
+    }
     return host;
   }
 
@@ -1067,9 +1097,10 @@ export class GoogleSearchAdapter implements SiteAdapter {
     column.setAttribute("aria-label", "More from this search");
     this.ledger.recordCreatedElement(column);
     if (rcnt && this.layoutParent(centerCol) === rcnt && win.getComputedStyle(rcnt).display === "grid") {
-      // An auto row after the results column lands in the results' row, so the results stay untouched.
+      // Pin both results and side column to the same grid row so full-width #center_col cannot push it below.
       centerCol.after(column);
-      column.style.cssText = "grid-column:14 / -1;align-self:start;box-sizing:border-box;" +
+      const paneRow = String(this.paneRow(rcnt, centerCol, column));
+      column.style.cssText = `grid-column:14 / -1;grid-row:${paneRow};align-self:start;box-sizing:border-box;` +
         `min-width:0;max-width:${SIDE_COLUMN_MAX_WIDTH_PX}px;padding:0 ${SIDE_COLUMN_EDGE_PADDING} 0 ${PANE_WHITESPACE_PADDING};`;
       return column;
     }
@@ -2093,8 +2124,18 @@ export class GoogleSearchAdapter implements SiteAdapter {
     const width = doc.defaultView?.innerWidth ?? 0;
     if (width < TWO_COLUMN_MIN_VIEWPORT) return false;
     if (this.nativeSidePanel(doc)) return true;
+    const centerCol = doc.getElementById("center_col");
+    const rcnt = doc.getElementById("rcnt") ?? centerCol?.parentElement ?? null;
+    if (
+      rcnt &&
+      centerCol &&
+      this.layoutParent(centerCol) === rcnt &&
+      doc.defaultView?.getComputedStyle(rcnt).display === "grid"
+    ) {
+      return true;
+    }
     // 652px results + 36px gutter + 360px column + 24px outer margin.
-    const results = doc.getElementById("center_col") ?? doc.getElementById("rso");
+    const results = centerCol ?? doc.getElementById("rso");
     const right = results?.getBoundingClientRect().right ?? 0;
     return !(right > 0 && width - right - 36 - 24 < 360);
   }

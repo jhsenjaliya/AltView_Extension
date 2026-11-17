@@ -124,6 +124,13 @@ describe("geometry contract", () => {
     expect(checkGeometry(null, observation({ overview: { left: 600, top: 200, right: 1300, bottom: 900 } }))).toBe("POST_APPLY_OVERLAP");
   });
 
+  it("reports panes stacked vertically instead of side-by-side", () => {
+    expect(checkGeometry(null, observation({
+      results: { left: 100, top: 200, right: 700, bottom: 600 },
+      overview: { left: 740, top: 600, right: 1300, bottom: 900 },
+    }))).toBe("POST_APPLY_OVERLAP");
+  });
+
   it("does not treat stacked panes as overlapping", () => {
     expect(boxesOverlap({ left: 0, top: 0, right: 500, bottom: 100 }, { left: 0, top: 100, right: 500, bottom: 300 }, 2)).toBe(false);
   });

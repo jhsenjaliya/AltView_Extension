@@ -251,7 +251,12 @@ export function checkGeometry(
   if (after.horizontalOverflow > baseOverflow + tolerancePx) return "POST_APPLY_OVERFLOW";
 
   const panes = [after.results, after.overview].filter(isMeasurable);
-  if (panes.length === 2 && boxesOverlap(panes[0]!, panes[1]!, tolerancePx)) return "POST_APPLY_OVERLAP";
+  if (panes.length === 2) {
+    if (boxesOverlap(panes[0]!, panes[1]!, tolerancePx)) return "POST_APPLY_OVERLAP";
+    // Both panes must sit side by side rather than stacking vertically one below the other.
+    const sharedVertical = Math.min(panes[0]!.bottom, panes[1]!.bottom) - Math.max(panes[0]!.top, panes[1]!.top);
+    if (sharedVertical <= tolerancePx) return "POST_APPLY_OVERLAP";
+  }
   for (const pane of panes) {
     if (pane.right - pane.left < minPaneWidthPx) return "POST_APPLY_CLIPPED";
     if (pane.left < -tolerancePx || pane.right > after.viewportWidth + tolerancePx) return "POST_APPLY_CLIPPED";
