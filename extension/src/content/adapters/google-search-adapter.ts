@@ -487,6 +487,11 @@ export class GoogleSearchAdapter implements SiteAdapter {
         this.ledger.setStyle(suggestion, "box-sizing", "border-box", "important");
         this.ledger.setStyle(suggestion, "display", "block", "important");
         this.ledger.setStyle(suggestion, "margin-bottom", "16px", "important");
+        for (const sub of suggestion.querySelectorAll<HTMLElement>(".X8u6Oc")) {
+          this.ledger.setAttribute(sub, "data-myspace-managed", "true");
+          this.ledger.setStyle(sub, "display", "block", "important");
+          this.ledger.setStyle(sub, "margin-top", "4px", "important");
+        }
         this.clampInternalGrids(suggestion);
         this.ledger.relocate(suggestion, centerCol, insertionPoint);
       }
@@ -664,6 +669,14 @@ export class GoogleSearchAdapter implements SiteAdapter {
     for (const bar of Array.from(followUpBars)) {
       this.ledger.setAttribute(bar, "data-myspace-managed", "true");
       this.ledger.setStyle(bar, "max-width", "100%", "important");
+    }
+    const stickyFollowUps = railHost.querySelectorAll<HTMLElement>(
+      '.eYq7id, .lk8i6, [style*="position: sticky"], [style*="position:sticky"]',
+    );
+    for (const sticky of Array.from(stickyFollowUps)) {
+      this.ledger.setAttribute(sticky, "data-myspace-managed", "true");
+      this.ledger.setStyle(sticky, "position", "relative", "important");
+      this.ledger.setStyle(sticky, "bottom", "auto", "important");
     }
 
     this.mode = customAnswers ? "custom-answers" : "ai-overview";
@@ -1069,9 +1082,17 @@ export class GoogleSearchAdapter implements SiteAdapter {
       this.ledger.setStyle(centerCol, "grid-column", "2 / span 12", "important");
       this.ledger.setStyle(centerCol, "grid-row", paneRow, "important");
       this.ledger.setStyle(centerCol, "align-self", "start", "important");
+      this.ledger.setAttribute(host, "data-myspace-managed", "true");
       this.ledger.setStyle(host, "grid-column", "14 / -1", "important");
       this.ledger.setStyle(host, "grid-row", paneRow, "important");
       this.ledger.setStyle(host, "align-self", "start", "important");
+      this.ledger.setStyle(host, "min-width", "0", "important");
+      this.ledger.setStyle(host, "width", "100%", "important");
+      this.ledger.setStyle(host, "max-width", `${SIDE_COLUMN_MAX_WIDTH_PX}px`, "important");
+      this.ledger.setStyle(host, "box-sizing", "border-box", "important");
+      this.ledger.setStyle(host, "margin-left", "0", "important");
+      this.ledger.setStyle(host, "padding-left", PANE_WHITESPACE_PADDING, "important");
+      this.ledger.setStyle(host, "padding-right", SIDE_COLUMN_EDGE_PADDING, "important");
       this.stopCentering();
       const recenter = () => this.centerLayout(doc, rcnt, centerCol, host);
       recenter();

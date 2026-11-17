@@ -92,3 +92,59 @@ for (const side of ["left", "right"] as const) {
     await settings.close();
   });
 }
+
+test("unsticks sticky follow-up wrapper in AI Overview and avoids clipping wide #rhs carousels", async ({ page, context, extensionId }) => {
+  await page.setViewportSize({ width: 1680, height: 1000 });
+  const settings = await context.newPage();
+  await settings.goto(`chrome-extension://${extensionId}/config.html`);
+  await settings.evaluate(async () => {
+    await chrome.storage.sync.set({
+      myspace_user_preferences: {
+        enabled: true,
+        siteRestructuringEnabled: true,
+        googleSearchAiOverviewSide: "right",
+        googleSearchExtraSections: "side",
+      },
+    });
+  });
+
+  // 1. Sticky .eYq7id wrapper inside live-structure AI Overview stays non-overlapping
+  const aioUrl = "https://www.google.com/search?q=sticky-followup-regression";
+  const aioHtml = readFileSync("tests/fixtures/google-search-live-structure.html", "utf8")
+    .replace("</head>", "<style>.spacer{height:1600px}</style></head>")
+    .replace(
+      '<div class="lACQkd"><textarea aria-label="Ask anything"></textarea></div>',
+      '<div class="spacer">Long AI overview body content</div><div class="eYq7id lk8i6" style="position: sticky; bottom: 0px;"><div class="lACQkd"><textarea aria-label="Ask anything"></textarea></div></div>',
+    );
+  await page.route(aioUrl, (route) => route.fulfill({ contentType: "text/html", body: aioHtml }));
+  await page.goto(aioUrl);
+  await expect(page.locator("html")).toHaveAttribute("data-myspace-adapter-state", "transformed");
+  const pos = await page.locator(".eYq7id").evaluate((el) => getComputedStyle(el).position);
+  expect(pos).toBe("relative");
+  const spacerBox = (await page.locator(".spacer").boundingBox())!;
+  const stickyBox = (await page.locator(".eYq7id").boundingBox())!;
+  expect(stickyBox.y).toBeGreaterThanOrEqual(spacerBox.y + spacerBox.height);
+
+  // 2. Native #rhs receiving wide carousel sections stays constrained <= 600px without POST_APPLY_CLIPPED
+  const rhsUrl = "https://www.google.com/search?q=broadcom+stock";
+  const rhsHtml = `<!doctype html><html><head><style>
+    #rcnt { display: grid; grid-template-columns: 260px repeat(20, 36px) 280px; column-gap: 20px; width: 100%; }
+    #center_col { grid-column: 2 / span 12; width: 652px; }
+    #rhs { grid-column: span 7 / -2; }
+  </style></head><body>
+    <div id="rcnt">
+      <div id="center_col"><div id="search"><div id="rso">
+        <div class="ULSxyf" id="news-sec"><div class="MjjYud"><h2 role="heading" aria-level="2">News</h2><div class="SePcAf" style="width:1048px;height:40px">Wide carousel</div></div></div>
+        <div class="MjjYud"><div class="tF2Cxc"><a href="https://example.com/1"><h3>Broadcom Inc</h3></a></div></div>
+      </div></div></div>
+      <div id="rhs"><div id="jOAHU"><h2>Overview</h2><p>Broadcom Inc.</p></div></div>
+    </div>
+  </body></html>`;
+  await page.route(rhsUrl, (route) => route.fulfill({ contentType: "text/html", body: rhsHtml }));
+  await page.goto(rhsUrl);
+  await expect(page.locator("html")).toHaveAttribute("data-myspace-adapter-state", "transformed");
+  const rhsBox = (await page.locator("#rhs").boundingBox())!;
+  expect(rhsBox.width).toBeLessThanOrEqual(600);
+  await expect(page.locator("#rhs #news-sec")).toBeVisible();
+  await settings.close();
+});

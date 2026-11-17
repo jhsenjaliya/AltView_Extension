@@ -40,7 +40,9 @@ describe("Google side column for extra sections", () => {
 
   it.each([
     ["Videos", "videos"], ["Short videos", "videos"], ["Popular products", "products"], ["More products", "products"],
-    ["Find related products & services", "products"], ["Top stories", "top-stories"], ["People also ask", "questions"],
+    ["Find related products & services", "products"], ["Top stories", "top-stories"], ["News", "top-stories"],
+    ["Latest news", "top-stories"], ["In the news", "top-stories"], ["Also in the news", "top-stories"],
+    ["People also ask", "questions"],
     ["Images", "images"], ["What people are saying", "discussions"], ["Discussions and forums", "discussions"],
     ["Latest posts from Taylor Swift", "discussions"], ["Songs", "carousel"], ["Albums", "carousel"],
     ["People also search for", "related"], ["Related searches", "related"],
@@ -387,6 +389,37 @@ describe("Google side column for extra sections", () => {
     expect(rcnt.style.gridTemplateColumns).toBe(tracks);
     expect(mapGrid.style.gridTemplateColumns).toBe(tracks);
     expect(document.getElementById("myspace-google-side")).toBeNull();
+  });
+
+  it("constrains native #rhs with 600px max-width and 40px left padding and moves News sections unless query asks for news", () => {
+    history.replaceState(null, "", "?q=broadcom+stock");
+    const tracks = `260px ${"36px ".repeat(20)}280px`;
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 1680 });
+    document.body.innerHTML =
+      `<div id="rcnt" style="display:grid;grid-template-columns:${tracks}">` +
+      `  <div id="center_col"><div id="search"><div id="rso">${section("news", "News")}${result("r1")}</div></div></div>` +
+      `  <div id="rhs" style="margin-left:16px"><div id="jOAHU"><h2>Overview</h2><p>Broadcom Inc.</p></div></div>` +
+      `</div>`;
+
+    const rhs = document.getElementById("rhs")!;
+    const probe = adapter.probe(document);
+    expect(adapter.apply(document, probe)).toBe(true);
+    expect(ids(rhs)).toEqual(["jOAHU", "news"]);
+    expect(rhs.style.minWidth).toBe("0px");
+    expect(rhs.style.width).toBe("100%");
+    expect(rhs.style.maxWidth).toBe("600px");
+    expect(rhs.style.boxSizing).toBe("border-box");
+    expect(rhs.style.marginLeft).toBe("0px");
+    expect(rhs.style.paddingLeft).toBe("40px");
+    expect(rhs.style.paddingRight).toBe("40px");
+
+    adapter.restore();
+    expect(rhs.style.marginLeft).toBe("16px");
+    expect(rhs.style.maxWidth).toBe("");
+    expect(document.querySelector("#rso #news")).not.toBeNull();
+
+    history.replaceState(null, "", "?q=broadcom+stock+news");
+    expect(findSideSections(document).some((s) => s.block.id === "news")).toBe(false);
   });
 
   it("lists rules in priority order after Google's own side panel (priority 1)", () => {

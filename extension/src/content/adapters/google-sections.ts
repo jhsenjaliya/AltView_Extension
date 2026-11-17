@@ -32,7 +32,7 @@ export const SIDE_SECTION_RULES: readonly SideSectionRule[] = [
     priority: 3,
     heading: /^(?:popular products|more products|products|find related products\s*(?:&|and)\s*services)$/i,
   },
-  { kind: "top-stories", priority: 4, heading: /^top stories$/i },
+  { kind: "top-stories", priority: 4, heading: /^(?:top stories|latest news|in the news|also in the news|news)$/i },
   { kind: "questions", priority: 5, heading: /^people also ask$/i },
   { kind: "images", priority: 6, heading: /^images$/i },
   {
@@ -51,6 +51,7 @@ export const SIDE_SECTION_RULES: readonly SideSectionRule[] = [
 // A query that asks for the section itself makes it the main answer, so it stays with results.
 const VIDEO_INTENT = /\b(?:videos?|youtube)\b/i;
 const IMAGE_INTENT = /\b(?:images?|pictures?|photos?|pics|wallpapers?)\b/i;
+const NEWS_INTENT = /\bnews\b/i;
 
 // Content that must never leave the results column, so a block containing it is not a section.
 // Fields inside a section (e.g. a follow-up box) are fine: a focused one blocks the move instead.
@@ -82,6 +83,7 @@ export function isMainAnswer(doc: Document, kind: SideSectionKind): boolean {
   const query = queryOf(doc);
   if (kind === "videos") return VIDEO_INTENT.test(query);
   if (kind === "images") return IMAGE_INTENT.test(query);
+  if (kind === "top-stories") return NEWS_INTENT.test(query);
   return false;
 }
 

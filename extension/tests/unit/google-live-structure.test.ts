@@ -67,4 +67,37 @@ describe("Google's live AI component and transparent grid wrapper", () => {
     adapter.restore();
     expect(root.style.gridTemplateColumns).toBe(tracks);
   });
+
+  it("unsticks floating Ask anything wrappers inside AI Overview and formats inline Search instead for suggestions", () => {
+    adapter.configure({ ...EDGE_PREFERENCES, googleSearchAiOverviewSide: "right" });
+    const pane = document.getElementById("native-ai-pane")!;
+    const ekizjc = document.getElementById("eKIzJc")!;
+    const sticky = document.createElement("div");
+    sticky.className = "eYq7id lk8i6";
+    sticky.style.cssText = "position: sticky; bottom: 0px;";
+    ekizjc.appendChild(sticky);
+
+    const fprs = document.createElement("div");
+    fprs.id = "fprs";
+    fprs.setAttribute("role", "heading");
+    fprs.setAttribute("aria-level", "2");
+    fprs.innerHTML = 'These are results for <a id="fprsl" href="/search?q=gore+tex">gore tex</a>' +
+      '<span class="X8u6Oc Pqkn2e">Search instead for <a href="/search?q=gortex">gortex</a></span>';
+    pane.insertBefore(fprs, pane.firstChild);
+
+    const probe = adapter.probe(document);
+    expect(adapter.apply(document, probe)).toBe(true);
+    expect(sticky.style.position).toBe("relative");
+    expect(sticky.style.bottom).toBe("auto");
+    const sub = fprs.querySelector<HTMLElement>(".X8u6Oc")!;
+    expect(document.getElementById("center_col")!.contains(fprs)).toBe(true);
+    expect(sub.style.display).toBe("block");
+    expect(sub.style.marginTop).toBe("4px");
+
+    adapter.restore();
+    expect(sticky.style.position).toBe("sticky");
+    expect(sticky.style.bottom).toBe("0px");
+    expect(sub.style.display).toBe("");
+    expect(pane.contains(fprs)).toBe(true);
+  });
 });
