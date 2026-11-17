@@ -18,6 +18,7 @@ export type SafetyReason =
   | "APPLY_EXCEPTION"
   | "POST_APPLY_STRUCTURE"
   | "POST_APPLY_OVERLAP"
+  | "POST_APPLY_STACKED"
   | "POST_APPLY_OVERFLOW"
   | "POST_APPLY_CLIPPED"
   | "POST_APPLY_OBSTRUCTED"
@@ -39,6 +40,7 @@ export const SAFETY_REASON_TEXT: Record<SafetyReason, string> = {
   APPLY_EXCEPTION: "The layout could not be applied, so Google's own layout was restored.",
   POST_APPLY_STRUCTURE: "Google changed the page under the layout, so its own layout was restored.",
   POST_APPLY_OVERLAP: "The columns overlapped, so Google's own layout was restored.",
+  POST_APPLY_STACKED: "The columns ended up one below the other, so Google's own layout was restored.",
   POST_APPLY_OVERFLOW: "The layout made the page scroll sideways, so Google's own layout was restored.",
   POST_APPLY_CLIPPED: "Text was cut off, so Google's own layout was restored.",
   POST_APPLY_OBSTRUCTED: "A control covered Google's navigation, so Google's own layout was restored.",
@@ -102,21 +104,23 @@ export function identitySignals(element: HTMLElement): IdentitySignal[] {
   return signals;
 }
 
-function hasExcludedAncestorWithin(node: HTMLElement | null, root: HTMLElement): boolean {
-  for (let cur = node; cur; cur = cur === root ? null : cur.parentElement) {
-    if (cur.matches(NON_ANSWER_TEXT_HOSTS)) return true;
-  }
-  return false;
-}
-
 /** M1: rendered answer text that is not a loading, unavailable, or error placeholder. */
 export function answerContent(element: HTMLElement): AnswerContent {
-  const walker = element.ownerDocument.createTreeWalker(element, 4);
+  const win = element.ownerDocument.defaultView;
+  if (!isRendered(element) || element.matches(NON_ANSWER_TEXT_HOSTS)) return "empty";
+  // One pass that prunes hidden and non-answer subtrees, so each element's style is read once.
+  const walker = element.ownerDocument.createTreeWalker(element, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
+    acceptNode(node) {
+      if (node.nodeType === Node.TEXT_NODE) return NodeFilter.FILTER_ACCEPT;
+      const child = node as HTMLElement;
+      if (child.matches(NON_ANSWER_TEXT_HOSTS) || (win && hiddenByOwnStyle(win.getComputedStyle(child)))) {
+        return NodeFilter.FILTER_REJECT;
+      }
+      return NodeFilter.FILTER_SKIP;
+    },
+  });
   const parts: string[] = [];
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    if (!node.parentElement || !isRendered(node.parentElement)) continue;
-    if (!hasExcludedAncestorWithin(node.parentElement, element)) parts.push(node.textContent || "");
-  }
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) parts.push(node.textContent || "");
   const text = parts.join(" ").replace(/\s+/g, " ").replace(/^[✨✦✧]\s*/, "").replace(/^ai\s+overview\s*/i, "").trim();
   if (!/[\p{L}\p{N}]/u.test(text)) return "empty";
   return PLACEHOLDER_TEXT.test(text) ? "placeholder" : "substantive";
@@ -128,13 +132,14 @@ export function isRendered(element: HTMLElement): boolean {
   if (!win) return true;
   // A visible child style does not override display:none on a native loading wrapper.
   for (let node: HTMLElement | null = element; node; node = node.parentElement) {
-    const style = win.getComputedStyle(node);
-    if (style.display === "none" || style.visibility === "hidden" ||
-      style.visibility === "collapse" || style.opacity === "0" || style.contentVisibility === "hidden") {
-      return false;
-    }
+    if (hiddenByOwnStyle(win.getComputedStyle(node))) return false;
   }
   return true;
+}
+
+function hiddenByOwnStyle(style: CSSStyleDeclaration): boolean {
+  return style.display === "none" || style.visibility === "hidden" ||
+    style.visibility === "collapse" || style.opacity === "0" || style.contentVisibility === "hidden";
 }
 
 export function assessIdentity(element: HTMLElement): IdentityAssessment {
@@ -255,7 +260,7 @@ export function checkGeometry(
     if (boxesOverlap(panes[0]!, panes[1]!, tolerancePx)) return "POST_APPLY_OVERLAP";
     // Both panes must sit side by side rather than stacking vertically one below the other.
     const sharedVertical = Math.min(panes[0]!.bottom, panes[1]!.bottom) - Math.max(panes[0]!.top, panes[1]!.top);
-    if (sharedVertical <= tolerancePx) return "POST_APPLY_OVERLAP";
+    if (sharedVertical <= tolerancePx) return "POST_APPLY_STACKED";
   }
   for (const pane of panes) {
     if (pane.right - pane.left < minPaneWidthPx) return "POST_APPLY_CLIPPED";

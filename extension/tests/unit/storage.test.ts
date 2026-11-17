@@ -61,11 +61,27 @@ describe("preference storage migration", () => {
   });
 
   it.each([undefined, "left", "right", "invalid", null])("validates the Google AI side setting %s", async (side) => {
-    installStorage({ googleSearchAiOverviewSide: side });
+    installStorage({ googleSearchAiOverviewSide: side, preferencesVersion: 2 });
     expect((await getUserPreferences()).googleSearchAiOverviewSide).toBe(side === "left" ? "left" : "right");
     await saveUserPreferences({ googleSearchAiOverviewSide: "left" });
     expect((await getUserPreferences()).googleSearchAiOverviewSide).toBe("left");
   });
+  it("moves preferences saved before version 2 off the old left default once", async () => {
+    installStorage({ googleSearchAiOverviewSide: "left", enabled: false });
+    expect(await getUserPreferences()).toMatchObject({ googleSearchAiOverviewSide: "right", enabled: false });
+    await saveUserPreferences({ googleSearchAiOverviewSide: "left" });
+    expect((await getUserPreferences()).googleSearchAiOverviewSide).toBe("left");
+  });
+
+  it("applies quick successive saves in order without losing either", async () => {
+    installStorage({});
+    await Promise.all([
+      saveUserPreferences({ remoteEndpoint: "https://a.example" }),
+      saveUserPreferences({ providerRecommendationsEnabled: false }),
+    ]);
+    expect(await getUserPreferences()).toMatchObject({ remoteEndpoint: "https://a.example", providerRecommendationsEnabled: false });
+  });
+
   it("normalizes partial domain overrides without granting a neighboring permission", async () => {
     installStorage({
       allowedDomains: ["google.com"],

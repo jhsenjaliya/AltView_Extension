@@ -128,7 +128,7 @@ describe("geometry contract", () => {
     expect(checkGeometry(null, observation({
       results: { left: 100, top: 200, right: 700, bottom: 600 },
       overview: { left: 740, top: 600, right: 1300, bottom: 900 },
-    }))).toBe("POST_APPLY_OVERLAP");
+    }))).toBe("POST_APPLY_STACKED");
   });
 
   it("does not treat stacked panes as overlapping", () => {

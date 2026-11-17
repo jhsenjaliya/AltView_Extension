@@ -621,12 +621,18 @@ function setupBoxCountInput(): void {
     input.value = String(uiState.maxAssistBoxes);
     void persistImmediate({ maxAssistBoxes: uiState.maxAssistBoxes });
   };
-  input.addEventListener("change", () => commit(input.value));
+  // Typing or holding a spinner arrow saves after a pause, not on every step (sync write limit).
+  let saveTimer: ReturnType<typeof setTimeout> | undefined;
+  input.addEventListener("change", () => {
+    clearTimeout(saveTimer);
+    commit(input.value);
+  });
   input.addEventListener("input", () => {
     const parsed = Number(input.value);
     if (Number.isFinite(parsed) && parsed >= 1 && parsed <= MAX_ASSIST_BOXES) {
       uiState.maxAssistBoxes = clampBoxCount(parsed);
-      void persistImmediate({ maxAssistBoxes: uiState.maxAssistBoxes });
+      clearTimeout(saveTimer);
+      saveTimer = setTimeout(() => void persistImmediate({ maxAssistBoxes: uiState.maxAssistBoxes }), 600);
     }
   });
 }
@@ -746,7 +752,12 @@ function bootstrap(): void {
   setupSidePreferenceTiles();
 
   const remoteInput = byId<HTMLInputElement>("remoteEndpoint");
+  // Typing saves after a pause, not on every key: each save is a sync storage write, and sync
+  // storage refuses more than about two writes a second.
+  let remoteSaveTimer: ReturnType<typeof setTimeout> | undefined;
   const handleRemoteEndpoint = () => {
+    clearTimeout(remoteSaveTimer);
+    remoteSaveTimer = undefined;
     const trimmed = remoteInput.value.trim();
     if (!isValidRemoteEndpoint(trimmed)) {
       remoteInput.setCustomValidity("Use a blank or HTTPS remote endpoint.");
@@ -761,7 +772,10 @@ function bootstrap(): void {
       void persistImmediate({ remoteEndpoint: trimmed });
     }
   };
-  remoteInput.addEventListener("input", handleRemoteEndpoint);
+  remoteInput.addEventListener("input", () => {
+    clearTimeout(remoteSaveTimer);
+    remoteSaveTimer = setTimeout(handleRemoteEndpoint, 600);
+  });
   remoteInput.addEventListener("change", handleRemoteEndpoint);
 
   byId<HTMLInputElement>("enabled").addEventListener("change", () => {

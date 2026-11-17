@@ -8,7 +8,7 @@ for (const side of ["left", "right"] as const) {
     await settings.goto(`chrome-extension://${extensionId}/config.html`);
     const enable = (enabled: boolean) => settings.evaluate(async ({ enabled, side }) => {
       await chrome.storage.sync.set({ myspace_user_preferences: {
-        enabled, siteRestructuringEnabled: true, googleSearchAiOverviewSide: side, googleSearchExtraSections: "edge",
+        enabled, siteRestructuringEnabled: true, googleSearchAiOverviewSide: side, preferencesVersion: 2, googleSearchExtraSections: "edge",
       } });
     }, { enabled, side });
     await enable(true);
@@ -61,7 +61,7 @@ for (const side of ["left", "right"] as const) {
     await settings.goto(`chrome-extension://${extensionId}/config.html`);
     const enable = (enabled: boolean) => settings.evaluate(async ({ enabled, side }) => {
       await chrome.storage.sync.set({ myspace_user_preferences: {
-        enabled, siteRestructuringEnabled: true, googleSearchAiOverviewSide: side, googleSearchExtraSections: "side",
+        enabled, siteRestructuringEnabled: true, googleSearchAiOverviewSide: side, preferencesVersion: 2, googleSearchExtraSections: "side",
       } });
     }, { enabled, side });
     await enable(true);

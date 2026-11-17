@@ -12,7 +12,7 @@ for (const mode of ["present", "missing", "unavailable"] as const) {
     await settings.goto(`chrome-extension://${extensionId}/config.html`);
     const configure = async (enabled: boolean) => settings.evaluate(async (value) => {
       await chrome.storage.sync.set({ myspace_user_preferences: {
-        enabled: value, siteRestructuringEnabled: value, googleSearchAiOverviewSide: "left",
+        enabled: value, siteRestructuringEnabled: value, googleSearchAiOverviewSide: "left", preferencesVersion: 2,
         googleSearchExtraSections: "side",
       } });
     }, enabled);
@@ -68,7 +68,7 @@ for (const side of ["left", "right"] as const) {
     await settings.goto(`chrome-extension://${extensionId}/config.html`);
     const configure = async (enabled: boolean) => settings.evaluate(async ({ enabled, side }) => {
       await chrome.storage.sync.set({ myspace_user_preferences: {
-        enabled, siteRestructuringEnabled: enabled, googleSearchAiOverviewSide: side,
+        enabled, siteRestructuringEnabled: enabled, googleSearchAiOverviewSide: side, preferencesVersion: 2,
         googleSearchExtraSections: "edge",
       } });
     }, { enabled, side });
@@ -916,7 +916,7 @@ test.describe("extra sections in the side column", () => {
     const settings = await context.newPage();
     await settings.goto(`chrome-extension://${extensionId}/config.html`);
     await settings.evaluate(async (extra) => {
-      await chrome.storage.sync.set({ myspace_user_preferences: { googleSearchExtraSections: "side", ...extra } });
+      await chrome.storage.sync.set({ myspace_user_preferences: { googleSearchExtraSections: "side", preferencesVersion: 2, ...extra } });
     }, prefs);
     // A background tab gets no rendering frames, which layout checks and details elements need.
     await page.bringToFront();

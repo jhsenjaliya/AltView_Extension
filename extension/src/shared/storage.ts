@@ -81,6 +81,7 @@ const PANEL_PADDING_MAX_PERCENT = 20;
 type StoredUserPreferences = Partial<UserPreferences> & {
   panelUsageWidthPercent?: unknown;
   panelUsageHeightPercent?: unknown;
+  preferencesVersion?: unknown;
 };
 
 export function isValidRemoteEndpoint(value: string): boolean {
@@ -477,24 +478,53 @@ function sanitizePreferences(input: StoredUserPreferences): UserPreferences {
   };
 }
 
+/**
+ * Saved preferences hold every field, so a changed default never reached existing installs.
+ * Version 2 moved the Google AI Overview default from left to right: a stored "left" from before
+ * then is the old default, not a choice, and is dropped once.
+ */
+const PREFERENCES_VERSION = 2;
+
+function migrateStoredPreferences(raw: StoredUserPreferences): StoredUserPreferences {
+  const version = typeof raw.preferencesVersion === "number" ? raw.preferencesVersion : 1;
+  if (version >= PREFERENCES_VERSION) return raw;
+  const migrated: StoredUserPreferences = { ...raw };
+  if (version < 2) delete migrated.googleSearchAiOverviewSide;
+  return migrated;
+}
+
+async function readStoredPreferences(): Promise<StoredUserPreferences | undefined> {
+  const result = await storageGet(chrome.storage.sync, STORAGE_KEY);
+  const raw = result[STORAGE_KEY] as StoredUserPreferences | undefined;
+  return raw ? migrateStoredPreferences(raw) : undefined;
+}
+
 export async function getUserPreferences(): Promise<UserPreferences> {
   if (!hasChromeStorage()) {
     return DEFAULT_PREFERENCES;
   }
 
-  const result = await storageGet(chrome.storage.sync, STORAGE_KEY);
-  const raw = result[STORAGE_KEY] as StoredUserPreferences | undefined;
-  return sanitizePreferences(raw ?? {});
+  return sanitizePreferences((await readStoredPreferences()) ?? {});
 }
 
-export async function saveUserPreferences(prefs: Partial<UserPreferences>): Promise<void> {
+// Saves are read-modify-write of one object, so they run one at a time in this context;
+// otherwise two quick saves both read the old object and the later write drops the earlier change.
+let saveQueue: Promise<unknown> = Promise.resolve();
+
+export function saveUserPreferences(prefs: Partial<UserPreferences>): Promise<void> {
   if (!hasChromeStorage()) {
-    return;
+    return Promise.resolve();
   }
 
-  const current = await getUserPreferences();
-  const merged = sanitizePreferences({ ...current, ...prefs });
-  await storageSet(chrome.storage.sync, { [STORAGE_KEY]: merged });
+  const run = saveQueue.then(async () => {
+    const current = sanitizePreferences((await readStoredPreferences()) ?? {});
+    const merged = sanitizePreferences({ ...current, ...prefs });
+    await storageSet(chrome.storage.sync, {
+      [STORAGE_KEY]: { ...merged, preferencesVersion: PREFERENCES_VERSION },
+    });
+  });
+  saveQueue = run.catch(() => undefined);
+  return run;
 }
 
 export async function getPagePanelOverride(url: string): Promise<PagePanelOverride | null> {

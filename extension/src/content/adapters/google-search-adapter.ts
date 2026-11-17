@@ -82,6 +82,7 @@ const AI_OVERVIEW_MAX_TEXT_WIDTH_PX = 720;
 // Widest the side column of extra sections grows; Google designs those sections for 652px.
 const SIDE_COLUMN_MAX_WIDTH_PX = 600;
 const SIDE_COLUMN_EDGE_PADDING = "24px";
+const SIDE_COLUMN_MIN_WIDTH_PX = 360;
 
 export interface TimeFilterOption {
   label: string;
@@ -840,7 +841,8 @@ export class GoogleSearchAdapter implements SiteAdapter {
     if (this.sectionsPlacement !== "side") return true;
     // The side column needs room; dropdowns give way to it once the window is wide enough.
     const room = this.canUseSideColumn(doc);
-    if (this.sideActive) return room;
+    // A side plan attaches its column lazily when a section arrives, so it holds while there is room.
+    if (this.sideActive || this.sectionTarget === "side") return room;
     // Dropdowns were the fallback for a missing column, and they hide what they hold from the
     // classifier, so room is reason to plan again unless only related searches (which keep their
     // dropdown) are there and nothing waits for the column.
@@ -1119,11 +1121,8 @@ export class GoogleSearchAdapter implements SiteAdapter {
     column.setAttribute("aria-label", "More from this search");
     this.ledger.recordCreatedElement(column);
     if (rcnt && this.layoutParent(centerCol) === rcnt && win.getComputedStyle(rcnt).display === "grid") {
-      // Pin both results and side column to the same grid row so full-width #center_col cannot push it below.
+      // An in-flow grid item; attachSideHost places it on the results' grid row and columns.
       centerCol.after(column);
-      const paneRow = String(this.paneRow(rcnt, centerCol, column));
-      column.style.cssText = `grid-column:14 / -1;grid-row:${paneRow};align-self:start;box-sizing:border-box;` +
-        `min-width:0;max-width:${SIDE_COLUMN_MAX_WIDTH_PX}px;padding:0 ${SIDE_COLUMN_EDGE_PADDING} 0 ${PANE_WHITESPACE_PADDING};`;
       return column;
     }
     // Other layouts: positioned beside the results column without touching its flow.
@@ -2147,18 +2146,21 @@ export class GoogleSearchAdapter implements SiteAdapter {
     if (this.nativeSidePanel(doc)) return true;
     const centerCol = doc.getElementById("center_col");
     const rcnt = doc.getElementById("rcnt") ?? centerCol?.parentElement ?? null;
-    if (
-      rcnt &&
-      centerCol &&
-      this.layoutParent(centerCol) === rcnt &&
-      doc.defaultView?.getComputedStyle(rcnt).display === "grid"
-    ) {
-      return true;
+    const rcntStyle = rcnt ? doc.defaultView?.getComputedStyle(rcnt) : undefined;
+    if (rcnt && centerCol && rcntStyle?.display === "grid" && this.layoutParent(centerCol) === rcnt) {
+      // On Google's page grid #center_col can span the full width, so measure the tracks the
+      // column takes (grid-column 14 / -1) rather than the space beside the results.
+      const tracks = parsePxTracks(rcntStyle.gridTemplateColumns);
+      if (!tracks || tracks.length < 14) return true; // Unresolved tracks: no measurement to refuse on.
+      const gap = Number.parseFloat(rcntStyle.columnGap) || 0;
+      const columnTracks = tracks.slice(13);
+      const area = columnTracks.reduce((sum, track) => sum + track, 0) + gap * (columnTracks.length - 1);
+      return area >= SIDE_COLUMN_MIN_WIDTH_PX;
     }
     // 652px results + 36px gutter + 360px column + 24px outer margin.
     const results = centerCol ?? doc.getElementById("rso");
     const right = results?.getBoundingClientRect().right ?? 0;
-    return !(right > 0 && width - right - 36 - 24 < 360);
+    return !(right > 0 && width - right - 36 - 24 < SIDE_COLUMN_MIN_WIDTH_PX);
   }
 
   private findQuestionBlocks(doc: Document): HTMLElement[] {

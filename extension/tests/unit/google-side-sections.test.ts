@@ -298,6 +298,51 @@ describe("Google side column for extra sections", () => {
     expect(document.getElementById("myspace-google-videos")).toBeNull();
   });
 
+  it("opens a grid side column when the grid's right tracks have room", () => {
+    document.body.innerHTML = page(result("r1") + section("paa", "People also ask"), "",
+      `display:grid;column-gap:20px;grid-template-columns:${"36px ".repeat(13)}${"36px ".repeat(7)}280px`);
+    expect(adapter.apply(document, adapter.probe(document))).toBe(true);
+    expect(ids(document.getElementById("myspace-google-side"))).toEqual(["paa"]);
+  });
+
+  it("keeps the side plan when a section arrives before the column is attached", () => {
+    document.body.innerHTML = '<nav id="top_nav"><a role="tab">All</a><button>Tools</button></nav>' +
+      page(result("r1"), section("related", "Related searches", relatedBody), "display:grid");
+    document.querySelector("#top_nav a")!.getBoundingClientRect = () => new DOMRect(180, 180, 30, 40);
+    document.querySelector("#top_nav button")!.getBoundingClientRect = () => new DOMRect(300, 180, 80, 40);
+    expect(adapter.apply(document, adapter.probe(document))).toBe(true);
+    document.getElementById("rso")!.insertAdjacentHTML("beforeend", section("videos", "Videos"));
+    // The monitor may evaluate before the results watcher attaches the column: no restore and re-plan.
+    expect(adapter.probe(document)).toMatchObject({ status: "eligible", reason: "transformed" });
+    adapter.amend(document);
+    expect(ids(document.getElementById("myspace-google-side"))).toEqual(["videos"]);
+  });
+
+  it("does not open a grid side column when the grid's right tracks leave too little room", () => {
+    // 14 tracks: the column would get the last one, 200px wide.
+    document.body.innerHTML = page(result("r1") + section("paa", "People also ask"), "",
+      `display:grid;column-gap:0px;grid-template-columns:${"60px ".repeat(13)}200px`);
+    expect(adapter.apply(document, adapter.probe(document))).toBe(true);
+    expect(document.getElementById("myspace-google-side")).toBeNull();
+    expect(document.getElementById("myspace-google-paa-panel")?.textContent).toContain("People also ask");
+  });
+
+  it("does not take an unrecognized module that shares Google's wrapper with a section", () => {
+    document.body.innerHTML = page(result("r1") +
+      `<div class="MjjYud" id="shared">${section("videos", "Videos")}` +
+      '<div id="recipes"><h3>Recipes</h3><a href="https://example.com/bread">Bread</a></div></div>');
+    expect(findSideSections(document).map(({ block }) => block.id)).toEqual(["videos"]);
+    expect(adapter.apply(document, adapter.probe(document))).toBe(true);
+    expect(ids(document.getElementById("myspace-google-side"))).toEqual(["videos"]);
+    expect(document.querySelector("#rso #shared > #recipes")).not.toBeNull();
+  });
+
+  it("climbs into Google's wrapper when its other children are only inert chrome", () => {
+    document.body.innerHTML = page(result("r1") +
+      `<div class="MjjYud" id="wrap">${section("videos", "Videos")}<div class="spacer"></div></div>`);
+    expect(findSideSections(document).map(({ block }) => block.id)).toEqual(["wrap"]);
+  });
+
   it("extracts Videos, Short videos, and Images to the right grid column even when #center_col spans the full grid width", () => {
     history.replaceState(null, "", "?q=how+solar+panels+work&tbs=qdr:y");
     document.body.innerHTML = page(

@@ -105,6 +105,13 @@ function holdsOnly(block: HTMLElement, rule: SideSectionRule): boolean {
   });
 }
 
+/** Wrapper chrome that is not a module: no heading, no link, no media, and no text beyond a label. */
+function isInertChrome(element: HTMLElement): boolean {
+  if (element.querySelector('h1, h2, h3, h4, [role="heading"], a[href], img, g-img, video, iframe')) return false;
+  if (element.matches('a[href], img, g-img, video, iframe')) return false;
+  return (element.textContent || "").trim().length <= 40;
+}
+
 /** Related searches must link to at least two distinct searches on this search engine. */
 function linksToSearches(doc: Document, block: HTMLElement): boolean {
   const queries = new Set(Array.from(block.querySelectorAll<HTMLAnchorElement>("a[href]")).flatMap((link) => {
@@ -183,7 +190,10 @@ export function findSideSections(doc: Document, options: { skip?: (block: HTMLEl
         const visibleSiblings = (Array.from(parent.children) as HTMLElement[]).filter(
           (child) => !child.matches("script, style, template") && isRendered(child),
         );
-        if (visibleSiblings.length === 1 || parent.matches(".MjjYud, .ULSxyf")) {
+        // Google's own module wrapper may also hold inert chrome (spacers, a feedback control), but
+        // never climb into one that carries another module: that module would move with this one.
+        const othersInert = visibleSiblings.every((child) => child === sectionBlock || isInertChrome(child));
+        if (visibleSiblings.length === 1 || (parent.matches(".MjjYud, .ULSxyf") && othersInert)) {
           sectionBlock = parent;
           continue;
         }

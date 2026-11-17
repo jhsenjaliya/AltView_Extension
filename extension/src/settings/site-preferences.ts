@@ -23,6 +23,7 @@ export class SitePreferencesController {
   private selectionTouched = false;
   private loaded = false;
   private lastActiveHostname = "";
+  private patternSaveTimer: ReturnType<typeof setTimeout> | undefined;
   private aiOverviewSide: UserPreferences["googleSearchAiOverviewSide"] = "right";
 
   constructor(
@@ -98,7 +99,13 @@ export class SitePreferencesController {
       const error = this.patternError() ?? "";
       this.patterns.setCustomValidity(error);
       element<HTMLDivElement>("siteRuleError").textContent = error;
-      if (!error) void this.persistDomainSettings();
+      // Save after a pause in typing: each save is a sync storage write, which is rate limited.
+      clearTimeout(this.patternSaveTimer);
+      if (!error) this.patternSaveTimer = setTimeout(() => void this.persistDomainSettings(), 600);
+    });
+    this.patterns.addEventListener("change", () => {
+      clearTimeout(this.patternSaveTimer);
+      if (this.selected && !this.patternError()) void this.persistDomainSettings();
     });
     element<HTMLButtonElement>("addSiteButton").addEventListener("click", () => {
       const field = element<HTMLDivElement>("addSiteField");

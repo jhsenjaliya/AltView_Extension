@@ -14,7 +14,7 @@ export interface SiteViewConfiguration {
   contentBoxes: { description: string };
 }
 
-export const BUNDLED_SITE_VIEW_CATALOG: SiteViewConfiguration[] = [{
+const GOOGLE_SITE_VIEW: SiteViewConfiguration = {
   domain: "google.com",
   alternateView: {
     description: "Show AI Overview and search results side by side, with People also ask in a popover.",
@@ -22,7 +22,9 @@ export const BUNDLED_SITE_VIEW_CATALOG: SiteViewConfiguration[] = [{
     adapterIds: [GOOGLE_ADAPTER],
   },
   contentBoxes: { description: BOX_DESCRIPTION },
-}];
+};
+
+export const BUNDLED_SITE_VIEW_CATALOG: SiteViewConfiguration[] = [GOOGLE_SITE_VIEW];
 
 function isGoogleDomain(domain: string): boolean {
   return /(^|\.)google\.[a-z.]+$/.test(domain);
@@ -44,13 +46,13 @@ export function getSiteViewConfiguration(hostname: string, catalog: SiteViewConf
         domain,
         alternateView: {
           ...match.alternateView,
-          adapterIds: [...BUNDLED_SITE_VIEW_CATALOG[0].alternateView.adapterIds],
+          adapterIds: [...GOOGLE_SITE_VIEW.alternateView.adapterIds],
         },
       };
     }
     return { ...match, domain };
   }
-  if (isGoogleDomain(domain)) return { ...BUNDLED_SITE_VIEW_CATALOG[0], domain };
+  if (isGoogleDomain(domain)) return { ...GOOGLE_SITE_VIEW, domain };
   return {
     domain,
     alternateView: { description: "No alternate site view is available for this domain yet.", tags: [], adapterIds: [] },
