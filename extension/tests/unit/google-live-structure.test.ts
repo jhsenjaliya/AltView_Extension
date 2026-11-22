@@ -68,7 +68,7 @@ describe("Google's live AI component and transparent grid wrapper", () => {
     expect(root.style.gridTemplateColumns).toBe(tracks);
   });
 
-  it("unsticks floating Ask anything wrappers inside AI Overview and formats inline Search instead for suggestions", () => {
+  it("preserves sticky Ask anything wrappers inside AI Overview and formats inline Search instead for suggestions", () => {
     adapter.configure({ ...EDGE_PREFERENCES, googleSearchAiOverviewSide: "right" });
     const pane = document.getElementById("native-ai-pane")!;
     const ekizjc = document.getElementById("eKIzJc")!;
@@ -87,8 +87,8 @@ describe("Google's live AI component and transparent grid wrapper", () => {
 
     const probe = adapter.probe(document);
     expect(adapter.apply(document, probe)).toBe(true);
-    expect(sticky.style.position).toBe("relative");
-    expect(sticky.style.bottom).toBe("auto");
+    expect(sticky.style.position).toBe("sticky");
+    expect(sticky.style.bottom).toBe("0px");
     const sub = fprs.querySelector<HTMLElement>(".X8u6Oc")!;
     expect(document.getElementById("center_col")!.contains(fprs)).toBe(true);
     expect(sub.style.display).toBe("block");

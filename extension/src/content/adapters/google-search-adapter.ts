@@ -377,6 +377,8 @@ export class GoogleSearchAdapter implements SiteAdapter {
     this.moveRelatedSearches(doc);
     this.placeSideSections(doc);
     this.attachTimeFilter(doc);
+    const railHost = this.panes?.overview ?? this.currentTarget;
+    if (railHost) this.formatFollowUpBars(railHost);
     this.startExpansion();
     this.requestVerification?.();
   }
@@ -666,20 +668,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
     this.movePeopleAlsoAsk(doc);
     this.clampInternalGrids(railHost);
 
-    // Allow follow-up containers ("Ask anything") to expand across the full width of the card
-    const followUpBars = railHost.querySelectorAll<HTMLElement>(".lACQkd, .lACQkd > div");
-    for (const bar of Array.from(followUpBars)) {
-      this.ledger.setAttribute(bar, "data-myspace-managed", "true");
-      this.ledger.setStyle(bar, "max-width", "100%", "important");
-    }
-    const stickyFollowUps = railHost.querySelectorAll<HTMLElement>(
-      '.eYq7id, .lk8i6, [style*="position: sticky"], [style*="position:sticky"]',
-    );
-    for (const sticky of Array.from(stickyFollowUps)) {
-      this.ledger.setAttribute(sticky, "data-myspace-managed", "true");
-      this.ledger.setStyle(sticky, "position", "relative", "important");
-      this.ledger.setStyle(sticky, "bottom", "auto", "important");
-    }
+    this.formatFollowUpBars(railHost);
 
     this.mode = customAnswers ? "custom-answers" : "ai-overview";
 
@@ -1203,6 +1192,19 @@ export class GoogleSearchAdapter implements SiteAdapter {
       this.ledger.setStyle(sub, "box-sizing", "border-box", "important");
       if (sub.classList.contains("YNk70c")) {
         this.ledger.setStyle(sub, "display", "block", "important");
+      }
+    }
+  }
+
+  private formatFollowUpBars(root: HTMLElement): void {
+    // Allow follow-up containers ("Ask anything") to expand across the full width of the card.
+    // Native sticky positioning (.eYq7id, .lk8i6, position: sticky; bottom: 0px) is preserved
+    // so the follow-up bar stays anchored and accessible at the bottom of the card/clamp.
+    const followUpBars = root.querySelectorAll<HTMLElement>(".lACQkd, .lACQkd > div");
+    for (const bar of Array.from(followUpBars)) {
+      if (bar.getAttribute("data-myspace-managed") !== "true") {
+        this.ledger.setAttribute(bar, "data-myspace-managed", "true");
+        this.ledger.setStyle(bar, "max-width", "100%", "important");
       }
     }
   }

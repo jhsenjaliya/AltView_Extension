@@ -93,7 +93,7 @@ for (const side of ["left", "right"] as const) {
   });
 }
 
-test("unsticks sticky follow-up wrapper in AI Overview and avoids clipping wide #rhs carousels", async ({ page, context, extensionId }) => {
+test("preserves sticky follow-up wrapper in AI Overview and avoids clipping wide #rhs carousels", async ({ page, context, extensionId }) => {
   await page.setViewportSize({ width: 1680, height: 1000 });
   const settings = await context.newPage();
   await settings.goto(`chrome-extension://${extensionId}/config.html`);
@@ -108,7 +108,7 @@ test("unsticks sticky follow-up wrapper in AI Overview and avoids clipping wide 
     });
   });
 
-  // 1. Sticky .eYq7id wrapper inside live-structure AI Overview stays non-overlapping
+  // 1. Sticky .eYq7id wrapper inside live-structure AI Overview stays sticky and usable
   const aioUrl = "https://www.google.com/search?q=sticky-followup-regression";
   const aioHtml = readFileSync("tests/fixtures/google-search-live-structure.html", "utf8")
     .replace("</head>", "<style>.spacer{height:1600px}</style></head>")
@@ -120,10 +120,11 @@ test("unsticks sticky follow-up wrapper in AI Overview and avoids clipping wide 
   await page.goto(aioUrl);
   await expect(page.locator("html")).toHaveAttribute("data-myspace-adapter-state", "transformed");
   const pos = await page.locator(".eYq7id").evaluate((el) => getComputedStyle(el).position);
-  expect(pos).toBe("relative");
-  const spacerBox = (await page.locator(".spacer").boundingBox())!;
-  const stickyBox = (await page.locator(".eYq7id").boundingBox())!;
-  expect(stickyBox.y).toBeGreaterThanOrEqual(spacerBox.y + spacerBox.height);
+  expect(pos).toBe("sticky");
+  const askAnything = page.locator(".eYq7id textarea[aria-label='Ask anything']");
+  await expect(askAnything).toBeVisible();
+  await askAnything.fill("how does it convert DC to AC?");
+  await expect(askAnything).toHaveValue("how does it convert DC to AC?");
 
   // 2. Native #rhs receiving wide carousel sections stays constrained <= 600px without POST_APPLY_CLIPPED
   const rhsUrl = "https://www.google.com/search?q=broadcom+stock";
