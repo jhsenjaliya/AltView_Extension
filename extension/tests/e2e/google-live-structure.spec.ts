@@ -6,12 +6,12 @@ for (const side of ["left", "right"] as const) {
     await page.setViewportSize({ width: 1657, height: 996 });
     const settings = await context.newPage();
     await settings.goto(`chrome-extension://${extensionId}/config.html`);
-    const enable = (enabled: boolean) => settings.evaluate(async ({ enabled, side }) => {
+    const enable = (enabled: boolean, maximizeContentSpace = false) => settings.evaluate(async ({ enabled, side, maximizeContentSpace }) => {
       await chrome.storage.sync.set({ myspace_user_preferences: {
-        enabled, siteRestructuringEnabled: true, googleSearchAiOverviewSide: side, preferencesVersion: 2, googleSearchExtraSections: "edge",
+        enabled, siteRestructuringEnabled: true, googleSearchAiOverviewSide: side, preferencesVersion: 2, googleSearchExtraSections: "edge", googleSearchMaximizeContentSpace: maximizeContentSpace,
       } });
-    }, { enabled, side });
-    await enable(true);
+    }, { enabled, side, maximizeContentSpace });
+    await enable(true, false);
     await page.addInitScript(() => {
       document.addEventListener("DOMContentLoaded", () => {
         document.querySelector("#native-questions button")?.addEventListener("click", (event) => {
@@ -33,7 +33,9 @@ for (const side of ["left", "right"] as const) {
     const ai = (await pane.boundingBox())!;
     const results = (await page.locator("#rso .g").boundingBox())!;
     expect(side === "left" ? ai.x + ai.width : results.x + results.width).toBeLessThanOrEqual(side === "left" ? results.x : ai.x);
-    expect(await page.locator("#rcnt").evaluate((node) => parseFloat(getComputedStyle(node).gridTemplateColumns))).toBeLessThan(278);
+    expect(await page.locator("#rcnt").evaluate((node) => parseFloat(getComputedStyle(node).gridTemplateColumns))).toBe(278);
+    await enable(true, true);
+    await expect.poll(() => page.locator("#rcnt").evaluate((node) => parseFloat(getComputedStyle(node).gridTemplateColumns))).toBeLessThan(278);
     const trigger = page.locator("#myspace-google-paa > button");
     await expect(trigger).toBeVisible();
     const tools = (await page.locator("#hdtb-tls").boundingBox())!;

@@ -991,7 +991,7 @@ test.describe("extra sections in the side column", () => {
     await settings.close();
   });
 
-  test("without an AI Overview on a full-width CSS grid with a top map, centers the gutter and aligns side sections beside results", async ({ page, context, extensionId }) => {
+  test("without an AI Overview on a full-width CSS grid with a top map, keeps left alignment by default and shifts gutter only when Maximize content space is on", async ({ page, context, extensionId }) => {
     const settings = await useSideColumn(page, context, extensionId);
     const gridUrl = "http://127.0.0.1:4173/tests/fixtures/google-search-map-grid.html?q=plumber+near+me";
     const tracks = `260px ${"36px ".repeat(20)}minmax(0px, 1fr)`;
@@ -1028,11 +1028,29 @@ test.describe("extra sections in the side column", () => {
     await expect(side).toBeVisible();
     await expect(side.locator("> *")).toHaveCount(5);
 
+    const logoDefault = (await page.locator("#logo").boundingBox())!;
+    const resultsDefault = (await page.locator("#center_col").boundingBox())!;
+    const sideDefault = (await side.boundingBox())!;
+    // With Maximize content space off, left alignment (logo + results at 260px + 20px gap = 280px) is preserved.
+    expect(resultsDefault.x).toBe(280);
+    expect(sideDefault.x).toBeGreaterThanOrEqual(resultsDefault.x + resultsDefault.width - 2);
+    expect(Math.abs(sideDefault.y - resultsDefault.y)).toBeLessThanOrEqual(2);
+
+    // Turning Maximize content space on in settings shifts the gutter and logo left.
+    await settings.locator("#siteDomain").selectOption("google.com");
+    const maximizeSwitch = settings.locator("#googleSearchMaximizeContentSpace");
+    await expect(maximizeSwitch).toBeEnabled();
+    await expect(maximizeSwitch).not.toBeChecked();
+    await maximizeSwitch.click();
+    await page.bringToFront();
+    await expect.poll(async () => (await page.locator("#center_col").boundingBox())?.x ?? 999).toBeLessThan(260);
+
+    const logoBox = (await page.locator("#logo").boundingBox())!;
     const mapBox = (await page.locator("#map-block").boundingBox())!;
     const resultsBox = (await page.locator("#center_col").boundingBox())!;
     const sideBox = (await side.boundingBox())!;
 
-    // Left gutter was shifted left so results start closer to the left edge than Google's 260px gutter.
+    expect(logoBox.x).toBeLessThan(logoDefault.x);
     expect(resultsBox.x).toBeLessThan(260);
     // Map spans above both columns and aligns with results on the left.
     expect(Math.abs(mapBox.x - resultsBox.x)).toBeLessThanOrEqual(2);

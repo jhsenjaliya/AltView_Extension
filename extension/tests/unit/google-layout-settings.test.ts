@@ -102,14 +102,23 @@ describe("Google module placement controls", () => {
       select.dispatchEvent(new Event("change", { bubbles: true }));
       await Promise.resolve();
     }
+    const maximize = document.getElementById("googleSearchMaximizeContentSpace") as HTMLInputElement;
+    expect(maximize.disabled).toBe(false);
+    expect(maximize.checked).toBe(false);
+    maximize.checked = true;
+    maximize.dispatchEvent(new Event("change", { bubbles: true }));
+    await Promise.resolve();
     expect(controller.getGoogleLayoutPreferences()).toEqual({
       googleSearchExtraSections: "edge",
-      googleSearchHideAiSourceCards: false, googleSearchResultDensity: "native",
+      googleSearchHideAiSourceCards: false,
+      googleSearchResultDensity: "native",
+      googleSearchMaximizeContentSpace: true,
     });
     const toggle = document.getElementById("siteAlternateViewEnabled") as HTMLInputElement;
     toggle.checked = false;
     toggle.dispatchEvent(new Event("change"));
     expect((document.getElementById("googleSearchExtraSections") as HTMLSelectElement).disabled).toBe(true);
+    expect(maximize.disabled).toBe(true);
     expect(controller.getGoogleLayoutPreferences().googleSearchExtraSections).toBe("edge");
   });
 });

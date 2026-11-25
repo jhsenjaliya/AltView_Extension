@@ -73,13 +73,14 @@ export class SitePreferencesController {
 
     element<HTMLDivElement>("googleSearchLayout").addEventListener("change", async (event) => {
       const id = (event.target as HTMLElement | null)?.id;
-      if (!["googleSearchExtraSections", "googleSearchHideAiSourceCards", "googleSearchResultDensity"].includes(id || "")) return;
+      if (!["googleSearchExtraSections", "googleSearchHideAiSourceCards", "googleSearchResultDensity", "googleSearchMaximizeContentSpace"].includes(id || "")) return;
       this.selectionTouched = true;
       const sections = element<HTMLSelectElement>("googleSearchExtraSections").value;
       const updates: ReturnType<SitePreferencesController["getGoogleLayoutPreferences"]> = {
         googleSearchExtraSections: sections === "edge" || sections === "results" ? sections : "side",
         googleSearchHideAiSourceCards: element<HTMLSelectElement>("googleSearchHideAiSourceCards").value !== "native",
         googleSearchResultDensity: element<HTMLSelectElement>("googleSearchResultDensity").value === "native" ? "native" : "compact",
+        googleSearchMaximizeContentSpace: element<HTMLInputElement>("googleSearchMaximizeContentSpace").checked,
       };
       this.prefs = { ...this.prefs, ...updates };
       await saveUserPreferences(updates);
@@ -184,11 +185,12 @@ export class SitePreferencesController {
   getDomainSettings(): Record<string, DomainSettings> { return this.draft; }
   getAiOverviewSide(): UserPreferences["googleSearchAiOverviewSide"] { return this.aiOverviewSide; }
 
-  getGoogleLayoutPreferences(): Pick<UserPreferences, "googleSearchExtraSections" | "googleSearchHideAiSourceCards" | "googleSearchResultDensity"> {
+  getGoogleLayoutPreferences(): Pick<UserPreferences, "googleSearchExtraSections" | "googleSearchHideAiSourceCards" | "googleSearchResultDensity" | "googleSearchMaximizeContentSpace"> {
     return {
       googleSearchExtraSections: this.prefs.googleSearchExtraSections,
       googleSearchHideAiSourceCards: this.prefs.googleSearchHideAiSourceCards,
       googleSearchResultDensity: this.prefs.googleSearchResultDensity,
+      googleSearchMaximizeContentSpace: this.prefs.googleSearchMaximizeContentSpace,
     };
   }
 
@@ -326,6 +328,9 @@ export class SitePreferencesController {
     for (const id of ["googleSearchExtraSections", "googleSearchHideAiSourceCards", "googleSearchResultDensity"]) {
       element<HTMLSelectElement>(id).disabled = !alternate.checked;
     }
+    const maximizeToggle = element<HTMLInputElement>("googleSearchMaximizeContentSpace");
+    maximizeToggle.checked = this.prefs.googleSearchMaximizeContentSpace;
+    maximizeToggle.disabled = !alternate.checked;
     if (updateControls || selectedBefore !== this.selected) {
       alternate.checked = supported && preferences.alternateViewEnabled;
       this.boxes.checked = preferences.contentBoxesEnabled;

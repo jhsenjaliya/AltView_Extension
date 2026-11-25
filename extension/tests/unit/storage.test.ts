@@ -54,10 +54,22 @@ describe("preference storage migration", () => {
   });
 
   it("validates the other Google layout preferences", async () => {
-    installStorage({ googleSearchHideAiSourceCards: "false", googleSearchResultDensity: "tiny" });
-    expect(await getUserPreferences()).toMatchObject({ googleSearchHideAiSourceCards: true, googleSearchResultDensity: "compact" });
-    await saveUserPreferences({ googleSearchHideAiSourceCards: false, googleSearchResultDensity: "native" });
-    expect(await getUserPreferences()).toMatchObject({ googleSearchHideAiSourceCards: false, googleSearchResultDensity: "native" });
+    installStorage({ googleSearchHideAiSourceCards: "false", googleSearchResultDensity: "tiny", googleSearchMaximizeContentSpace: "yes" });
+    expect(await getUserPreferences()).toMatchObject({
+      googleSearchHideAiSourceCards: true,
+      googleSearchResultDensity: "compact",
+      googleSearchMaximizeContentSpace: false,
+    });
+    await saveUserPreferences({
+      googleSearchHideAiSourceCards: false,
+      googleSearchResultDensity: "native",
+      googleSearchMaximizeContentSpace: true,
+    });
+    expect(await getUserPreferences()).toMatchObject({
+      googleSearchHideAiSourceCards: false,
+      googleSearchResultDensity: "native",
+      googleSearchMaximizeContentSpace: true,
+    });
   });
 
   it.each([undefined, "left", "right", "invalid", null])("validates the Google AI side setting %s", async (side) => {

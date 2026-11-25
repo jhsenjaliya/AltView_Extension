@@ -703,7 +703,39 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
       placeBox(document.getElementById("logo")!, () => ({ left: 124, right: 216 }));
     });
 
+    it("keeps native left alignment and page grids untouched when Maximize content space is off", () => {
+      expect(adapter.apply(document, adapter.probe(document))).toBe(true);
+
+      expect(document.getElementById("rcnt")!.style.gridTemplateColumns).toBe(resolvedTracks(260, 300));
+      expect(document.getElementById("searchform")!.style.gridTemplateColumns).toBe(resolvedTracks(260, 300));
+      expect(document.getElementById("tools-row")!.style.gridTemplateColumns).toBe(unresolvedTracks);
+      expect((document.querySelector(".bzXtMb") as HTMLElement).style.gridColumn).toBe("14 / -1");
+      expect((document.querySelector(".bzXtMb") as HTMLElement).style.paddingRight).toBe("40px");
+
+      adapter.restore();
+    });
+
+    it("declines narrow right tracks when Maximize content space is off and succeeds once enabled", () => {
+      const narrowTracks = `278px ${"36px ".repeat(12)}170px`;
+      document.getElementById("rcnt")!.style.gridTemplateColumns = narrowTracks;
+      Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 1120 });
+      try {
+        const declined = adapter.probe(document);
+        expect(declined.status).toBe("ineligible");
+        expect(adapter.safetyStatus().reason).toBe("INSUFFICIENT_LAYOUT_SPACE");
+
+        adapter.configure({ ...EDGE_PREFERENCES, googleSearchMaximizeContentSpace: true });
+        const eligible = adapter.probe(document);
+        expect(eligible.status).toBe("eligible");
+        expect(adapter.apply(document, eligible)).toBe(true);
+        adapter.restore();
+      } finally {
+        Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 1440 });
+      }
+    });
+
     it("shifts the header and results grids together and mirrors the left margin on the right", () => {
+      adapter.configure({ ...EDGE_PREFERENCES, googleSearchMaximizeContentSpace: true });
       expect(adapter.apply(document, adapter.probe(document))).toBe(true);
 
       // Margins split evenly would be 160px, which leaves the hanging logo 4px from the edge;
@@ -724,6 +756,7 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
     });
 
     it("moves full-width blocks above the results, such as a stock chart, with the page", () => {
+      adapter.configure({ ...EDGE_PREFERENCES, googleSearchMaximizeContentSpace: true });
       // Mirrors live q=broadcom+stock: the stock chart is an #rcnt row laid out on its own page grid
       document.getElementById("rcnt")!.insertAdjacentHTML(
         "afterbegin",
@@ -745,6 +778,7 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
     });
 
     it("recenters on resize, capping the rail's text width on wide screens", () => {
+      adapter.configure({ ...EDGE_PREFERENCES, googleSearchMaximizeContentSpace: true });
       adapter.apply(document, adapter.probe(document));
 
       // At 2560px the rail's text stops at 760px, so the extra width becomes equal margins of

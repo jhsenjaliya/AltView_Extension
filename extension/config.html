@@ -277,6 +277,7 @@
       .site-toggle:checked { background: var(--brand); border-color: var(--brand); }
       .site-toggle:checked::after { left: 16px; }
       .site-toggle:disabled { opacity: 0.45; }
+      .site-toggle:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
       #sitePageRules summary { font-size: 12px; color: var(--muted); cursor: pointer; }
       #sitePageRules[open] summary { margin-bottom: 12px; }
       #siteRuleError { font-size: 12px; color: #a32935; }
@@ -678,6 +679,13 @@
                 <option value="compact">Slightly compact</option>
                 <option value="native">Native Google size</option>
               </select>
+              <div class="toggle-field">
+                <div>
+                  <label class="label" for="googleSearchMaximizeContentSpace">Maximize content space</label>
+                  <div class="hint" id="googleSearchMaximizeContentSpaceHint">Shift results and header left to give the side column more room.</div>
+                </div>
+                <input class="site-toggle" id="googleSearchMaximizeContentSpace" type="checkbox" role="switch" aria-describedby="googleSearchMaximizeContentSpaceHint" disabled />
+              </div>
             </div>
             <div class="site-preference-row">
               <label for="siteContentBoxesEnabled">

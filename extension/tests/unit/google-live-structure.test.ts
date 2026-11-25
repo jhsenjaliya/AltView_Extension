@@ -55,13 +55,19 @@ describe("Google's live AI component and transparent grid wrapper", () => {
     expect(document.body.innerHTML).toBe(original);
   });
 
-  it("recenters the actual grid items through display:contents and restores the native grid", () => {
+  it("keeps native grid left alignment by default and recenters when Maximize content space is enabled", () => {
     const root = document.getElementById("rcnt")!;
     const tracks = "278px " + "36px ".repeat(12) + "947px";
     root.style.gridTemplateColumns = tracks;
     root.getBoundingClientRect = () => new DOMRect(0, 180, 1657, 1000);
     document.getElementById("native-ai-pane")!.getBoundingClientRect = () => new DOMRect(278, 180, 652, 800);
     document.getElementById("center_col")!.getBoundingClientRect = () => new DOMRect(950.5, 180, 706.5, 1000);
+
+    expect(adapter.apply(document, adapter.probe(document))).toBe(true);
+    expect(root.style.gridTemplateColumns).toBe(tracks);
+    adapter.restore();
+
+    adapter.configure({ ...EDGE_PREFERENCES, googleSearchAiOverviewSide: "left", googleSearchMaximizeContentSpace: true });
     expect(adapter.apply(document, adapter.probe(document))).toBe(true);
     expect(root.style.gridTemplateColumns).not.toBe(tracks);
     adapter.restore();

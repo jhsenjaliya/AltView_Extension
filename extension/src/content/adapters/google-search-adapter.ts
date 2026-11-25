@@ -14,6 +14,7 @@ import {
 } from "./google-search-toolbar";
 import {
   AI_OVERVIEW_TITLE,
+  GEOMETRY_THRESHOLDS,
   SafetyLifecycle,
   assessIdentity,
   checkGeometry,
@@ -152,6 +153,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
   private readonly sideSections = new Map<HTMLElement, number>();
   private hideSourceCards = true;
   private resultDensity: "native" | "compact" = "compact";
+  private maximizeContentSpace = false;
   private detachTimeFilterListener: (() => void) | null = null;
   private detachAuxiliaryLayout: (() => void) | null = null;
 
@@ -175,13 +177,16 @@ export class GoogleSearchAdapter implements SiteAdapter {
     const sections = prefs.googleSearchExtraSections === "edge" || prefs.googleSearchExtraSections === "results" ? prefs.googleSearchExtraSections : "side";
     const hideSources = prefs.googleSearchHideAiSourceCards !== false;
     const density = prefs.googleSearchResultDensity === "native" ? "native" : "compact";
+    const maximizeContentSpace = prefs.googleSearchMaximizeContentSpace === true;
     if (side !== this.aiOverviewSide || sections !== this.sectionsPlacement ||
-      hideSources !== this.hideSourceCards || density !== this.resultDensity) {
+      hideSources !== this.hideSourceCards || density !== this.resultDensity ||
+      maximizeContentSpace !== this.maximizeContentSpace) {
       this.restore();
       this.aiOverviewSide = side;
       this.sectionsPlacement = sections;
       this.hideSourceCards = hideSources;
       this.resultDensity = density;
+      this.maximizeContentSpace = maximizeContentSpace;
     }
   }
 
@@ -255,7 +260,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
 
     const win = doc.defaultView;
     const candidates = this.findAiOverviewContainers(doc);
-    if (candidates.length && win && win.innerWidth < TWO_COLUMN_MIN_VIEWPORT) {
+    if (candidates.length && !this.hasAiTwoColumnSpace(doc)) {
       return this.decline(key, "INSUFFICIENT_LAYOUT_SPACE", { status: "ineligible", reason: "destination-unsafe" });
     }
     // Uniqueness is mandatory: no marker breaks a tie between plausible components.
@@ -672,8 +677,8 @@ export class GoogleSearchAdapter implements SiteAdapter {
 
     this.mode = customAnswers ? "custom-answers" : "ai-overview";
 
-    // Center the two panes, moving Google's header with them
-    if (isGrid && centerCol && this.layoutParent(centerCol) === rcnt && this.layoutParent(railHost) === rcnt && win) {
+    // Center the two panes and shift Google's header left only when Maximize content space is enabled.
+    if (this.maximizeContentSpace && isGrid && centerCol && this.layoutParent(centerCol) === rcnt && this.layoutParent(railHost) === rcnt && win) {
       this.stopCentering();
       const recenter = () => this.centerLayout(
         doc, rcnt, overviewOnLeft ? railHost : centerCol, overviewOnLeft ? centerCol : railHost,
@@ -822,8 +827,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
     const target = this.currentTarget;
     if (!target || !doc.contains(target)) return false;
     if (this.mode === "ai-overview") {
-      const width = doc.defaultView?.innerWidth ?? 0;
-      return this.isValidAiOverview(target) && !(width > 0 && width < TWO_COLUMN_MIN_VIEWPORT);
+      return this.isValidAiOverview(target) && this.hasAiTwoColumnSpace(doc);
     }
     // An AI Overview that streams in after custom answers were placed takes over the layout.
     if (this.findAiOverviewContainers(doc).length > 0) return false;
@@ -957,9 +961,8 @@ export class GoogleSearchAdapter implements SiteAdapter {
       if (!current() || doc.hidden) return;
       lastPass = Date.now();
       // Leaving the supported surface, or losing the target, is a planned restore: ask for a cycle.
-      const width = win?.innerWidth ?? 0;
       if (this.unsupportedSurface(doc) || !this.currentTarget?.isConnected ||
-        (this.mode === "ai-overview" && width > 0 && width < TWO_COLUMN_MIN_VIEWPORT) ||
+        (this.mode === "ai-overview" && !this.hasAiTwoColumnSpace(doc)) ||
         // A resize can make room for the side column, or take it away.
         (this.mode === "custom-answers" && !this.planStillHolds(doc))) {
         this.invalidate?.();
@@ -1086,10 +1089,12 @@ export class GoogleSearchAdapter implements SiteAdapter {
       this.ledger.setStyle(host, "padding-left", PANE_WHITESPACE_PADDING, "important");
       this.ledger.setStyle(host, "padding-right", SIDE_COLUMN_EDGE_PADDING, "important");
       this.stopCentering();
-      const recenter = () => this.centerLayout(doc, rcnt, centerCol, host);
-      recenter();
-      win.addEventListener("resize", recenter, { passive: true });
-      this.detachRecenterListener = () => win.removeEventListener("resize", recenter);
+      if (this.maximizeContentSpace) {
+        const recenter = () => this.centerLayout(doc, rcnt, centerCol, host);
+        recenter();
+        win.addEventListener("resize", recenter, { passive: true });
+        this.detachRecenterListener = () => win.removeEventListener("resize", recenter);
+      }
     }
     return host;
   }
@@ -2142,9 +2147,20 @@ export class GoogleSearchAdapter implements SiteAdapter {
       Boolean(child.textContent?.trim())) ? rhs : null;
   }
 
-  private canUseSideColumn(doc: Document): boolean {
+  private hasAiTwoColumnSpace(doc: Document): boolean {
     const width = doc.defaultView?.innerWidth ?? 0;
-    if (width < TWO_COLUMN_MIN_VIEWPORT) return false;
+    if (width > 0 && width < TWO_COLUMN_MIN_VIEWPORT) return false;
+    if (this.maximizeContentSpace) return true;
+    return this.hasSideColumnSpace(doc, GEOMETRY_THRESHOLDS.minPaneWidthPx);
+  }
+
+  private canUseSideColumn(doc: Document): boolean {
+    return this.hasSideColumnSpace(doc, SIDE_COLUMN_MIN_WIDTH_PX);
+  }
+
+  private hasSideColumnSpace(doc: Document, minWidthPx: number): boolean {
+    const width = doc.defaultView?.innerWidth ?? 0;
+    if (width > 0 && width < TWO_COLUMN_MIN_VIEWPORT) return false;
     if (this.nativeSidePanel(doc)) return true;
     const centerCol = doc.getElementById("center_col");
     const rcnt = doc.getElementById("rcnt") ?? centerCol?.parentElement ?? null;
@@ -2157,12 +2173,12 @@ export class GoogleSearchAdapter implements SiteAdapter {
       const gap = Number.parseFloat(rcntStyle.columnGap) || 0;
       const columnTracks = tracks.slice(13);
       const area = columnTracks.reduce((sum, track) => sum + track, 0) + gap * (columnTracks.length - 1);
-      return area >= SIDE_COLUMN_MIN_WIDTH_PX;
+      return area >= minWidthPx;
     }
-    // 652px results + 36px gutter + 360px column + 24px outer margin.
+    // 652px results + 36px gutter + column + 24px outer margin.
     const results = centerCol ?? doc.getElementById("rso");
     const right = results?.getBoundingClientRect().right ?? 0;
-    return !(right > 0 && width - right - 36 - 24 < SIDE_COLUMN_MIN_WIDTH_PX);
+    return !(width > 0 && right > 0 && width - right - 36 - 24 < minWidthPx);
   }
 
   private findQuestionBlocks(doc: Document): HTMLElement[] {

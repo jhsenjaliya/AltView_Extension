@@ -417,6 +417,14 @@ describe("Google side column for extra sections", () => {
       }
     };
 
+    // With Maximize content space off (default), side column attaches without shifting the left gutter.
+    applyAndCheck();
+    expect(rcnt.style.gridTemplateColumns).toBe(tracks);
+    expect(document.getElementById("searchform")!.style.gridTemplateColumns).toBe(tracks);
+    expect(mapGrid.style.gridTemplateColumns).toBe(tracks);
+    adapter.restore();
+
+    adapter.configure({ ...SIDE, googleSearchMaximizeContentSpace: true });
     applyAndCheck();
 
     const side = document.getElementById("myspace-google-side")!;
@@ -456,7 +464,7 @@ describe("Google side column for extra sections", () => {
     expect(rhs.style.boxSizing).toBe("border-box");
     expect(rhs.style.marginLeft).toBe("0px");
     expect(rhs.style.paddingLeft).toBe("40px");
-    expect(rhs.style.paddingRight).toBe("40px");
+    expect(rhs.style.paddingRight).toBe("24px");
 
     adapter.restore();
     expect(rhs.style.marginLeft).toBe("16px");

@@ -321,6 +321,8 @@ export interface UserPreferences {
   googleSearchExtraSections: "side" | "edge" | "results";
   googleSearchHideAiSourceCards: boolean;
   googleSearchResultDensity: "native" | "compact";
+  /** When true, shifts Google Search page grids left to widen the side column and center the layout. */
+  googleSearchMaximizeContentSpace: boolean;
   siteViewsExcludedDomains: string[];
   disabledSiteAdapters: string[];
   heroCompanionPlacementEnabled: boolean;

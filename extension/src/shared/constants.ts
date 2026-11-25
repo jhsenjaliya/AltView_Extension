@@ -106,6 +106,7 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   googleSearchExtraSections: "side",
   googleSearchHideAiSourceCards: true,
   googleSearchResultDensity: "compact",
+  googleSearchMaximizeContentSpace: false,
   siteViewsExcludedDomains: [],
   disabledSiteAdapters: [],
   heroCompanionPlacementEnabled: true,

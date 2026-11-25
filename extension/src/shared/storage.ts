@@ -461,6 +461,10 @@ function sanitizePreferences(input: StoredUserPreferences): UserPreferences {
     googleSearchExtraSections: normalizeExtraSections(input),
     googleSearchHideAiSourceCards: typeof input.googleSearchHideAiSourceCards === "boolean" ? input.googleSearchHideAiSourceCards : DEFAULT_PREFERENCES.googleSearchHideAiSourceCards,
     googleSearchResultDensity: input.googleSearchResultDensity === "native" ? "native" : "compact",
+    googleSearchMaximizeContentSpace:
+      typeof input.googleSearchMaximizeContentSpace === "boolean"
+        ? input.googleSearchMaximizeContentSpace
+        : DEFAULT_PREFERENCES.googleSearchMaximizeContentSpace,
     disabledSiteAdapters: Array.isArray(input.disabledSiteAdapters)
       ? input.disabledSiteAdapters.filter(
           (value): value is string => typeof value === "string" && Boolean(value.trim()),
