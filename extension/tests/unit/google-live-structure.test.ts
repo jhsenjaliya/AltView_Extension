@@ -106,4 +106,76 @@ describe("Google's live AI component and transparent grid wrapper", () => {
     expect(sub.style.display).toBe("");
     expect(pane.contains(fprs)).toBe(true);
   });
+
+  it("keeps .bzXtMb in place (Case A) when the AI Overview heading contains an inline <style> tag or source carousel and preserves Ask anything follow-up submission", () => {
+    adapter.configure({ ...EDGE_PREFERENCES, googleSearchAiOverviewSide: "right" });
+    const pane = document.getElementById("native-ai-pane")!;
+    const ekizjc = document.getElementById("eKIzJc")!;
+    const heading = pane.querySelector("h2")!;
+    heading.innerHTML = "<style>.aio-title{color:#1a73e8}</style>AI Overview";
+
+    const carousel = document.createElement("g-scrolling-carousel");
+    carousel.textContent = "Source cards carousel";
+    ekizjc.appendChild(carousel);
+
+    // Attach a Wiz-style delegated follow-up submission listener on the outer .bzXtMb pane
+    const followUpContainer = pane.querySelector(".lACQkd")!;
+    followUpContainer.innerHTML = `
+      <div class="follow-up-bar" data-component="follow-up">
+        <textarea aria-label="Ask anything"></textarea>
+        <button type="button" id="ask-send-btn" aria-label="Send">Send</button>
+      </div>
+    `;
+    const textarea = followUpContainer.querySelector("textarea")!;
+    const sendBtn = document.getElementById("ask-send-btn") as HTMLButtonElement;
+    const submitted: string[] = [];
+    const submitFollowUp = () => {
+      const q = textarea.value.trim();
+      if (!q) return;
+      submitted.push(q);
+      // Simulate Google appending a second .hdzaWe follow-up turn inside #eKIzJc
+      const turn = document.createElement("div");
+      turn.className = "hdzaWe follow-up-turn";
+      turn.innerHTML = `<div class="h7Tj7e"><p>Follow-up response for: ${q}</p></div><button jsname="rPRdsc" aria-expanded="true">Show less</button>`;
+      ekizjc.appendChild(turn);
+      textarea.value = "";
+    };
+    pane.addEventListener("keydown", (event) => {
+      if (event.target === textarea && event.key === "Enter" && !event.shiftKey) {
+        event.preventDefault();
+        submitFollowUp();
+      }
+    });
+    pane.addEventListener("click", (event) => {
+      if ((event.target as Element).closest("#ask-send-btn")) {
+        submitFollowUp();
+      }
+    });
+
+    const probe = adapter.probe(document);
+    expect(probe.status).toBe("eligible");
+    expect(adapter.apply(document, probe)).toBe(true);
+
+    // Case A must hold: #eKIzJc stays inside #native-ai-pane (.bzXtMb), not detached into #rhs
+    expect(pane.contains(ekizjc)).toBe(true);
+    expect(document.querySelector(".myspace-ai-rail")).toBeNull();
+
+    // 1. Submit via Enter key
+    textarea.focus();
+    textarea.value = "how efficient are solar panels?";
+    textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    expect(submitted).toEqual(["how efficient are solar panels?"]);
+    expect(pane.querySelectorAll(".hdzaWe")).toHaveLength(2);
+    expect(adapter.probe(document)).toMatchObject({ status: "eligible", reason: "transformed" });
+    expect(adapter.isTransformed()).toBe(true);
+
+    // 2. Submit via Send button click while focus moves to the button
+    textarea.value = "do they work on cloudy days?";
+    sendBtn.focus();
+    sendBtn.click();
+    expect(submitted).toEqual(["how efficient are solar panels?", "do they work on cloudy days?"]);
+    expect(pane.querySelectorAll(".hdzaWe")).toHaveLength(3);
+    expect(adapter.probe(document)).toMatchObject({ status: "eligible", reason: "transformed" });
+    expect(adapter.isTransformed()).toBe(true);
+  });
 });

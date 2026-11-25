@@ -827,7 +827,12 @@ export class GoogleSearchAdapter implements SiteAdapter {
     const target = this.currentTarget;
     if (!target || !doc.contains(target)) return false;
     if (this.mode === "ai-overview") {
-      return this.isValidAiOverview(target) && this.hasAiTwoColumnSpace(doc);
+      if (!this.hasAiTwoColumnSpace(doc)) return false;
+      if (this.isValidAiOverview(target)) return true;
+      const overviewPane = this.panes?.overview ?? target;
+      if (interactionBlocksMove(doc, [overviewPane])) return true;
+      const assessment = assessIdentity(target);
+      return assessment.signals.length > 0 && assessment.visible && assessment.content === "placeholder";
     }
     // An AI Overview that streams in after custom answers were placed takes over the layout.
     if (this.findAiOverviewContainers(doc).length > 0) return false;
@@ -1192,6 +1197,10 @@ export class GoogleSearchAdapter implements SiteAdapter {
       ...Array.from(root.querySelectorAll<HTMLElement>(".Kevs9, .SePcAf, .YNk70c, .SLPe5b")),
     ];
     for (const sub of wideSubs) {
+      if (sub.style.maxWidth === "100%" && sub.style.boxSizing === "border-box" &&
+        (!sub.classList.contains("YNk70c") || sub.style.display === "block")) {
+        continue;
+      }
       this.ledger.setAttribute(sub, "data-myspace-managed", "true");
       this.ledger.setStyle(sub, "max-width", "100%", "important");
       this.ledger.setStyle(sub, "box-sizing", "border-box", "important");
@@ -1219,17 +1228,34 @@ export class GoogleSearchAdapter implements SiteAdapter {
     return false;
   }
 
+  private cleanHeadingText(node: HTMLElement): string {
+    if (!node.querySelector("style, script, template")) {
+      return (node.textContent || "").trim();
+    }
+    const clone = node.cloneNode(true) as HTMLElement;
+    for (const ignored of clone.querySelectorAll("style, script, template")) ignored.remove();
+    return (clone.textContent || "").trim();
+  }
+
   private containsOtherResults(container: HTMLElement, answer: HTMLElement): boolean {
+    const aiRoot = answer.closest<HTMLElement>(
+      '#Odp5De, #eKIzJc, #ai-overview-block, .ai-overview-container, [data-attrid="AIOverview"], [data-component="uni-ai-generated-summary"]',
+    ) ?? answer;
     return Array.from(container.querySelectorAll<HTMLElement>(
       '.g, .tF2Cxc, [data-snc], .ULSxyf, .MjjYud, h1, h2, [role="heading"][aria-level="2"], g-scrolling-carousel',
     )).some((node) =>
       node !== answer &&
+      node !== aiRoot &&
       !node.contains(answer) &&
+      !node.contains(aiRoot) &&
       !answer.contains(node) &&
+      !aiRoot.contains(node) &&
+      !this.inSideSection(node) &&
+      !node.closest('[data-myspace-side-section], .lACQkd, .eYq7id, .lk8i6, .follow-up-bar, [data-component="follow-up"], .ai-sources, [aria-label="Sources"], [aria-label="Related sources"]') &&
       this.isVisible(node) &&
       !this.isSearchSuggestion(node) &&
       !node.closest("#topstuff, #taw, .spell, .spell_orig") &&
-      !AI_OVERVIEW_TITLE.test((node.textContent || "").trim()),
+      !AI_OVERVIEW_TITLE.test(this.cleanHeadingText(node)),
     );
   }
 
@@ -1455,7 +1481,11 @@ export class GoogleSearchAdapter implements SiteAdapter {
       this.relatedEdgePanel.destroy();
       this.relatedEdgePanel = null;
     }
-    if (overview && this.hideSourceCards) this.hideOverviewSourceCards(overview);
+    if (overview) {
+      this.clampInternalGrids(overview);
+      this.formatFollowUpBars(overview);
+      if (this.hideSourceCards) this.hideOverviewSourceCards(overview);
+    }
     if (this.questionEdgePanel && !Array.from(this.questionModules).some((block) => doc.contains(block))) {
       this.questionEdgePanel.destroy();
       this.questionEdgePanel = null;
@@ -1504,7 +1534,8 @@ export class GoogleSearchAdapter implements SiteAdapter {
   }
 
   private hideOverviewSourceCards(overview: HTMLElement): void {
-    const protectedContent = "#Odp5De, #ai-overview-block, .ai-overview-container, .hdzaWe, .h7Tj7e, input, textarea";
+    const protectedContent =
+      '#Odp5De, #ai-overview-block, .ai-overview-container, .hdzaWe, .h7Tj7e, .lACQkd, .eYq7id, .lk8i6, .follow-up-bar, [data-component="follow-up"], input, textarea, [contenteditable="true"], [role="textbox"], [role="combobox"], [role="searchbox"]';
     const hide = (group: HTMLElement): boolean => {
       if (group === overview || group.matches(protectedContent) || group.querySelector(protectedContent)) return false;
       while (group.parentElement && group.parentElement !== overview &&
@@ -1921,7 +1952,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
 
     // 3. Ascend safely, strictly stopping before any page/header containers
     const title = Array.from(element.querySelectorAll<HTMLElement>('h1, h2, h3, [role="heading"]')).find((heading) =>
-      AI_OVERVIEW_TITLE.test((heading.textContent || "").trim()),
+      AI_OVERVIEW_TITLE.test(this.cleanHeadingText(heading)),
     );
     let current: HTMLElement = title?.parentElement && !title.parentElement.matches("#rcnt, #center_col, #search, #rso") ? title.parentElement : element;
     while (current.parentElement) {
@@ -2034,7 +2065,10 @@ export class GoogleSearchAdapter implements SiteAdapter {
       if (!answer.querySelector(GOOGLE_AI_ANSWER_EXPANDER)) {
         continue;
       }
-      const container = answer.closest<HTMLElement>("#eKIzJc") ?? answer;
+      const container =
+        answer.closest<HTMLElement>(
+          '#Odp5De, #eKIzJc, #ai-overview-block, .ai-overview-container, [data-attrid="AIOverview"], [data-component="uni-ai-generated-summary"]',
+        ) ?? answer;
       if (this.isValidAiOverview(container) && !this.isContainedOrContains(container, results)) {
         results.push(container);
       }
@@ -2064,7 +2098,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
 
       const ariaLabel = (el.getAttribute("aria-label") || "").trim();
       const isAriaMatch = /^ai\s+overview$/i.test(ariaLabel);
-      const text = (el.textContent || "").trim();
+      const text = this.cleanHeadingText(el);
       const isTextMatch =
         AI_OVERVIEW_TITLE.test(text) &&
         (el.tagName.match(/^H[1-6]$/i) !== null ||
@@ -2376,10 +2410,11 @@ export class GoogleSearchAdapter implements SiteAdapter {
         deduplicated.push(root);
       } else {
         const existing = deduplicated[idx]!;
-        // Prefer the more specific container (the contained one, rather than outer container)
-        if (existing.contains(root)) {
-          deduplicated[idx] = root;
-        }
+        const outer = existing.contains(root) ? existing : root;
+        const inner = existing.contains(root) ? root : existing;
+        // Keep the complete AI Overview component together with its follow-up bar and Wiz controller,
+        // unless the outer container mixes in unrelated search result modules.
+        deduplicated[idx] = this.containsOtherResults(outer, inner) ? inner : outer;
       }
     }
     return deduplicated;

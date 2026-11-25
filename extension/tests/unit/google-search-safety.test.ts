@@ -97,6 +97,14 @@ describe("interaction check", () => {
     expect(interactionBlocksMove(document, [root])).toBe(true);
   });
 
+  it("blocks a move while focus is on a follow-up send button or ARIA textbox inside .lACQkd", () => {
+    const root = mount(`<div><div class="lACQkd"><div role="textbox" tabindex="0" id="custom-box"></div><button id="send-btn">Send</button></div></div>`);
+    document.getElementById("custom-box")!.focus();
+    expect(interactionBlocksMove(document, [root])).toBe(true);
+    document.getElementById("send-btn")!.focus();
+    expect(interactionBlocksMove(document, [root])).toBe(true);
+  });
+
   it("ignores focus outside the nodes that move", () => {
     document.body.innerHTML = `<textarea id="search"></textarea><div id="answer"><p>Answer</p></div>`;
     document.getElementById("search")!.focus();

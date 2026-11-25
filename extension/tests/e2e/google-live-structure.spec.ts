@@ -110,13 +110,51 @@ test("preserves sticky follow-up wrapper in AI Overview and avoids clipping wide
     });
   });
 
-  // 1. Sticky .eYq7id wrapper inside live-structure AI Overview stays sticky and usable
+  // 1. Sticky .eYq7id wrapper inside live-structure AI Overview stays sticky and usable,
+  //    and submitting a follow-up question via Enter or the Send button keeps the AI Overview intact.
   const aioUrl = "https://www.google.com/search?q=sticky-followup-regression";
   const aioHtml = readFileSync("tests/fixtures/google-search-live-structure.html", "utf8")
     .replace("</head>", "<style>.spacer{height:1600px}</style></head>")
+    .replace("<h2>AI Overview</h2>", "<h2><style>.aio-hdr{color:#1a73e8}</style>AI Overview</h2>")
     .replace(
       '<div class="lACQkd"><textarea aria-label="Ask anything"></textarea></div>',
-      '<div class="spacer">Long AI overview body content</div><div class="eYq7id lk8i6" style="position: sticky; bottom: 0px;"><div class="lACQkd"><textarea aria-label="Ask anything"></textarea></div></div>',
+      `<div class="spacer">Long AI overview body content</div>
+       <div class="eYq7id lk8i6" style="position: sticky; bottom: 0px;">
+         <div class="lACQkd">
+           <div class="follow-up-bar" data-component="follow-up">
+             <textarea aria-label="Ask anything"></textarea>
+             <button type="button" id="ask-anything-send" aria-label="Send">Send</button>
+           </div>
+         </div>
+       </div>
+       <script>
+         (function() {
+           const pane = document.getElementById("native-ai-pane");
+           const ekizjc = document.getElementById("eKIzJc");
+           const input = pane.querySelector("textarea[aria-label='Ask anything']");
+           const send = document.getElementById("ask-anything-send");
+           function submitQuestion() {
+             const q = (input.value || "").trim();
+             if (!q) return;
+             const turn = document.createElement("div");
+             turn.className = "hdzaWe follow-up-response";
+             turn.innerHTML = '<div class="h7Tj7e"><p class="follow-up-answer">' + q + '</p></div><button jsname="rPRdsc" aria-expanded="true">Show less</button>';
+             ekizjc.appendChild(turn);
+             input.value = "";
+           }
+           pane.addEventListener("keydown", function(e) {
+             if (e.target === input && e.key === "Enter" && !e.shiftKey) {
+               e.preventDefault();
+               submitQuestion();
+             }
+           });
+           pane.addEventListener("click", function(e) {
+             if (e.target && e.target.closest("#ask-anything-send")) {
+               submitQuestion();
+             }
+           });
+         })();
+       </script>`,
     );
   await page.route(aioUrl, (route) => route.fulfill({ contentType: "text/html", body: aioHtml }));
   await page.goto(aioUrl);
@@ -127,6 +165,14 @@ test("preserves sticky follow-up wrapper in AI Overview and avoids clipping wide
   await expect(askAnything).toBeVisible();
   await askAnything.fill("how does it convert DC to AC?");
   await expect(askAnything).toHaveValue("how does it convert DC to AC?");
+  await askAnything.press("Enter");
+  await expect(page.locator("#native-ai-pane .follow-up-answer").first()).toHaveText("how does it convert DC to AC?");
+  await expect(page.locator("html")).toHaveAttribute("data-myspace-adapter-state", "transformed");
+
+  await askAnything.fill("what about battery storage?");
+  await page.locator("#ask-anything-send").click();
+  await expect(page.locator("#native-ai-pane .follow-up-answer").nth(1)).toHaveText("what about battery storage?");
+  await expect(page.locator("html")).toHaveAttribute("data-myspace-adapter-state", "transformed");
 
   // 2. Native #rhs receiving wide carousel sections stays constrained <= 600px without POST_APPLY_CLIPPED
   const rhsUrl = "https://www.google.com/search?q=broadcom+stock";

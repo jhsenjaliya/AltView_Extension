@@ -88,11 +88,20 @@ function matchesOrContains(element: HTMLElement, selector: string): boolean {
   return Array.from(element.querySelectorAll<HTMLElement>(selector)).some((node) => isRendered(node));
 }
 
+function cleanHeadingText(heading: HTMLElement): string {
+  if (!heading.querySelector("style, script, template")) {
+    return (heading.textContent || "").trim();
+  }
+  const clone = heading.cloneNode(true) as HTMLElement;
+  for (const ignored of clone.querySelectorAll("style, script, template")) ignored.remove();
+  return (clone.textContent || "").trim();
+}
+
 export function identitySignals(element: HTMLElement): IdentitySignal[] {
   const signals: IdentitySignal[] = [];
   const hasLabel =
     Array.from(element.querySelectorAll<HTMLElement>('h1, h2, h3, [role="heading"]')).some((heading) =>
-      isRendered(heading) && AI_OVERVIEW_TITLE.test((heading.textContent || "").trim()),
+      isRendered(heading) && AI_OVERVIEW_TITLE.test(cleanHeadingText(heading)),
     ) || AI_OVERVIEW_ACCESSIBLE_NAME.test(element.getAttribute("aria-label") || "");
   if (hasLabel) signals.push("label");
   if (matchesOrContains(element, SEMANTIC_MARKERS)) signals.push("semantic-marker");
@@ -172,7 +181,9 @@ export function interactionBlocksMove(doc: Document, roots: readonly HTMLElement
   if (!roots.length) return false;
   const active = doc.activeElement as HTMLElement | null;
   if (active && active !== doc.body && within(active, roots) &&
-    (active.matches("input, textarea, select") || active.isContentEditable)) {
+    (active.matches('input, textarea, select, [role="textbox"], [role="combobox"], [role="searchbox"]') ||
+      active.isContentEditable ||
+      Boolean(active.closest('.lACQkd, .eYq7id, .lk8i6, .follow-up-bar, [data-component="follow-up"], form')))) {
     return true;
   }
   const selection = doc.getSelection?.();
