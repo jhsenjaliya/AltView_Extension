@@ -316,4 +316,126 @@ describe("Google's live AI component and transparent grid wrapper", () => {
     // Sibling organic result must NOT have .Dylz0d so Google's .Dylz0d > :not(.Dylz0d) rule hides it
     expect(document.getElementById("organic-1")!.classList.contains("Dylz0d")).toBe(false);
   });
+
+  describe("Ask anything → AI Mode handoff guard", () => {
+    const RELOCATED_LAYOUT = `
+      <div id="main"><div id="cnt"><div id="rcnt" class="YNk70c">
+        <div class="col" role="main" style="display:contents">
+          <div id="center_col"><div id="search"><div id="rso">
+            <div class="ULSxyf" id="aio-uls"><div class="MjjYud" id="aio-mjj">
+              <div id="eKIzJc" class="SePcAf"><div class="YzCcne">
+                <h2 class="VW3apb">AI Overview</h2>
+                <div class="hdzaWe">
+                  <div class="rPeykc">Pitch VC is a venture capital concept...</div>
+                  <div class="eYq7id lk8i6"><div class="lACQkd">
+                    <textarea class="ITIRGe" aria-label="Ask anything"></textarea>
+                    <button type="button" id="aim-send" aria-label="Send">Send</button>
+                  </div></div>
+                </div>
+              </div></div>
+            </div></div>
+            <div class="MjjYud" id="organic-1"><div class="g"><div class="tF2Cxc"><a href="https://pitch.com"><h3>Pitch</h3></a></div></div></div>
+          </div></div></div>
+        </div>
+      </div></div></div>`;
+
+    // What Google's jsaction handler does on submit: walk up the AI root's *current* ancestors.
+    const googleEntersAiMode = (ekizjc: HTMLElement) => {
+      document.body.classList.add("I4P0zd");
+      for (let el: HTMLElement | null = ekizjc; el && el !== document.body; el = el.parentElement) {
+        el.classList.add("Dylz0d");
+      }
+      ekizjc.classList.add("OEFRze");
+      ekizjc.setAttribute("data-lf-root", "");
+    };
+
+    const applyRelocated = () => {
+      document.body.innerHTML = RELOCATED_LAYOUT;
+      adapter.configure({ ...EDGE_PREFERENCES, googleSearchAiOverviewSide: "right", googleSearchExtraSections: "side" });
+      const probe = adapter.probe(document);
+      expect(adapter.apply(document, probe)).toBe(true);
+      const ekizjc = document.getElementById("eKIzJc")!;
+      expect(document.getElementById("rhs")!.contains(ekizjc)).toBe(true);
+      return ekizjc;
+    };
+
+    const expectNativeAiModeChain = (ekizjc: HTMLElement) => {
+      expect(adapter.isTransformed()).toBe(false);
+      expect(document.getElementById("rhs")).toBeNull();
+      expect(document.getElementById("aio-mjj")!.contains(ekizjc)).toBe(true);
+      for (const id of ["aio-mjj", "aio-uls", "rso", "search", "center_col", "rcnt", "cnt", "main"]) {
+        expect(document.getElementById(id)!.classList.contains("Dylz0d")).toBe(true);
+      }
+    };
+
+    it("restores the native DOM before Google's Enter handler runs, so the Dylz0d walk takes the native chain", () => {
+      const ekizjc = applyRelocated();
+      const invalidated: number[] = [];
+      adapter.setInvalidationHandler(() => invalidated.push(1));
+      const textarea = document.querySelector<HTMLTextAreaElement>("textarea.ITIRGe")!;
+      let parentSeenByGoogle: Element | null = null;
+      textarea.addEventListener("keydown", (event) => {
+        if (event.key !== "Enter") return;
+        parentSeenByGoogle = ekizjc.parentElement;
+        googleEntersAiMode(ekizjc);
+      });
+
+      textarea.focus();
+      textarea.value = "what is a pitch deck?";
+      textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+
+      expect(parentSeenByGoogle).toBe(document.getElementById("aio-mjj"));
+      expectNativeAiModeChain(ekizjc);
+      expect(textarea.value).toBe("what is a pitch deck?");
+      expect(document.activeElement).toBe(textarea);
+      expect(invalidated.length).toBeGreaterThan(0);
+      window.history.pushState({}, "", "/search?q=pitch+vc&csuir=1&udm=50&aioh=3#aof=1");
+      expect(adapter.probe(document)).toEqual({ status: "ineligible", reason: "route-mismatch" });
+    });
+
+    it("restores the native DOM before Google's Send click handler runs", () => {
+      const ekizjc = applyRelocated();
+      const send = document.getElementById("aim-send")!;
+      let parentSeenByGoogle: Element | null = null;
+      send.addEventListener("click", () => {
+        parentSeenByGoogle = ekizjc.parentElement;
+        googleEntersAiMode(ekizjc);
+      });
+      send.click();
+      expect(parentSeenByGoogle).toBe(document.getElementById("aio-mjj"));
+      expectNativeAiModeChain(ekizjc);
+    });
+
+    it("ignores Shift+Enter (newline) and keeps the layout", () => {
+      applyRelocated();
+      const textarea = document.querySelector<HTMLTextAreaElement>("textarea.ITIRGe")!;
+      textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", shiftKey: true, bubbles: true }));
+      expect(adapter.isTransformed()).toBe(true);
+    });
+
+    it("restores as a backstop when AI Mode is entered by a route it could not intercept", async () => {
+      const ekizjc = applyRelocated();
+      googleEntersAiMode(ekizjc);
+      await Promise.resolve();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(adapter.isTransformed()).toBe(false);
+      expect(document.getElementById("rhs")).toBeNull();
+      expect(document.getElementById("aio-mjj")!.contains(ekizjc)).toBe(true);
+      // The restore propagates Dylz0d up the native chain so #center_col is not hidden.
+      for (const id of ["aio-mjj", "rso", "center_col", "rcnt", "main"]) {
+        expect(document.getElementById(id)!.classList.contains("Dylz0d")).toBe(true);
+      }
+    });
+
+    it("stops guarding once the layout is restored", () => {
+      const ekizjc = applyRelocated();
+      adapter.restore();
+      const invalidated: number[] = [];
+      adapter.setInvalidationHandler(() => invalidated.push(1));
+      const textarea = document.querySelector<HTMLTextAreaElement>("textarea.ITIRGe")!;
+      textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      expect(invalidated).toEqual([]);
+      expect(document.getElementById("aio-mjj")!.contains(ekizjc)).toBe(true);
+    });
+  });
 });

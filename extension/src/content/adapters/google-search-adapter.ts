@@ -156,6 +156,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
   private maximizeContentSpace = false;
   private detachTimeFilterListener: (() => void) | null = null;
   private detachAuxiliaryLayout: (() => void) | null = null;
+  private detachAiModeGuard: (() => void) | null = null;
 
   private readonly lifecycle = new SafetyLifecycle();
   private doc: Document | null = null;
@@ -356,6 +357,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
     this.lifecycle.activate();
     writeDocumentMarker(doc, "transformed");
     this.startMonitoring(doc);
+    this.installAiModeGuard(doc);
     this.startExpansion();
     return true;
   }
@@ -706,6 +708,111 @@ export class GoogleSearchAdapter implements SiteAdapter {
     return true;
   }
 
+  /**
+   * Installs a capture-phase guard that fires BEFORE Google's jsaction handlers when the user
+   * submits from "Ask anything" in the AI Overview. Without it, Google's synchronous SPA
+   * transition to AI Mode walks up the relocated #eKIzJc's (wrong) ancestor chain, adding
+   * .Dylz0d to #rhs → #rcnt → #main instead of #center_col → #rso → #rcnt → #main. This makes
+   * #rhs display: none and the AI Mode UI invisible.
+   *
+   * The guard has two layers:
+   *   1. Capture-phase keydown/click on doc — fires synchronously before Google's bubble-phase
+   *      jsaction handler. When Enter is pressed or a submit button clicked inside the AI
+   *      Overview follow-up area, we immediately restore the layout so #eKIzJc is back in its
+   *      native home before Google's script runs.
+   *   2. MutationObserver on <body> class changes — catches transitions triggered by means we
+   *      cannot intercept (tab clicks, popstate, etc.). When body gains I4P0zd or #eKIzJc gains
+   *      OEFRze/Dylz0d, we restore immediately.
+   */
+  private installAiModeGuard(doc: Document): void {
+    this.detachAiModeGuard?.();
+    const generation = this.lifecycle.generation;
+    const current = () => generation === this.lifecycle.generation && this.transformed;
+
+    // Selector for follow-up controls inside the AI Overview.
+    const FOLLOW_UP_AREA =
+      '.lACQkd, .eYq7id, .lk8i6, .follow-up-bar, [data-component="follow-up"], ' +
+      'textarea.ITIRGe, [role="textbox"], [role="combobox"]';
+
+    // Whether the event target is inside the AI Overview follow-up area that our layout relocated.
+    const isInRelocatedFollowUp = (target: EventTarget | null): boolean => {
+      if (!target || !(target instanceof HTMLElement)) return false;
+      const field = target.closest(FOLLOW_UP_AREA);
+      if (!field) return false;
+      // Must be inside our managed AI content, not in Google's main search box.
+      const aiRoot = target.closest(
+        '#eKIzJc, #Odp5De, .hdzaWe, [data-attrid="AIOverview"], [data-component="uni-ai-generated-summary"]',
+      );
+      if (!aiRoot) return false;
+      // Only trigger when the AI content is inside a container the ledger has relocated
+      // (Case B: moved into #rhs / .myspace-ai-rail). In Case A the overview stays in its
+      // native .bzXtMb wrapper and no relocation occurs — no pre-restore needed there.
+      for (let el: Element | null = aiRoot; el && el !== doc.body; el = el.parentElement) {
+        if (this.ledger.holds(el)) return true;
+      }
+      return false;
+    };
+
+    // Restores the native DOM now, keeps the user's caret in the field, and tells the runtime so
+    // it re-probes (and declines the AI Mode surface) instead of reapplying the layout.
+    const handOff = () => {
+      if (!current()) return;
+      const active = doc.activeElement as HTMLElement | null;
+      this.restore();
+      if (active && active !== doc.body && active.isConnected && doc.activeElement !== active) {
+        active.focus({ preventScroll: true });
+      }
+      this.invalidate?.();
+    };
+
+    // 1. Capture-phase keydown: fires before Google's bubble-phase jsaction handler.
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!current() || event.key !== "Enter" || event.shiftKey || event.isComposing) return;
+      if (!isInRelocatedFollowUp(event.target)) return;
+      // Synchronously restore so Google's Dylz0d walk goes up the correct native chain.
+      handOff();
+    };
+    doc.addEventListener("keydown", onKeyDown, { capture: true });
+
+    // 2. Capture-phase click on submit-like controls in the relocated follow-up area.
+    const onClick = (event: MouseEvent) => {
+      if (!current()) return;
+      const target = event.target instanceof Element ? event.target : null;
+      const button = target?.closest('button, [role="button"]');
+      if (!button || !isInRelocatedFollowUp(button)) return;
+      handOff();
+    };
+    doc.addEventListener("click", onClick, { capture: true });
+
+    // 3. Backstop for any other route into AI Mode (tab click, history, programmatic): Google marks
+    //    body with I4P0zd and the AI root with OEFRze / Dylz0d / data-lf-root. A MutationObserver
+    //    callback runs as a microtask right after Google's synchronous handler, before paint.
+    const Observer = doc.defaultView?.MutationObserver;
+    const observers: MutationObserver[] = [];
+    if (Observer) {
+      const entered = () =>
+        Boolean(doc.body?.classList.contains("I4P0zd")) ||
+        doc.querySelector("#eKIzJc.OEFRze, #eKIzJc.Dylz0d, [data-lf-root]") !== null;
+      const watch = (node: Element | null | undefined) => {
+        if (!node) return;
+        const observer = new Observer(() => {
+          if (current() && entered()) handOff();
+        });
+        observer.observe(node, { attributes: true, attributeFilter: ["class", "data-lf-root"] });
+        observers.push(observer);
+      };
+      watch(doc.body);
+      watch(doc.getElementById("eKIzJc"));
+    }
+
+    this.detachAiModeGuard = () => {
+      doc.removeEventListener("keydown", onKeyDown, { capture: true });
+      doc.removeEventListener("click", onClick, { capture: true });
+      for (const observer of observers) observer.disconnect();
+      this.detachAiModeGuard = null;
+    };
+  }
+
   /** A planned restore: no safety failure, so the document may be evaluated again. */
   restore(): void {
     const hadWrites = this.transformed || this.ledger.isActive();
@@ -725,6 +832,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
   private teardown(): RestoreOutcome {
     this.expander.stop();
     this.stopMonitoring?.();
+    this.detachAiModeGuard?.();
     this.detachInteractionWait?.();
     this.resultModulesObserver?.disconnect();
     this.resultModulesObserver = null;
