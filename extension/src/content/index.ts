@@ -529,12 +529,7 @@ export class ContentRuntime {
     }
 
     if (this.shouldDisable()) {
-      this.adapterRegistry.restoreActive();
-      this.stablePlacements = [];
-      this.contentCard = null;
-      this.contentRequestKey = "";
-      this.contentRequestInFlight = false;
-      this.renderHidden(this.getDisableReason());
+      this.hideForDisabledPage();
       return;
     }
 
@@ -548,9 +543,8 @@ export class ContentRuntime {
       );
     }
 
+    // Starts the observers and warmup reruns, since nothing is watched yet.
     this.requestRunCycle(true);
-    this.scheduleWarmupReruns();
-    this.observers.start();
   }
 
   private hasActiveOrMatchingAdapter(): boolean {
@@ -584,6 +578,27 @@ export class ContentRuntime {
       !this.hasActiveOrMatchingAdapter() &&
       !isContentBoxAllowed(window.location.href, this.prefs)
     );
+  }
+
+  /**
+   * Restores any Site View and hides the box on a page that must show nothing. With the
+   * extension off nothing is watched (a settings change re-enables it); when only the URL
+   * rules exclude the page, the URL stays watched so a same-document navigation to a
+   * matching URL brings the box back.
+   */
+  private hideForDisabledPage(): void {
+    this.clearWarmupTimers();
+    if (this.prefs?.enabled) {
+      this.observers.watchUrlOnly();
+    } else {
+      this.observers.stop();
+    }
+    this.adapterRegistry.restoreActive();
+    this.stablePlacements = [];
+    this.contentCard = null;
+    this.contentRequestKey = "";
+    this.contentRequestInFlight = false;
+    this.renderHidden(this.getDisableReason());
   }
 
   private getDisableReason(): "BLOCKED_SITE" | "PERMISSION_DISABLED" {
@@ -620,10 +635,7 @@ export class ContentRuntime {
     }
 
     if (this.shouldDisable()) {
-      this.observers.stop();
-      this.clearWarmupTimers();
-      this.adapterRegistry.restoreActive();
-      this.renderHidden(this.getDisableReason());
+      this.hideForDisabledPage();
       return;
     }
 
@@ -872,7 +884,7 @@ export class ContentRuntime {
     const delays = [450, 1100, 1900];
     for (const delay of delays) {
       const timer = window.setTimeout(() => {
-        if (!this.started || this.destroyed || this.shouldDisable()) {
+        if (!this.started || this.destroyed) {
           return;
         }
         this.requestRunCycle();
@@ -1037,13 +1049,14 @@ export class ContentRuntime {
     }
 
     if (this.shouldDisable()) {
-      this.adapterRegistry.restoreActive();
-      this.stablePlacements = [];
-      this.contentCard = null;
-      this.contentRequestKey = "";
-      this.contentRequestInFlight = false;
-      this.renderHidden(this.getDisableReason());
+      this.hideForDisabledPage();
       return;
+    }
+
+    if (!this.observers.isRunning) {
+      // Only the URL was watched while the page was disabled; it qualifies again.
+      this.observers.start();
+      this.scheduleWarmupReruns();
     }
 
     if (document.hidden) {
@@ -1166,12 +1179,7 @@ export class ContentRuntime {
     }
 
     if (this.shouldDisable()) {
-      this.adapterRegistry.restoreActive();
-      this.stablePlacements = [];
-      this.contentCard = null;
-      this.contentRequestKey = "";
-      this.contentRequestInFlight = false;
-      this.renderHidden(this.getDisableReason());
+      this.hideForDisabledPage();
       return;
     }
 

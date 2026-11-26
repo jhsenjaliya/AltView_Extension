@@ -730,3 +730,37 @@ describe("ContentRuntime default-off content box guard", () => {
     runtime.destroy();
   });
 });
+
+describe("ContentRuntime URL rules across same-document navigation", () => {
+  it("keeps watching the URL on a disabled page and resumes when it navigates to a matching URL", async () => {
+    installChrome(vi.fn().mockResolvedValue({ ok: true }));
+    window.history.replaceState({}, "", "/article");
+    const { ContentRuntime } = await import("../../src/content/index");
+    const runtime = new ContentRuntime() as unknown as RuntimeContract & {
+      start(): Promise<void>;
+      observers: { start(): void; isRunning: boolean };
+      renderHidden(reason: string): void;
+    };
+    const obsStart = vi.spyOn(runtime.observers, "start");
+    const renderHidden = vi.spyOn(runtime, "renderHidden");
+
+    await runtime.start();
+    expect(obsStart).not.toHaveBeenCalled();
+
+    runtime.prefs = {
+      ...runtime.prefs,
+      domainSettings: { [window.location.hostname]: { contentBoxesEnabled: true, contentBoxUrlPatterns: ["/allowed$"] } },
+    };
+    window.history.pushState({}, "", "/allowed");
+    expect(obsStart).toHaveBeenCalledTimes(1);
+    expect(runtime.observers.isRunning).toBe(true);
+
+    renderHidden.mockClear();
+    window.history.pushState({}, "", "/elsewhere");
+    expect(runtime.observers.isRunning).toBe(false);
+    expect(renderHidden).toHaveBeenCalledWith("BLOCKED_SITE");
+
+    runtime.destroy();
+    window.history.replaceState({}, "", "/");
+  });
+});

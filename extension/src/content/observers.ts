@@ -11,6 +11,7 @@ export class DetectionObservers {
   private originalPushState: typeof history.pushState | null = null;
   private originalReplaceState: typeof history.replaceState | null = null;
   private running = false;
+  private urlWatched = false;
 
   private readonly onResize = (): void => {
     if (typeof window !== "undefined") {
@@ -204,6 +205,11 @@ export class DetectionObservers {
     return false;
   }
 
+  /** True while the DOM, viewport and URL are all watched (start() ran and stop() has not). */
+  get isRunning(): boolean {
+    return this.running;
+  }
+
   start(): void {
     if (this.running || this.mutationObserver !== null) {
       this.stop();
@@ -217,7 +223,6 @@ export class DetectionObservers {
     this.running = true;
 
     if (typeof window !== "undefined") {
-      this.lastUrl = window.location.href;
       this.lastSectionScrollY = window.scrollY;
     }
 
@@ -247,8 +252,54 @@ export class DetectionObservers {
     window.addEventListener("resize", this.onResize, { passive: true });
     window.addEventListener("scroll", this.onScroll, { passive: true });
     document.addEventListener("visibilitychange", this.onVisibilityChange);
+    this.startUrlWatch();
+  }
+
+  /**
+   * Stops watching the DOM and viewport but keeps watching the URL, for a page that shows
+   * nothing now yet may qualify after a same-document navigation.
+   */
+  watchUrlOnly(): void {
+    this.stopDomWatch();
+    this.startUrlWatch();
+  }
+
+  stop(): void {
+    this.stopDomWatch();
+    this.stopUrlWatch();
+  }
+
+  private stopDomWatch(): void {
+    this.running = false;
+    if (this.mutationObserver) {
+      this.mutationObserver.disconnect();
+      this.mutationObserver = null;
+    }
+
+    window.removeEventListener("resize", this.onResize);
+    window.removeEventListener("scroll", this.onScroll);
+    document.removeEventListener("visibilitychange", this.onVisibilityChange);
+
+    if (this.timer !== null) {
+      window.clearTimeout(this.timer);
+      this.timer = null;
+    }
+    this.pendingFollowupRun = false;
+  }
+
+  private startUrlWatch(): void {
+    if (typeof window !== "undefined") {
+      this.lastUrl = window.location.href;
+    }
+    if (this.urlWatched) {
+      return;
+    }
+    this.urlWatched = true;
     window.addEventListener("popstate", this.onUrlEvent);
     window.addEventListener("hashchange", this.onUrlEvent);
+    // The Navigation API reports the page's own pushState/replaceState calls, which the
+    // history wrappers below cannot see from the content script's isolated world.
+    navigationApi()?.addEventListener("currententrychange", this.onUrlEvent);
 
     try {
       if (typeof history !== "undefined") {
@@ -270,18 +321,14 @@ export class DetectionObservers {
     }
   }
 
-  stop(): void {
-    this.running = false;
-    if (this.mutationObserver) {
-      this.mutationObserver.disconnect();
-      this.mutationObserver = null;
+  private stopUrlWatch(): void {
+    if (!this.urlWatched) {
+      return;
     }
-
-    window.removeEventListener("resize", this.onResize);
-    window.removeEventListener("scroll", this.onScroll);
-    document.removeEventListener("visibilitychange", this.onVisibilityChange);
+    this.urlWatched = false;
     window.removeEventListener("popstate", this.onUrlEvent);
     window.removeEventListener("hashchange", this.onUrlEvent);
+    navigationApi()?.removeEventListener("currententrychange", this.onUrlEvent);
 
     try {
       if (this.originalPushState && typeof history !== "undefined") {
@@ -295,11 +342,10 @@ export class DetectionObservers {
     } catch {
       // Ignore
     }
-
-    if (this.timer !== null) {
-      window.clearTimeout(this.timer);
-      this.timer = null;
-    }
-    this.pendingFollowupRun = false;
   }
+}
+
+function navigationApi(): EventTarget | null {
+  const nav = typeof window !== "undefined" ? (window as { navigation?: unknown }).navigation : undefined;
+  return nav instanceof EventTarget ? nav : null;
 }

@@ -174,7 +174,8 @@ test("preserves sticky follow-up wrapper in AI Overview and avoids clipping wide
   await expect(page.locator("#native-ai-pane .follow-up-answer").nth(1)).toHaveText("what about battery storage?");
   await expect(page.locator("html")).toHaveAttribute("data-myspace-adapter-state", "transformed");
 
-  // 2. Native #rhs receiving wide carousel sections stays constrained <= 600px without POST_APPLY_CLIPPED
+  // 2. Google's own #rhs already has content: the page stays native. Wide sections are not moved
+  //    into #rhs, no side column is added, and nothing latches.
   const rhsUrl = "https://www.google.com/search?q=broadcom+stock";
   const rhsHtml = `<!doctype html><html><head><style>
     #rcnt { display: grid; grid-template-columns: 260px repeat(20, 36px) 280px; column-gap: 20px; width: 100%; }
@@ -191,10 +192,13 @@ test("preserves sticky follow-up wrapper in AI Overview and avoids clipping wide
   </body></html>`;
   await page.route(rhsUrl, (route) => route.fulfill({ contentType: "text/html", body: rhsHtml }));
   await page.goto(rhsUrl);
-  await expect(page.locator("html")).toHaveAttribute("data-myspace-adapter-state", "transformed");
-  const rhsBox = (await page.locator("#rhs").boundingBox())!;
-  expect(rhsBox.width).toBeLessThanOrEqual(600);
-  await expect(page.locator("#rhs #news-sec")).toBeVisible();
+  // Past the last warmup rerun (1.9 s), so a late transform would have happened by now.
+  await page.waitForTimeout(2200);
+  await expect(page.locator("#rso #news-sec")).toBeVisible();
+  await expect(page.locator("#rhs > *")).toHaveCount(1);
+  await expect(page.locator("#myspace-google-side")).toHaveCount(0);
+  await expect(page.locator("[data-myspace-managed]")).toHaveCount(0);
+  expect(await page.locator("html").getAttribute("data-myspace-adapter-state")).toBeNull();
 
   // 3. Pressing Enter in "Ask anything" when #eKIzJc is nested inside #rso > .ULSxyf > .MjjYud (live q=pitch+vc,
   //    shown in the rail) hands off to in-place AI Mode (&csuir=1&udm=50&aioh=3#aof=1) and renders it visibly.
