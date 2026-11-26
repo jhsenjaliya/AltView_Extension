@@ -195,5 +195,98 @@ test("preserves sticky follow-up wrapper in AI Overview and avoids clipping wide
   const rhsBox = (await page.locator("#rhs").boundingBox())!;
   expect(rhsBox.width).toBeLessThanOrEqual(600);
   await expect(page.locator("#rhs #news-sec")).toBeVisible();
+
+  // 3. Pressing Enter in "Ask anything" when #eKIzJc is nested inside #rso > .ULSxyf > .MjjYud (live q=pitch+vc Case B,
+  //    where #eKIzJc is relocated into #rhs before Enter is pressed) and Google transitions in-place to
+  //    &csuir=1&udm=50&aioh=3#aof=1 immediately restores #eKIzJc back into #rso, propagates .Dylz0d across the
+  //    restored #center_col -> #rso ancestor chain, and renders the AI Mode interface visibly (never blank!).
+  const handoffUrl = "https://www.google.com/search?q=pitch+vc&newwindow=1";
+  const handoffHtml = `<!doctype html><html><head><style>
+    body { margin: 0; font-family: Arial, sans-serif; }
+    #rcnt.YNk70c { display: grid; grid-template-columns: 28px repeat(20, 36px) minmax(0, 1fr); column-gap: 20px; width: 100%; }
+    #center_col { grid-column: 3 / span 12; width: 652px; }
+    .Dylz0d:not([data-lf-root]) > :not(.Dylz0d):not([data-lf-root]):not(.DaraOc):not(.ZnszFd) { display: none; }
+    .OEFRze .YtJc2b, .OEFRze .b1NYf, .OEFRze .eYq7id { display: contents; }
+    .I4P0zd .YNk70c { grid-template-columns: 64px repeat(12, 36px) minmax(0, 1fr); }
+    #aim-turn-root { display: none; padding: 24px; background: #f8fafd; border-radius: 16px; min-height: 120px; }
+    .OEFRze #aim-turn-root { display: block; grid-column: 2 / -1; }
+  </style></head><body id="gsr" class="srp">
+    <div id="main"><div id="cnt"><div id="rcnt" class="YNk70c">
+      <div class="col" role="main" style="display:contents">
+        <div id="center_col" class="s6JM6d"><div id="gevUs"><div id="search"><div><div id="rso">
+          <div class="ULSxyf" id="aio-uls"><div class="MjjYud" id="aio-mjj">
+            <div id="eKIzJc" class="SePcAf" style="margin-bottom:30px">
+              <div class="YzCcne" data-mg-cp="YzCcne">
+                <h2 class="VW3apb">AI Overview</h2>
+                <div class="hdzaWe">
+                  <div class="rPeykc">Pitch VC refers to venture capital firms and startup pitch platforms.</div>
+                  <div jsname="rPRdsc" role="button" aria-expanded="true">Show more</div>
+                  <div class="eYq7id lk8i6">
+                    <div class="lACQkd">
+                      <div class="b1NYf" data-xid="aim-bootstrapper-root">
+                        <div class="WzWwpc YtJc2b" role="main" data-xid="Lr04i">
+                          <div id="aim-turn-root" data-xid="aim-mars-turn-root"></div>
+                          <div class="y4VEUd YNk70c">
+                            <textarea class="ITIRGe" aria-label="Ask anything"></textarea>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div></div>
+          <div class="MjjYud" id="organic-1"><div class="g"><div class="tF2Cxc"><a href="https://pitch.com"><h3>Pitch — Collaborative presentation software</h3></a></div></div></div>
+          <div class="MjjYud" id="organic-2"><div class="g"><div class="tF2Cxc"><a href="https://thepitch.show"><h3>The Pitch — Startup podcast & VC fund</h3></a></div></div></div>
+        </div></div></div></div></div>
+      </div>
+    </div></div></div>
+    <script>
+      (function() {
+        const input = document.querySelector("textarea.ITIRGe");
+        input.addEventListener("keydown", function(e) {
+          if (e.key === "Enter" && !e.shiftKey) {
+            e.preventDefault();
+            const q = (input.value || "").trim();
+            if (!q) return;
+            history.pushState({}, "", "/search?q=pitch+vc&newwindow=1&csuir=1&udm=50&aioh=3#aof=1");
+            document.body.classList.add("I4P0zd");
+            const ekizjc = document.getElementById("eKIzJc");
+            for (let el = ekizjc; el && el !== document.body; el = el.parentElement) {
+              el.classList.add("Dylz0d");
+            }
+            ekizjc.classList.add("OEFRze");
+            ekizjc.setAttribute("data-lf-root", "");
+            const turnRoot = document.getElementById("aim-turn-root");
+            turnRoot.textContent = "AI Mode answer for: " + q;
+            input.value = "";
+          }
+        });
+      })();
+    </script>
+  </body></html>`;
+  await page.route(handoffUrl, (route) => route.fulfill({ contentType: "text/html", body: handoffHtml }));
+  await page.goto(handoffUrl);
+  await expect(page.locator("html")).toHaveAttribute("data-myspace-adapter-state", "transformed");
+  // Confirm Case B moved #eKIzJc into #rhs before Enter is pressed
+  await expect(page.locator("#rhs #eKIzJc")).toBeVisible();
+  const handoffInput = page.locator("textarea.ITIRGe");
+  await expect(handoffInput).toBeVisible();
+  await handoffInput.fill("what stage do they invest in");
+  await handoffInput.press("Enter");
+
+  await expect(page).toHaveURL(/csuir=1&udm=50&aioh=3#aof=1/);
+  await expect(page.locator("html")).toHaveAttribute("data-myspace-adapter-state", "restored");
+  await expect(page.locator("#rhs")).toHaveCount(0);
+  await expect(page.locator("#center_col #rso #eKIzJc")).toBeVisible();
+  await expect(page.locator("#aim-turn-root")).toBeVisible();
+  await expect(page.locator("#aim-turn-root")).toHaveText("AI Mode answer for: what stage do they invest in");
+  const turnBox = (await page.locator("#aim-turn-root").boundingBox())!;
+  expect(turnBox.width).toBeGreaterThan(200);
+  expect(turnBox.height).toBeGreaterThan(50);
+  // Sibling organic search results are hidden by Google's .Dylz0d rule
+  await expect(page.locator("#organic-1")).toBeHidden();
+  await expect(page.locator("#myspace-google-search-options")).toHaveCount(0);
   await settings.close();
 });

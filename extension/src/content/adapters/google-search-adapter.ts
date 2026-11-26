@@ -812,6 +812,20 @@ export class GoogleSearchAdapter implements SiteAdapter {
       (win && win.innerWidth > 0 && win.innerWidth < 1000)) {
       return { status: "ineligible", reason: "destination-unsafe" };
     }
+    const udm = (() => {
+      try {
+        return new URL(doc.location?.href ?? "").searchParams.get("udm");
+      } catch {
+        return null;
+      }
+    })();
+    if (
+      (udm && udm !== "0") ||
+      doc.body?.classList.contains("I4P0zd") ||
+      Boolean(doc.querySelector("#rcnt.Dylz0d, #center_col.Dylz0d, #eKIzJc.OEFRze, [data-lf-root]"))
+    ) {
+      return { status: "ineligible", reason: "route-mismatch" };
+    }
     // The page may have moved into AI Mode through same-document navigation.
     const activeTab = doc.querySelector(
       '[role="tab"][aria-selected="true"], [role="link"][aria-current="page"], .n6jPcf, .q3y1kd',
@@ -1197,6 +1211,9 @@ export class GoogleSearchAdapter implements SiteAdapter {
       ...Array.from(root.querySelectorAll<HTMLElement>(".Kevs9, .SePcAf, .YNk70c, .SLPe5b")),
     ];
     for (const sub of wideSubs) {
+      if (sub.closest('[data-xid="aim-bootstrapper-root"], .WzWwpc, .y4VEUd, .X5IHHb')) {
+        continue;
+      }
       if (sub.style.maxWidth === "100%" && sub.style.boxSizing === "border-box" &&
         (!sub.classList.contains("YNk70c") || sub.style.display === "block")) {
         continue;
@@ -1475,6 +1492,10 @@ export class GoogleSearchAdapter implements SiteAdapter {
   }
 
   private refreshResultModules(doc: Document, overview: HTMLElement | null, results: HTMLElement | null): void {
+    if (this.unsupportedSurface(doc)) {
+      this.invalidate?.();
+      return;
+    }
     this.moveRelatedSearches(doc);
     this.placeSideSections(doc);
     if (this.relatedEdgePanel && !Array.from(this.relatedModules).some((block) => doc.contains(block))) {
@@ -1520,6 +1541,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
 
   private restoreContent(): RestoreOutcome {
     const outcome = this.ledger.restore();
+    this.syncRestoredAiModeAncestors();
     // A panel that still holds native content the page can no longer take back stays usable.
     for (const panel of [this.videoEdgePanel, this.questionEdgePanel, this.relatedEdgePanel]) {
       if (panel && !outcome.retained.includes(panel.host)) panel.destroy();
@@ -1531,6 +1553,49 @@ export class GoogleSearchAdapter implements SiteAdapter {
     this.sideSections.clear();
     this.sideHost = null;
     return outcome;
+  }
+
+  /**
+   * When Google Search transitions in-place to AI Mode (&csuir=1&udm=50&aioh=3#aof=1),
+   * Google's script marks the active AI root (#eKIzJc / [data-lf-root] / .OEFRze) and walks up its
+   * current parentElement chain to #main, adding class "Dylz0d" to every ancestor. Google's CSS rule
+   * `.Dylz0d:not([data-lf-root]) > :not(.Dylz0d):not([data-lf-root]):not(.DaraOc):not(.ZnszFd) { display: none }`
+   * hides any child of a .Dylz0d element that lacks .Dylz0d. If the AI Overview was relocated into #rhs
+   * when Enter was pressed, Google walked up #rhs -> #rcnt -> #main and skipped the native #center_col / #rso
+   * ancestor chain. Once ledger.restore() returns the AI root to its native home inside #center_col / #rso,
+   * we must propagate .Dylz0d up its restored ancestor chain to #main so #center_col and #rso are not hidden.
+   */
+  private syncRestoredAiModeAncestors(): void {
+    const doc = this.doc;
+    if (!doc) return;
+    const isAiModeHandoff =
+      Boolean(doc.body?.classList.contains("I4P0zd")) ||
+      doc.querySelector("#rcnt.Dylz0d, #cnt.Dylz0d, #main.Dylz0d, .OEFRze, [data-lf-root]") !== null;
+    if (!isAiModeHandoff) return;
+
+    const roots = new Set<HTMLElement>(
+      Array.from(doc.querySelectorAll<HTMLElement>("[data-lf-root], .OEFRze, #eKIzJc.Dylz0d, #Odp5De.Dylz0d")),
+    );
+    if (
+      this.currentTarget &&
+      doc.contains(this.currentTarget) &&
+      (this.currentTarget.classList.contains("Dylz0d") ||
+        this.currentTarget.classList.contains("OEFRze") ||
+        this.currentTarget.hasAttribute("data-lf-root") ||
+        this.currentTarget.querySelector("[data-lf-root], .OEFRze, .Dylz0d") !== null)
+    ) {
+      roots.add(this.currentTarget);
+    }
+
+    for (const root of roots) {
+      for (
+        let el: HTMLElement | null = root;
+        el && el !== doc.body && el !== doc.documentElement;
+        el = el.parentElement
+      ) {
+        el.classList.add("Dylz0d");
+      }
+    }
   }
 
   private hideOverviewSourceCards(overview: HTMLElement): void {
@@ -1601,9 +1666,19 @@ export class GoogleSearchAdapter implements SiteAdapter {
     const Observer = doc.defaultView?.MutationObserver;
     if (!Observer) return;
     this.resultModulesObserver = new Observer(refresh);
-    for (const root of new Set([overview, results, this.videoEdgePanel?.panel, this.questionEdgePanel?.panel, this.relatedEdgePanel?.panel])) {
+    const bodyRoot = doc.body ?? doc.documentElement;
+    if (bodyRoot) {
+      this.resultModulesObserver.observe(bodyRoot, {
+        attributes: true,
+        attributeFilter: ["class"],
+      });
+    }
+    for (const root of new Set([doc.getElementById("rcnt"), doc.getElementById("center_col"), overview, results, this.videoEdgePanel?.panel, this.questionEdgePanel?.panel, this.relatedEdgePanel?.panel])) {
       if (root) this.resultModulesObserver.observe(root, {
-        childList: true, subtree: true, attributes: true, attributeFilter: ["style", "class"],
+        childList: root === overview || root === results || root === this.videoEdgePanel?.panel || root === this.questionEdgePanel?.panel || root === this.relatedEdgePanel?.panel,
+        subtree: root === overview || root === results || root === this.videoEdgePanel?.panel || root === this.questionEdgePanel?.panel || root === this.relatedEdgePanel?.panel,
+        attributes: true,
+        attributeFilter: ["style", "class", "data-lf-root"],
       });
     }
   }

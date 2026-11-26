@@ -15,6 +15,8 @@ describe("Google's live AI component and transparent grid wrapper", () => {
   beforeEach(() => {
     head = document.head.innerHTML;
     width = innerWidth;
+    window.history.replaceState({}, "", "/search?q=solar+inverter");
+    document.body.className = "srp";
     Object.defineProperty(window, "innerWidth", { configurable: true, value: 1657 });
     const parsed = new DOMParser().parseFromString(fixture, "text/html");
     document.head.innerHTML = parsed.head.innerHTML;
@@ -177,5 +179,141 @@ describe("Google's live AI component and transparent grid wrapper", () => {
     expect(pane.querySelectorAll(".hdzaWe")).toHaveLength(3);
     expect(adapter.probe(document)).toMatchObject({ status: "eligible", reason: "transformed" });
     expect(adapter.isTransformed()).toBe(true);
+  });
+
+  it("excludes AI Mode bootstrapper sub-grids from internal grid clamping and restores cleanly on csuir=1&udm=50&aioh=3#aof=1 SPA handoff", () => {
+    adapter.configure({ ...EDGE_PREFERENCES, googleSearchAiOverviewSide: "right", googleSearchExtraSections: "side" });
+    const pane = document.getElementById("native-ai-pane")!;
+    const ekizjc = document.getElementById("eKIzJc")!;
+    const followUpContainer = pane.querySelector(".lACQkd")!;
+    followUpContainer.innerHTML = `
+      <div class="b1NYf" data-xid="aim-bootstrapper-root">
+        <div class="WzWwpc YtJc2b" role="main" data-xid="Lr04i">
+          <div class="X5IHHb YNk70c" id="aim-header-grid"></div>
+          <div class="y4VEUd YNk70c" id="aim-input-grid">
+            <textarea class="ITIRGe" aria-label="Ask anything"></textarea>
+          </div>
+        </div>
+      </div>
+    `;
+
+    const invalidated: number[] = [];
+    adapter.setInvalidationHandler(() => invalidated.push(Date.now()));
+
+    const probe = adapter.probe(document);
+    expect(probe.status).toBe("eligible");
+    expect(adapter.apply(document, probe)).toBe(true);
+
+    // Sub-grids inside aim-bootstrapper-root must NOT be forced to display: block !important
+    const aimHeaderGrid = document.getElementById("aim-header-grid")!;
+    const aimInputGrid = document.getElementById("aim-input-grid")!;
+    expect(aimHeaderGrid.style.display).toBe("");
+    expect(aimInputGrid.style.display).toBe("");
+    expect(aimHeaderGrid.hasAttribute("data-myspace-managed")).toBe(false);
+    expect(aimInputGrid.hasAttribute("data-myspace-managed")).toBe(false);
+
+    // Simulate Google's in-place SPA transition to AI Mode (&csuir=1&udm=50&aioh=3#aof=1)
+    document.body.classList.add("I4P0zd");
+    document.getElementById("rcnt")!.classList.add("Dylz0d");
+    document.getElementById("center_col")!.classList.add("Dylz0d");
+    ekizjc.classList.add("Dylz0d", "OEFRze");
+    ekizjc.setAttribute("data-lf-root", "");
+    window.history.pushState({}, "", "/search?q=pitch+vc&csuir=1&udm=50&aioh=3#aof=1");
+
+    expect(adapter.probe(document)).toEqual({ status: "ineligible", reason: "route-mismatch" });
+    adapter.restore();
+    expect(adapter.isTransformed()).toBe(false);
+    expect(document.documentElement.dataset.myspaceAdapterState).toBe("restored");
+    expect(pane.style.gridColumn).toBe("");
+    expect(document.getElementById("center_col")!.style.gridColumn).toBe("");
+    expect(document.querySelector("#rso > #native-questions")).not.toBeNull();
+  });
+
+  it("propagates .Dylz0d across restored #center_col / #rso ancestors when #eKIzJc was relocated to #rhs before AI Mode handoff", () => {
+    // Reproduce live q=pitch+vc layout where #eKIzJc is nested inside #rso > .ULSxyf > .MjjYud (Case B relocation to #rhs)
+    document.body.innerHTML = `
+      <div id="main">
+        <div id="cnt">
+          <div id="rcnt" class="YNk70c">
+            <div class="col" role="main" style="display:contents">
+              <div id="center_col" class="s6JM6d">
+                <div id="gevUs">
+                  <div id="search">
+                    <div>
+                      <div id="rso">
+                        <div class="ULSxyf" id="aio-uls">
+                          <div class="MjjYud" id="aio-mjj">
+                            <div id="eKIzJc" class="SePcAf" style="margin-bottom:30px">
+                              <div class="YzCcne" data-mg-cp="YzCcne">
+                                <h2 class="VW3apb">AI Overview</h2>
+                                <div class="hdzaWe">
+                                  <div class="rPeykc">Pitch VC is a venture capital concept...</div>
+                                  <div jsname="rPRdsc" role="button" aria-expanded="true">Show more</div>
+                                  <div class="eYq7id lk8i6">
+                                    <div class="lACQkd">
+                                      <div class="b1NYf" data-xid="aim-bootstrapper-root">
+                                        <div class="WzWwpc YtJc2b" role="main" data-xid="Lr04i">
+                                          <div class="y4VEUd YNk70c">
+                                            <textarea class="ITIRGe" aria-label="Ask anything"></textarea>
+                                          </div>
+                                        </div>
+                                      </div>
+                                    </div>
+                                  </div>
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                        <div class="MjjYud" id="organic-1">
+                          <div class="g"><div class="tF2Cxc"><a href="https://pitch.com"><h3>Pitch</h3></a></div></div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    adapter.configure({ ...EDGE_PREFERENCES, googleSearchAiOverviewSide: "right", googleSearchExtraSections: "side" });
+    const probe = adapter.probe(document);
+    expect(probe.status).toBe("eligible");
+    expect(adapter.apply(document, probe)).toBe(true);
+
+    // Case B relocates #eKIzJc out of #rso > #aio-uls > #aio-mjj into #rhs
+    const ekizjc = document.getElementById("eKIzJc")!;
+    const rhs = document.getElementById("rhs")!;
+    expect(rhs).not.toBeNull();
+    expect(rhs.contains(ekizjc)).toBe(true);
+
+    // Simulate Google's Enter handler on textarea.ITIRGe while #eKIzJc is still inside #rhs:
+    // Google walks up ekizjc.parentElement (#rhs -> div.col -> #rcnt -> #cnt -> #main), skipping #center_col / #rso!
+    document.body.classList.add("I4P0zd");
+    for (let el: HTMLElement | null = ekizjc; el && el !== document.body; el = el.parentElement) {
+      el.classList.add("Dylz0d");
+    }
+    ekizjc.classList.add("OEFRze");
+    ekizjc.setAttribute("data-lf-root", "");
+    window.history.pushState({}, "", "/search?q=pitch+vc&csuir=1&udm=50&aioh=3#aof=1");
+
+    // Before restore(), #center_col and #rso did NOT receive .Dylz0d because #eKIzJc was inside #rhs
+    expect(document.getElementById("center_col")!.classList.contains("Dylz0d")).toBe(false);
+    expect(document.getElementById("rso")!.classList.contains("Dylz0d")).toBe(false);
+
+    // Now adapter.restore() runs on URL/DOM invalidation
+    adapter.restore();
+
+    // #eKIzJc is back inside #aio-mjj inside #rso, #rhs is removed, AND every ancestor from #aio-mjj up to #main has .Dylz0d!
+    expect(document.getElementById("rhs")).toBeNull();
+    expect(document.getElementById("aio-mjj")!.contains(ekizjc)).toBe(true);
+    for (const id of ["aio-mjj", "aio-uls", "rso", "search", "gevUs", "center_col", "rcnt", "cnt", "main"]) {
+      expect(document.getElementById(id)!.classList.contains("Dylz0d")).toBe(true);
+    }
+    // Sibling organic result must NOT have .Dylz0d so Google's .Dylz0d > :not(.Dylz0d) rule hides it
+    expect(document.getElementById("organic-1")!.classList.contains("Dylz0d")).toBe(false);
   });
 });

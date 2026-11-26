@@ -417,7 +417,7 @@ export class ContentRuntime {
       this.handleManualMove(payload.panelId, payload.panelX, payload.panelY);
     },
   );
-  private readonly observers = new DetectionObservers(() => this.requestRunCycle());
+  private readonly observers = new DetectionObservers((immediate) => this.requestRunCycle(Boolean(immediate)));
   private readonly adapterRegistry = new SiteAdapterRegistry();
   private reportedAdapterSafety = "";
   private started = false;
@@ -1007,9 +1007,18 @@ export class ContentRuntime {
       return;
     }
 
-    if (this.cycleRunning || this.cycleTimer !== null) {
+    if (this.cycleRunning) {
       this.cycleQueued = true;
       return;
+    }
+
+    if (this.cycleTimer !== null) {
+      if (!immediate) {
+        this.cycleQueued = true;
+        return;
+      }
+      window.clearTimeout(this.cycleTimer);
+      this.cycleTimer = null;
     }
 
     const sinceLastCycle = Date.now() - this.lastCycleAt;

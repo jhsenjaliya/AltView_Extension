@@ -3,7 +3,7 @@ import { DETECTION_DEBOUNCE_MS } from "../shared/constants";
 export class DetectionObservers {
   private mutationObserver: MutationObserver | null = null;
   private timer: number | null = null;
-  private readonly callback: () => void;
+  private readonly callback: (immediate?: boolean) => void;
   private readonly debounceMs: number;
   private pendingHiddenRun = false;
   private pendingFollowupRun = false;
@@ -26,21 +26,21 @@ export class DetectionObservers {
     }
   };
 
-  private triggerImmediate(): void {
+  private triggerImmediate(urlChanged = false): void {
     if (this.timer !== null) {
       window.clearTimeout(this.timer);
       this.timer = null;
     }
     this.pendingFollowupRun = false;
     this.pendingHiddenRun = false;
-    this.callback();
+    this.callback(urlChanged);
   }
 
   private readonly onUrlEvent = (): void => {
     if (typeof window !== "undefined" && window.location.href !== this.lastUrl) {
       this.lastUrl = window.location.href;
       this.lastSectionScrollY = window.scrollY;
-      this.triggerImmediate();
+      this.triggerImmediate(true);
     }
   };
 
@@ -54,7 +54,7 @@ export class DetectionObservers {
     this.schedule();
   };
 
-  constructor(callback: () => void, debounceMs = DETECTION_DEBOUNCE_MS) {
+  constructor(callback: (immediate?: boolean) => void, debounceMs = DETECTION_DEBOUNCE_MS) {
     this.callback = callback;
     this.debounceMs = debounceMs;
   }
@@ -228,7 +228,7 @@ export class DetectionObservers {
     this.mutationObserver = new MutationObserver((records) => {
       if (typeof window !== "undefined" && window.location.href !== this.lastUrl) {
         this.lastUrl = window.location.href;
-        this.triggerImmediate();
+        this.triggerImmediate(true);
         return;
       }
       if (this.hasUrgentMutation(records)) {
