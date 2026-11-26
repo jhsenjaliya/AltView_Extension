@@ -5,7 +5,6 @@ export class DetectionObservers {
   private timer: number | null = null;
   private readonly callback: (immediate?: boolean) => void;
   private readonly debounceMs: number;
-  private pendingHiddenRun = false;
   private pendingFollowupRun = false;
   private lastUrl = typeof window !== "undefined" ? window.location.href : "";
   private lastSectionScrollY = typeof window !== "undefined" ? window.scrollY : 0;
@@ -32,7 +31,6 @@ export class DetectionObservers {
       this.timer = null;
     }
     this.pendingFollowupRun = false;
-    this.pendingHiddenRun = false;
     this.callback(urlChanged);
   }
 
@@ -61,7 +59,6 @@ export class DetectionObservers {
 
   private schedule(): void {
     if (document.hidden) {
-      this.pendingHiddenRun = true;
       return;
     }
 
@@ -74,7 +71,6 @@ export class DetectionObservers {
       this.timer = null;
       const shouldRunAgain = this.pendingFollowupRun;
       this.pendingFollowupRun = false;
-      this.pendingHiddenRun = false;
       this.callback();
 
       if (shouldRunAgain) {
@@ -305,6 +301,5 @@ export class DetectionObservers {
       this.timer = null;
     }
     this.pendingFollowupRun = false;
-    this.pendingHiddenRun = false;
   }
 }

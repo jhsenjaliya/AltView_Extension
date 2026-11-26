@@ -34,9 +34,6 @@ interface PanelDomRefs {
   body: HTMLElement | null;
   source: HTMLElement | null;
   compactLabel: HTMLElement | null;
-  closeButton: HTMLButtonElement | null;
-  resizeHandleBottom: HTMLButtonElement | null;
-  resizeHandleTop?: HTMLButtonElement | null;
 }
 
 interface PanelHostEntry {
@@ -48,8 +45,11 @@ interface PanelHostEntry {
   cachedSampleColor: string;
 }
 
+/** The panel's geometry after a resize, in document coordinates like a placement's. */
 export interface ManualResizePayload {
-  panelId?: string;
+  panelId: string;
+  panelX: number;
+  panelY: number;
   panelWidth: number;
   panelHeight: number;
 }
@@ -764,11 +764,6 @@ export class PanelInjector {
     private readonly onManualMove?: (payload: ManualMovePayload) => void,
   ) {}
 
-  private isRightAnchored(entry: PanelHostEntry): boolean {
-    const viewportLeft = entry.host.offsetLeft - window.scrollX;
-    return viewportLeft + entry.host.offsetWidth >= window.innerWidth - 64;
-  }
-
   private attachResizeBehavior(
     entry: PanelHostEntry,
     handle: HTMLButtonElement,
@@ -781,6 +776,9 @@ export class PanelInjector {
 
     handle.hidden = false;
     handle.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0) {
+        return;
+      }
       event.preventDefault();
       event.stopPropagation();
 
@@ -875,10 +873,17 @@ export class PanelInjector {
 
       const onPointerUp = () => {
         cleanup();
-
+        const { offsetLeft, offsetTop, offsetWidth, offsetHeight } = entry.host;
+        // A click without a drag changes nothing and must not save a size override.
+        if (offsetWidth === startWidth && offsetHeight === startHeight && offsetTop === startTop) {
+          return;
+        }
         this.onManualResize?.({
-          panelWidth: entry.host.offsetWidth,
-          panelHeight: entry.host.offsetHeight,
+          panelId: entry.panelId,
+          panelX: offsetLeft,
+          panelY: offsetTop,
+          panelWidth: offsetWidth,
+          panelHeight: offsetHeight,
         });
       };
 
@@ -982,8 +987,10 @@ export class PanelInjector {
       handle.setAttribute("aria-valuenow", String(Math.round(nextHeight)));
       this.onManualResize?.({
         panelId: entry.panelId,
-        panelWidth: nextWidth,
-        panelHeight: nextHeight,
+        panelX: Math.round(nextLeft),
+        panelY: Math.round(nextTop),
+        panelWidth: Math.round(nextWidth),
+        panelHeight: Math.round(nextHeight),
       });
     });
   }
@@ -1353,9 +1360,6 @@ export class PanelInjector {
         body,
         source,
         compactLabel: null,
-        closeButton,
-        resizeHandleBottom,
-        resizeHandleTop,
       };
     }
 
@@ -1374,8 +1378,6 @@ export class PanelInjector {
       body: null,
       source: null,
       compactLabel: label,
-      closeButton: null,
-      resizeHandleBottom: null,
     };
   }
 

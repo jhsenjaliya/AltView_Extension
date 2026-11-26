@@ -570,6 +570,54 @@ describe("ContentRuntime multi-section placement lifecycle", () => {
     runtime.destroy();
   });
 
+  it("keeps a manual resize, even a small one, on the next resolveStablePlacements cycle", async () => {
+    installChrome(vi.fn());
+    const { ContentRuntime } = await import("../../src/content/index");
+    const runtime = new ContentRuntime() as unknown as RuntimeContract & {
+      handleManualResize(payload: {
+        panelId: string; panelX: number; panelY: number; panelWidth: number; panelHeight: number;
+      }): void;
+      resolveStablePlacements(
+        decision: { mode: "panel" } & Record<string, unknown>,
+        next: PanelPlacement[],
+      ): PanelPlacement[];
+    };
+    runtime.prefs = DEFAULT_PREFERENCES;
+    const original = { id: "primary", mode: "panel" as const, panelX: 1000, panelY: 100, panelWidth: 320, panelHeight: 400 };
+    runtime.stablePlacements = [{ ...original }];
+
+    // 12px taller from the top handle: below the 32px jitter threshold, and the top moves.
+    runtime.handleManualResize({ panelId: "primary", panelX: 1000, panelY: 88, panelWidth: 320, panelHeight: 412 });
+
+    const resolved = runtime.resolveStablePlacements(
+      { ...original, selectedCandidateId: "cand-1", reasonCode: "SUCCESS" },
+      [{ ...original }],
+    );
+    expect(resolved[0]).toMatchObject({ panelY: 88, panelHeight: 412, panelWidth: 320 });
+    runtime.destroy();
+  });
+
+  it("does not refresh preferences for the echo of its own placement-preset save", async () => {
+    installChrome(vi.fn());
+    const { ContentRuntime } = await import("../../src/content/index");
+    const runtime = new ContentRuntime();
+    await runtime.start();
+    const internals = runtime as unknown as { prefs: UserPreferences; refreshPreferences(): Promise<void> };
+    const refresh = vi.spyOn(internals, "refreshPreferences").mockResolvedValue();
+    const listener = (chrome.storage.onChanged.addListener as Mock).mock.calls[0][0] as (
+      changes: Record<string, chrome.storage.StorageChange>, area: string,
+    ) => void;
+    const preset = { hostnamePattern: "example.com", pathPrefix: "/" };
+    internals.prefs = { ...internals.prefs, domainPlacementPresets: [preset] as never };
+
+    listener({ myspace_user_preferences: { oldValue: { enabled: true }, newValue: { enabled: true, domainPlacementPresets: [preset] } } }, "sync");
+    expect(refresh).not.toHaveBeenCalled();
+
+    listener({ myspace_user_preferences: { oldValue: { enabled: true }, newValue: { enabled: false, domainPlacementPresets: [preset] } } }, "sync");
+    expect(refresh).toHaveBeenCalledTimes(1);
+    runtime.destroy();
+  });
+
   it("automatically saves a domain placement preset when a box is moved manually", async () => {
     const sendMessage = vi.fn();
     installChrome(sendMessage);

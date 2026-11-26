@@ -1,7 +1,7 @@
 import { detectWhitespaceCandidates, panelRectIsClear } from "./detector";
 import { getContentMap, invalidateContentMap } from "./content-map";
 import { extractPageContext } from "./context-extractor";
-import { PanelInjector } from "./injector";
+import { PanelInjector, type ManualResizePayload } from "./injector";
 import { DetectionObservers } from "./observers";
 import { SiteAdapterRegistry } from "./adapters/registry";
 import {
@@ -127,6 +127,23 @@ function panelFromDecision(decision: PlacementDecision): PanelPlacement | null {
     panelWidth: decision.panelWidth,
     panelHeight: decision.panelHeight,
   };
+}
+
+/**
+ * True when a sync-storage change only rewrote domainPlacementPresets to what this runtime
+ * already holds, i.e. the echo of its own drag save, which needs no refresh.
+ */
+function isOwnPresetWrite(change: chrome.storage.StorageChange, prefs: UserPreferences | null): boolean {
+  const before = (change.oldValue ?? {}) as Record<string, unknown>;
+  const after = (change.newValue ?? {}) as Record<string, unknown>;
+  const changed = [...new Set([...Object.keys(before), ...Object.keys(after)])].filter(
+    (key) => JSON.stringify(before[key]) !== JSON.stringify(after[key]),
+  );
+  return (
+    changed.length > 0 &&
+    changed.every((key) => key === "domainPlacementPresets") &&
+    JSON.stringify(after.domainPlacementPresets) === JSON.stringify(prefs?.domainPlacementPresets)
+  );
 }
 
 function intersectionRatio(a: PanelPlacement, b: PanelPlacement): number {
@@ -408,7 +425,7 @@ export class ContentRuntime {
   private readonly dismissedPlacementIds = new Set<string>();
   private readonly injector = new PanelInjector(
     (payload) => {
-      this.handleManualResize(payload.panelWidth, payload.panelHeight);
+      this.handleManualResize(payload);
     },
     (panelId) => {
       this.handleDismissPanel(panelId);
@@ -427,8 +444,8 @@ export class ContentRuntime {
   private cycleQueued = false;
   private lastCycleAt = 0;
   private destroyed = false;
+  private preferencesGeneration = 0;
   private stablePlacements: PanelPlacement[] = [];
-  private anchoredSide: "left" | "right" | "center" = "right";
   private lastRenderedPlacements: PanelPlacement[] = [];
   private pagePanelOverride: PagePanelOverride | null = null;
   private pageStyle: PageStyleProfile | null = null;
@@ -436,14 +453,6 @@ export class ContentRuntime {
 
   get stablePrimaryPlacement(): PanelPlacement | null {
     return this.stablePlacements[0] ?? null;
-  }
-
-  set stablePrimaryPlacement(placement: PanelPlacement | null) {
-    if (placement) {
-      this.stablePlacements = [placement];
-    } else {
-      this.stablePlacements = [];
-    }
   }
 
   private contentCard: AssistContentCard | null = null;
@@ -475,13 +484,21 @@ export class ContentRuntime {
       return;
     }
 
-    this.prefs = await getUserPreferences();
-    this.pagePanelOverride = await getPagePanelOverride(window.location.href);
+    const [prefs, override] = await Promise.all([
+      getUserPreferences(),
+      getPagePanelOverride(window.location.href),
+    ]);
+    if (this.destroyed) {
+      return;
+    }
+    this.prefs = prefs;
+    this.pagePanelOverride = override;
     this.started = true;
 
     if (typeof chrome !== "undefined" && chrome.storage?.onChanged) {
       this.storageListener = (changes, areaName) => {
-        if (areaName !== "sync" || !changes[STORAGE_KEYS.USER_PREFERENCES]) {
+        const change = changes[STORAGE_KEYS.USER_PREFERENCES];
+        if (areaName !== "sync" || !change || isOwnPresetWrite(change, this.prefs)) {
           return;
         }
         void this.refreshPreferences();
@@ -491,7 +508,7 @@ export class ContentRuntime {
 
     if (typeof chrome !== "undefined" && chrome.runtime?.onMessage) {
       this.messageListener = (message, _sender, sendResponse) => {
-        if (message?.type === "MYSPACE_ASSIST_TAB_ACTIVATED" || message?.type === "MYSPACE_ASSIST_PREFERENCES_CHANGED") {
+        if (message?.type === "MYSPACE_ASSIST_TAB_ACTIVATED") {
           void this.refreshPreferences();
           return false;
         }
@@ -581,8 +598,17 @@ export class ContentRuntime {
   }
 
   private async refreshPreferences(): Promise<void> {
-    this.prefs = await getUserPreferences();
-    this.pagePanelOverride = await getPagePanelOverride(window.location.href);
+    // Overlapping refreshes must not apply older preferences last, nor revive a destroyed runtime.
+    const generation = ++this.preferencesGeneration;
+    const [prefs, override] = await Promise.all([
+      getUserPreferences(),
+      getPagePanelOverride(window.location.href),
+    ]);
+    if (generation !== this.preferencesGeneration || this.destroyed) {
+      return;
+    }
+    this.prefs = prefs;
+    this.pagePanelOverride = override;
     this.contentRequestKey = "";
 
     const activeAdapter = this.adapterRegistry.getActiveAdapter();
@@ -693,7 +719,26 @@ export class ContentRuntime {
     return [resizedPrimary, ...placements.slice(1)];
   }
 
-  private handleManualResize(width: number, height: number): void {
+  /** Loads the saved panel size for the current URL after a same-document navigation. */
+  private reloadPagePanelOverride(): void {
+    const href = window.location.href;
+    this.pagePanelOverride = null;
+    void getPagePanelOverride(href).then((override) => {
+      if (this.destroyed || window.location.href !== href || !override) return;
+      this.pagePanelOverride = override;
+      this.requestRunCycle();
+    }).catch(() => undefined);
+  }
+
+  private handleManualResize({ panelId, panelX, panelY, panelWidth: width, panelHeight: height }: ManualResizePayload): void {
+    // Like a move, a resize pins the panel: resolveStablePlacements keeps userMoved placements as they are.
+    for (const placement of [
+      this.stablePlacements.find((p) => p.id === panelId),
+      this.lastRenderedPlacements.find((p) => p.id === panelId),
+    ]) {
+      if (!placement) continue;
+      Object.assign(placement, { panelX, panelY, panelWidth: width, panelHeight: height, userMoved: true });
+    }
     this.pagePanelOverride = {
       pageKey: window.location.href,
       width,
@@ -722,14 +767,6 @@ export class ContentRuntime {
     }
 
     if (panelId === "primary" || this.stablePlacements[0]?.id === panelId) {
-      const panelWidth = placement?.panelWidth ?? 300;
-      this.anchoredSide =
-        panelX > window.innerWidth * 0.5
-          ? "right"
-          : panelX + panelWidth < window.innerWidth * 0.5
-            ? "left"
-            : "center";
-
       const target = placement ?? rendered;
       if (target && target.mode === "panel" && window.location.hostname) {
         const preset = buildDomainPresetFromPlacement(
@@ -942,11 +979,20 @@ export class ContentRuntime {
     this.contentRequestInFlight = true;
     const requestKey = key;
 
-    void chrome.runtime
-      .sendMessage({
+    let request: Promise<unknown>;
+    try {
+      request = chrome.runtime.sendMessage({
         type: "MYSPACE_ASSIST_CONTENT_REQUEST",
         payload,
-      })
+      });
+    } catch {
+      // The extension was reloaded or updated under this page.
+      this.contentCard = this.requestFallbackCard(payload);
+      this.contentRequestInFlight = false;
+      return;
+    }
+
+    void request
       .then((response) => {
         if (this.contentRequestKey !== requestKey) {
           return;
@@ -1146,6 +1192,7 @@ export class ContentRuntime {
         this.stablePlacements = [];
         this.contentCard = null;
         this.contentRequestKey = "";
+        this.reloadPagePanelOverride();
       }
 
       if (isUnsupportedPageSurface(document)) {
@@ -1216,12 +1263,6 @@ export class ContentRuntime {
       }
 
       if (!document.body) {
-        return;
-      }
-
-      if (!this.prefs.enabled) {
-        this.stablePlacements = [];
-        this.renderHidden(this.getDisableReason());
         return;
       }
 
@@ -1422,12 +1463,6 @@ export class ContentRuntime {
       if (!isPlacementClearInViewport(currentPrimary)) {
         return [];
       }
-      this.anchoredSide =
-        currentPrimary.panelX > window.innerWidth * 0.5
-          ? "right"
-          : currentPrimary.panelX + currentPrimary.panelWidth < window.innerWidth * 0.5
-            ? "left"
-            : "center";
       const initialPlacements = nextPlacements
         .filter((p) => isPlacementClearInViewport(p))
         .slice(0, maxBoxes);
