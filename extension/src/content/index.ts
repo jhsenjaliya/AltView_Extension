@@ -1197,7 +1197,7 @@ export class ContentRuntime {
 
         // On routes explicitly owned by a certified adapter (e.g. Google Search),
         // do not fall back to generic whitespace panel injection (site-adapters.md).
-        if (isEnabled && matchingAdapter.id === "google-search-ai-overview") {
+        if (matchingAdapter.id === "google-search-ai-overview") {
           this.stablePlacements = [];
           this.renderHidden("NO_SPACE");
           return;

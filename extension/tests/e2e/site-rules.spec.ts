@@ -76,15 +76,24 @@ for (const surface of ["config.html", "options.html"]) {
     await settings.goto(`chrome-extension://${extensionId}/${surface}`);
     await settings.evaluate(async () => {
       await chrome.storage.sync.set({ myspace_user_preferences: {
+        domainSettings: { "youtube.com": {} },
         contentSource: "hybrid", enabledContentTypes: ["calendar", "remote"],
         remoteEndpoint: "https://provider.example/cards", providerRecommendationsEnabled: false,
       } });
     });
     await settings.reload();
+    await expect(settings.locator("#addSiteButton")).toHaveCount(0);
+    await expect(settings.locator("#siteContentBoxesRow")).toBeHidden();
+    await expect(settings.locator("#myContentSourcesSection")).toBeHidden();
     const section = settings.getByRole("region", { name: "Site preferences" });
-    await expect(section.getByRole("switch")).toHaveCount(2);
+    await expect(section.getByRole("switch")).toHaveCount(1);
     await expect(settings.locator("#siteDomain")).toHaveValue("");
     await expect(settings.locator("#placementEngineSection")).toBeHidden();
+
+    // Reveal beta Show my content row to verify per-domain content box rules continue to work when enabled
+    await settings.evaluate(() => {
+      document.getElementById("siteContentBoxesRow")?.removeAttribute("hidden");
+    });
 
     await settings.locator("#siteDomain").selectOption("google.com");
     await expect(settings.locator("#siteViewDescription")).toHaveText("Show AI Overview and search results side by side, with People also ask in a popover.");
@@ -100,9 +109,7 @@ for (const surface of ["config.html", "options.html"]) {
     await expect(settings.locator('#googleSearchAiOverviewSide [data-ai-side="left"]')).toBeDisabled();
     await expect(settings.locator('#googleSearchAiOverviewSide [data-ai-side="right"]')).toBeDisabled();
 
-    await settings.click("#addSiteButton");
-    await settings.getByRole("textbox", { name: "New site domain" }).fill("youtube.com");
-    await settings.click("#confirmAddSite");
+    await settings.locator("#siteDomain").selectOption("youtube.com");
     await expect(settings.getByRole("switch", { name: "Alternate site view", exact: true })).toBeDisabled();
     await expect(settings.locator("#googleSearchLayout")).toBeHidden();
     await expect(settings.locator("#siteViewDescription")).not.toContainText("AI");
@@ -144,6 +151,9 @@ for (const surface of ["config.html", "options.html"]) {
     });
 
     await settings.reload();
+    await settings.evaluate(() => {
+      document.getElementById("siteContentBoxesRow")?.removeAttribute("hidden");
+    });
     await expect(settings.locator("#siteDomain")).toBeEnabled();
     await settings.locator("#siteDomain").selectOption("youtube.com");
     await expect(settings.getByRole("switch", { name: "Show my content", exact: true })).toBeChecked();
@@ -163,6 +173,9 @@ test("preserves legacy URL grants and exclusions when saving an unrelated settin
     } });
   });
   await settings.reload();
+  await settings.evaluate(() => {
+    document.getElementById("myContentSourcesSection")?.removeAttribute("hidden");
+  });
   await settings.click('[data-content-type="reminder"]');
   await expect(settings.locator("#status")).toHaveText("Saved");
   const stored = await settings.evaluate(async () =>
@@ -215,25 +228,20 @@ test("auto-selects google.com when active and toggles Google live without reload
 
   await settings.getByRole("switch", { name: "Alternate site view", exact: true }).uncheck();
   await expect(page.locator("#center_col #ai-overview-block")).toBeVisible();
-  await expect(settings.getByRole("switch", { name: "Show my content", exact: true })).not.toBeChecked();
+  await expect(settings.locator("#siteContentBoxesEnabled")).not.toBeChecked();
   await settings.getByRole("switch", { name: "Alternate site view", exact: true }).check();
   await expect(page.locator("#rhs #ai-overview-block")).toBeVisible();
 });
 
-test("leaves selector empty on an unlisted site and allows Show my content once added", async ({ page, context, extensionId }) => {
+test("leaves selector empty on an unlisted site and disallows adding arbitrary sites from the UI", async ({ page, context, extensionId }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(`${FIXTURE_ROOT}/right-rail.html`);
 
   const settings = await context.newPage();
   await settings.goto(`chrome-extension://${extensionId}/config.html`);
   await expect(settings.locator("#siteDomain")).toHaveValue("");
-
-  await settings.click("#addSiteButton");
-  await settings.getByRole("textbox", { name: "New site domain" }).fill("127.0.0.1");
-  await settings.click("#confirmAddSite");
-  await expect(settings.getByRole("switch", { name: "Alternate site view", exact: true })).toBeDisabled();
-  await settings.getByRole("switch", { name: "Show my content", exact: true }).check();
-  await expect(page.locator("#myspace-assist-host")).toBeVisible();
-  await settings.getByRole("switch", { name: "Show my content", exact: true }).uncheck();
-  await expect(page.locator("#myspace-assist-host")).not.toBeVisible();
+  await expect(settings.locator("#addSiteButton")).toHaveCount(0);
+  await expect(settings.locator("#siteContentBoxesRow")).toBeHidden();
+  await expect(settings.locator("#siteContentBoxesEnabled")).not.toBeChecked();
+  await expect(page.locator("#myspace-assist-host")).toHaveCount(0);
 });

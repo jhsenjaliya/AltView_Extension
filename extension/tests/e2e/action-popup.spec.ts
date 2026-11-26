@@ -25,7 +25,11 @@ test("opens config.html as an extension page without layout overflow or removed 
     await extensionPage.goto(`chrome-extension://${extensionId}/config.html`);
     await expect(extensionPage.locator("#enabled")).toBeAttached();
     await expect(extensionPage.locator("#siteDomain")).toBeVisible();
-    await expect(extensionPage.getByRole("heading", { name: "My content sources" })).toBeVisible();
+    await expect(extensionPage.locator("#addSiteButton")).toHaveCount(0);
+    await expect(extensionPage.locator("#siteContentBoxesRow")).toBeHidden();
+    await expect(extensionPage.locator("#siteContentBoxesRow")).toHaveAttribute("data-feature-stage", "beta");
+    await expect(extensionPage.locator("#myContentSourcesSection")).toBeHidden();
+    await expect(extensionPage.locator("#myContentSourcesSection")).toHaveAttribute("data-feature-stage", "beta");
     await expect(extensionPage.locator("#saveButton")).toHaveCount(0);
     await expect(extensionPage.locator("#closeButtonFooter")).toHaveCount(0);
     await expect(extensionPage.locator("#weatherLocation")).toHaveCount(0);
@@ -45,6 +49,9 @@ test("supports keyboard-only config handles, numeric box limit and reduced motio
   await extensionPage.setViewportSize({ width: 400, height: 720 });
   await extensionPage.goto(`chrome-extension://${extensionId}/config.html`);
   await extensionPage.locator("#siteDomain").selectOption("google.com");
+  await extensionPage.evaluate(() => {
+    document.getElementById("siteContentBoxesRow")?.removeAttribute("hidden");
+  });
   await extensionPage.getByRole("switch", { name: "Show my content", exact: true }).check();
   await expect(extensionPage.locator("#placementEngineSection")).toBeVisible();
 
@@ -148,6 +155,9 @@ test("resizes the preview with the mouse and ends the drag on release", async ({
   await extensionPage.setViewportSize({ width: 400, height: 600 });
   await extensionPage.goto(`chrome-extension://${extensionId}/config.html`);
   await extensionPage.locator("#siteDomain").selectOption("google.com");
+  await extensionPage.evaluate(() => {
+    document.getElementById("siteContentBoxesRow")?.removeAttribute("hidden");
+  });
   await extensionPage.getByRole("switch", { name: "Show my content", exact: true }).check();
 
   const occupancy = extensionPage.locator("#panelOccupancyPercent");
@@ -184,6 +194,9 @@ test("auto-saves settings while a stale endpoint sits in the hidden remote field
   await extensionPage.setViewportSize({ width: 400, height: 600 });
   await extensionPage.goto(`chrome-extension://${extensionId}/config.html`);
   await extensionPage.locator("#siteDomain").selectOption("google.com");
+  await extensionPage.evaluate(() => {
+    document.getElementById("siteContentBoxesRow")?.removeAttribute("hidden");
+  });
   await extensionPage.getByRole("switch", { name: "Show my content", exact: true }).check();
   await expect(extensionPage.locator("#remoteEndpointGroup")).toBeHidden();
   await extensionPage.locator("#remoteEndpoint").evaluate((input) => {

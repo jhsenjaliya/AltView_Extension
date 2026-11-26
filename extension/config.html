@@ -261,10 +261,23 @@
       }
 
       .site-preferences { background: var(--surface); }
-      .site-picker { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px; margin: 12px 0; }
+      .site-picker { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 8px; margin: 12px 0; }
       .site-picker > label { font-size: 12px; color: var(--muted); }
       .site-picker .control { padding: 8px; font-size: 13px; }
       .site-picker .ghost-btn, .site-add .ghost-btn { padding: 8px 10px; white-space: nowrap; }
+      .beta-badge {
+        display: inline-block;
+        margin-left: 6px;
+        padding: 1px 6px;
+        font-size: 10px;
+        font-weight: 700;
+        letter-spacing: 0.05em;
+        text-transform: uppercase;
+        border-radius: 999px;
+        background: var(--brand-soft);
+        color: var(--brand);
+        vertical-align: middle;
+      }
       .site-add { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
       .site-preference-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 13px 0; border-top: 1px solid var(--line); }
       .site-preference-row > label { min-width: 0; flex: 1; }
@@ -641,11 +654,6 @@
                 <option value=""></option>
                 <option value="google.com">google.com</option>
               </select>
-              <button class="ghost-btn" id="addSiteButton" type="button" disabled>+ Add</button>
-            </div>
-            <div class="site-add" id="addSiteField" hidden>
-              <input class="control" id="newSiteDomain" type="text" aria-label="New site domain" placeholder="example.com" autocomplete="off" spellcheck="false" />
-              <button class="ghost-btn" id="confirmAddSite" type="button">Add site</button>
             </div>
             <div class="site-preference-row">
               <label for="siteAlternateViewEnabled">
@@ -687,9 +695,9 @@
                 <input class="site-toggle" id="googleSearchMaximizeContentSpace" type="checkbox" role="switch" aria-describedby="googleSearchMaximizeContentSpaceHint" disabled />
               </div>
             </div>
-            <div class="site-preference-row">
+            <div class="site-preference-row" id="siteContentBoxesRow" data-feature-stage="beta" hidden>
               <label for="siteContentBoxesEnabled">
-                <span class="label">Show my content</span>
+                <span class="label">Show my content <span class="beta-badge">Beta</span></span>
                 <div class="site-description" id="contentBoxDescription">Use whitespace to display content you choose.</div>
               </label>
               <input class="site-toggle" id="siteContentBoxesEnabled" type="checkbox" role="switch" aria-label="Show my content" aria-describedby="contentBoxDescription" disabled />
@@ -766,8 +774,8 @@
             </div>
           </section>
 
-          <section class="section">
-            <h2 class="section-title">My content sources</h2>
+          <section class="section" id="myContentSourcesSection" data-feature-stage="beta" hidden>
+            <h2 class="section-title">My content sources <span class="beta-badge">Beta</span></h2>
             <p class="section-note">
               Choose what my content displays on allowed pages. Remote can run alongside local and social/news sources.
             </p>

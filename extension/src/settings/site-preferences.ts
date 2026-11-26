@@ -108,16 +108,20 @@ export class SitePreferencesController {
       clearTimeout(this.patternSaveTimer);
       if (this.selected && !this.patternError()) void this.persistDomainSettings();
     });
-    element<HTMLButtonElement>("addSiteButton").addEventListener("click", () => {
-      const field = element<HTMLDivElement>("addSiteField");
+    const addSiteBtn = document.getElementById("addSiteButton") as HTMLButtonElement | null;
+    const confirmAddBtn = document.getElementById("confirmAddSite") as HTMLButtonElement | null;
+    const newSiteInput = document.getElementById("newSiteDomain") as HTMLInputElement | null;
+    addSiteBtn?.addEventListener("click", () => {
+      const field = document.getElementById("addSiteField") as HTMLDivElement | null;
+      if (!field) return;
       field.hidden = !field.hidden;
-      if (!field.hidden) element<HTMLInputElement>("newSiteDomain").focus();
+      if (!field.hidden) newSiteInput?.focus();
     });
-    element<HTMLButtonElement>("confirmAddSite").addEventListener("click", () => this.addSite());
-    element<HTMLInputElement>("newSiteDomain").addEventListener("input", (event) => {
+    confirmAddBtn?.addEventListener("click", () => this.addSite());
+    newSiteInput?.addEventListener("input", (event) => {
       (event.currentTarget as HTMLInputElement).setCustomValidity("");
     });
-    element<HTMLInputElement>("newSiteDomain").addEventListener("keydown", (event) => {
+    newSiteInput?.addEventListener("keydown", (event) => {
       if (event.key === "Enter") { event.preventDefault(); this.addSite(); }
     });
   }
@@ -247,7 +251,8 @@ export class SitePreferencesController {
 
   private addSite(): void {
     if (!this.validate()) return;
-    const input = element<HTMLInputElement>("newSiteDomain");
+    const input = document.getElementById("newSiteDomain") as HTMLInputElement | null;
+    if (!input) return;
     const domain = normalizeSiteDomain(input.value);
     input.setCustomValidity(domain ? "" : "Enter a domain, such as example.com.");
     if (!domain) { input.reportValidity(); return; }
@@ -256,7 +261,8 @@ export class SitePreferencesController {
     this.selectionTouched = true;
     this.draft[domain] ??= {};
     input.value = "";
-    element<HTMLDivElement>("addSiteField").hidden = true;
+    const addSiteField = document.getElementById("addSiteField") as HTMLDivElement | null;
+    if (addSiteField) addSiteField.hidden = true;
     this.render();
     void this.persistDomainSettings();
   }
@@ -275,7 +281,8 @@ export class SitePreferencesController {
     );
     this.selector.value = this.selected;
     this.selector.disabled = false;
-    element<HTMLButtonElement>("addSiteButton").disabled = false;
+    const addSiteBtn = document.getElementById("addSiteButton") as HTMLButtonElement | null;
+    if (addSiteBtn) addSiteBtn.disabled = false;
 
     const alternate = element<HTMLInputElement>("siteAlternateViewEnabled");
     const placementSection = document.getElementById("placementEngineSection");
@@ -285,7 +292,7 @@ export class SitePreferencesController {
       alternate.checked = false;
       this.boxes.disabled = true;
       this.boxes.checked = false;
-      element<HTMLDivElement>("siteViewDescription").textContent = "Select or add a website to configure its view.";
+      element<HTMLDivElement>("siteViewDescription").textContent = "Select a website to configure its view.";
       element<HTMLDivElement>("siteViewTags").replaceChildren();
       element<HTMLDivElement>("contentBoxDescription").textContent = "Use whitespace to display content you choose.";
       element<HTMLDivElement>("googleSearchLayout").hidden = true;

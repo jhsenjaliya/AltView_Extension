@@ -32,11 +32,14 @@ describe("Google layout configuration", () => {
     expect(leftBtn.disabled).toBe(true);
     expect(rightBtn.disabled).toBe(true);
 
-    const input = document.getElementById("newSiteDomain") as HTMLInputElement;
-    input.value = "youtube.com";
-    document.getElementById("confirmAddSite")!.click();
-    expect(document.getElementById("googleSearchLayout")!.hidden).toBe(true);
+    // Add site UI is removed; switching away from google.com to the empty selection and back retains the side choice.
+    expect(document.getElementById("addSiteButton")).toBeNull();
+    expect(document.getElementById("siteContentBoxesRow")!.hidden).toBe(true);
+    expect(document.getElementById("myContentSourcesSection")!.hidden).toBe(true);
     const selector = document.getElementById("siteDomain") as HTMLSelectElement;
+    selector.value = "";
+    selector.dispatchEvent(new Event("change"));
+    expect(document.getElementById("googleSearchLayout")!.hidden).toBe(true);
     selector.value = "google.com";
     selector.dispatchEvent(new Event("change"));
     expect(document.getElementById("googleSearchLayout")!.hidden).toBe(false);
@@ -57,7 +60,7 @@ describe("Google layout configuration", () => {
     expect(lastStatus).toContain("AI Overview on left");
   });
 
-  it("leaves the site selector empty for unlisted sites and reveals Placement Engine only when Show my content is on", () => {
+  it("leaves the site selector empty for unlisted sites, hides beta Show my content by default, and reveals Placement Engine only when Show my content is on", () => {
     const html = readFileSync(resolve(process.cwd(), "config.html"), "utf8");
     document.body.innerHTML = new DOMParser().parseFromString(html, "text/html").body.innerHTML;
     const visibilitySpy = vi.fn();
@@ -67,14 +70,21 @@ describe("Google layout configuration", () => {
     const selector = document.getElementById("siteDomain") as HTMLSelectElement;
     expect(selector.value).toBe("");
     expect(Array.from(selector.options).map((o) => o.value)).not.toContain("unlisted.example.com");
+    expect(document.getElementById("addSiteButton")).toBeNull();
+    expect(document.getElementById("siteContentBoxesRow")!.hidden).toBe(true);
+    expect(document.getElementById("siteContentBoxesRow")!.dataset.featureStage).toBe("beta");
+    expect(document.getElementById("myContentSourcesSection")!.hidden).toBe(true);
+    expect(document.getElementById("myContentSourcesSection")!.dataset.featureStage).toBe("beta");
     expect((document.getElementById("siteAlternateViewEnabled") as HTMLInputElement).disabled).toBe(true);
     expect((document.getElementById("siteContentBoxesEnabled") as HTMLInputElement).disabled).toBe(true);
+    expect((document.getElementById("siteContentBoxesEnabled") as HTMLInputElement).checked).toBe(false);
     expect(document.getElementById("placementEngineSection")!.hidden).toBe(true);
 
-    // Selecting google.com keeps Placement Engine hidden until Show my content is turned on.
+    // Selecting google.com keeps Show my content default disabled and Placement Engine hidden.
     selector.value = "google.com";
     selector.dispatchEvent(new Event("change"));
     expect((document.getElementById("siteAlternateViewEnabled") as HTMLInputElement).checked).toBe(true);
+    expect((document.getElementById("siteContentBoxesEnabled") as HTMLInputElement).checked).toBe(false);
     expect(document.getElementById("placementEngineSection")!.hidden).toBe(true);
 
     const showContent = document.getElementById("siteContentBoxesEnabled") as HTMLInputElement;
