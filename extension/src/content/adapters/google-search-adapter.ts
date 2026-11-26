@@ -406,7 +406,6 @@ export class GoogleSearchAdapter implements SiteAdapter {
     // Extra sections go below the overview, in the same column, instead of Tools row dropdowns.
     this.sideActive = this.sectionsPlacement === "side";
     this.sectionTarget = this.sectionsPlacement === "side" ? "side" : (this.sectionsPlacement === "edge" ? "edge" : null);
-    this.moveRelatedSearches(doc);
     // 1. Find main container (#rcnt) and center column (#center_col)
     const centerCol = doc.getElementById("center_col") ?? target.closest("#center_col");
     const rcnt =
@@ -414,6 +413,9 @@ export class GoogleSearchAdapter implements SiteAdapter {
       centerCol?.parentElement ??
       target.closest("#rcnt") ??
       doc.body;
+    // Read before any write, while the page's current layout is still valid (see placeOverviewOnLeft).
+    const leftFrameWidth = this.aiOverviewSide === "left" ? this.predictedFrameWidth(rcnt) : null;
+    this.moveRelatedSearches(doc);
 
     const win = doc.defaultView ?? (typeof window !== "undefined" ? window : null);
     const computedDisplay =
@@ -688,8 +690,11 @@ export class GoogleSearchAdapter implements SiteAdapter {
         this.ledger.relocate(mixedUnit, centerCol, before ? centerCol.firstChild : null);
       }
     }
+    // Result typography reflows every result. Installed with the other pane writes, it is part of
+    // the one layout the pin and the checks below measure, rather than invalidating it after them.
+    this.installResultStyles(doc);
     const overviewOnLeft = !customAnswers && this.aiOverviewSide === "left" && centerCol;
-    this.leftOverviewPane = overviewOnLeft && this.placeOverviewOnLeft(rcnt, centerCol, railHost, isGrid, isFlex)
+    this.leftOverviewPane = overviewOnLeft && this.placeOverviewOnLeft(rcnt, centerCol, railHost, isGrid, isFlex, leftFrameWidth)
       ? railHost
       : null;
     if (isFlex && centerCol) {
@@ -734,7 +739,6 @@ export class GoogleSearchAdapter implements SiteAdapter {
     // The rail is laid out now: land the pin on its slot before the layout is verified.
     this.pin?.sync();
     this.attachTimeFilter(doc);
-    this.installResultStyles(doc);
     this.startResultModulesWatcher(doc, railHost, doc.getElementById("rso"));
     return true;
   }
@@ -1384,8 +1388,36 @@ export class GoogleSearchAdapter implements SiteAdapter {
     return pinned && pinned.isConnected && !pane.contains(pinned) ? [pane, pinned] : [pane];
   }
 
+  /**
+   * The border-box width `applyOverview` gives #rcnt (width and max-width 100%), predicted from the
+   * layout before its writes. Measuring #rcnt after them would lay out the whole page once more in
+   * the middle of the transaction. Null when #rcnt's containing block is not plainly its parent's
+   * content box; the caller then measures.
+   */
+  private predictedFrameWidth(rcnt: HTMLElement): number | null {
+    const doc = rcnt.ownerDocument;
+    const win = doc.defaultView;
+    if (!win) return null;
+    // #rcnt is the body only on unusual pages, and then applyOverview does not resize it.
+    if (rcnt === doc.body) return rcnt.getBoundingClientRect().width;
+    const parent = rcnt.parentElement;
+    if (!parent) return null;
+    const own = win.getComputedStyle(rcnt);
+    const host = win.getComputedStyle(parent);
+    if (own.position === "absolute" || own.position === "fixed" || !/^(block|flow-root)$/.test(host.display)) return null;
+    const px = (value: string): number => Number.parseFloat(value) || 0;
+    const minWidth = own.minWidth === "auto" ? 0 : own.minWidth.endsWith("px") ? px(own.minWidth) : Number.NaN;
+    const borders = px(host.borderLeftWidth) + px(host.borderRightWidth);
+    // A parent with its own scrollbar narrows its content box by an amount the rect does not show.
+    if (!Number.isFinite(minWidth) || parent.offsetWidth - parent.clientWidth - borders > 1) return null;
+    const content = parent.getBoundingClientRect().width - borders - px(host.paddingLeft) - px(host.paddingRight);
+    // An unmeasured parent (no layout yet) predicts nothing.
+    return content > 0 ? Math.max(content, minWidth) : null;
+  }
+
   private placeOverviewOnLeft(
     rcnt: HTMLElement, results: HTMLElement, overview: HTMLElement, isGrid: boolean, isFlex: boolean,
+    predictedFrameWidth: number | null,
   ): boolean {
     // Grid/flex can position existing panes without detaching Google's live AI component.
     if (!isGrid && !isFlex && overview.nextElementSibling !== results && !this.ledger.relocate(overview, rcnt, results)) {
@@ -1410,7 +1442,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
     this.ledger.removeStyle(results, "max-width");
     this.ledger.setStyle(results, "max-width", "none", "important");
     const win = rcnt.ownerDocument.defaultView;
-    const frameWidth = rcnt.getBoundingClientRect().width || (win?.innerWidth ?? 0);
+    const frameWidth = (predictedFrameWidth ?? rcnt.getBoundingClientRect().width) || (win?.innerWidth ?? 0);
     if (frameWidth > 1000) {
       const approxRailLeft = AI_OVERVIEW_MAX_TEXT_WIDTH_PX + 80;
       const availableRightWhitespace = frameWidth - approxRailLeft - 652;

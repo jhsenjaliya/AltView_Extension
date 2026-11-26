@@ -501,10 +501,12 @@ describe("ContentRuntime multi-section placement lifecycle", () => {
     installChrome(sendMessage);
 
     const { ContentRuntime } = await import("../../src/content/index");
+    // Importing into a loading document also starts the early settings read, with its own listener.
+    const added = (chrome.storage.onChanged.addListener as Mock).mock.calls.length;
     const runtime = new ContentRuntime();
     await runtime.start();
 
-    expect(chrome.storage.onChanged.addListener).toHaveBeenCalledTimes(1);
+    expect(chrome.storage.onChanged.addListener).toHaveBeenCalledTimes(added + 1);
     expect(chrome.runtime.onMessage.addListener).toHaveBeenCalledTimes(1);
 
     runtime.destroy();
@@ -604,7 +606,8 @@ describe("ContentRuntime multi-section placement lifecycle", () => {
     await runtime.start();
     const internals = runtime as unknown as { prefs: UserPreferences; refreshPreferences(): Promise<void> };
     const refresh = vi.spyOn(internals, "refreshPreferences").mockResolvedValue();
-    const listener = (chrome.storage.onChanged.addListener as Mock).mock.calls[0][0] as (
+    // The runtime's listener is the last one added (the early settings read adds one first).
+    const listener = (chrome.storage.onChanged.addListener as Mock).mock.calls.at(-1)![0] as (
       changes: Record<string, chrome.storage.StorageChange>, area: string,
     ) => void;
     const preset = { hostnamePattern: "example.com", pathPrefix: "/" };
@@ -762,5 +765,36 @@ describe("ContentRuntime URL rules across same-document navigation", () => {
 
     runtime.destroy();
     window.history.replaceState({}, "", "/");
+  });
+});
+
+// Startup (the early settings read) is covered in content-startup.test.ts: it dispatches
+// DOMContentLoaded, which would also start every runtime this file's imports left waiting.
+describe("ContentRuntime settings latency", () => {
+  type StorageListener = (changes: Record<string, chrome.storage.StorageChange>, area: string) => void;
+  const listeners = (): StorageListener[] =>
+    (chrome.storage.onChanged.addListener as Mock).mock.calls.map((call) => call[0] as StorageListener);
+  const reads = (): number => (chrome.storage.sync.get as Mock).mock.calls.length;
+
+  it("applies a saved preference change in the same task, without reading storage again", async () => {
+    installChrome(vi.fn().mockResolvedValue({ ok: true }));
+    const { ContentRuntime } = await import("../../src/content/index");
+    const runtime = new ContentRuntime() as unknown as RuntimeContract & { start(): Promise<void> };
+    await runtime.start();
+    const runCycle = vi.spyOn(runtime, "runCycle");
+    const before = reads();
+    const host = window.location.hostname;
+
+    listeners().at(-1)!({
+      myspace_user_preferences: {
+        newValue: { enabled: true, preferencesVersion: 2, domainSettings: { [host]: { contentBoxesEnabled: true } } },
+      },
+    }, "sync");
+
+    // No await: a Site View restored by the change is applied again before the page can paint.
+    expect(runCycle).toHaveBeenCalledTimes(1);
+    expect(runtime.prefs.domainSettings[host]?.contentBoxesEnabled).toBe(true);
+    expect(reads()).toBe(before);
+    runtime.destroy();
   });
 });

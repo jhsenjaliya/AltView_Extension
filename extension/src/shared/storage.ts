@@ -511,6 +511,15 @@ export async function getUserPreferences(): Promise<UserPreferences> {
   return sanitizePreferences((await readStoredPreferences()) ?? {});
 }
 
+/**
+ * The preferences a stored value describes, read the same way as `getUserPreferences`. A storage
+ * change already carries the new value, so applying it needs no second round trip to storage.
+ */
+export function preferencesFromStoredValue(raw: unknown): UserPreferences {
+  const stored = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as StoredUserPreferences) : null;
+  return sanitizePreferences(stored ? migrateStoredPreferences(stored) : {});
+}
+
 // Saves are read-modify-write of one object, so they run one at a time in this context;
 // otherwise two quick saves both read the old object and the later write drops the earlier change.
 let saveQueue: Promise<unknown> = Promise.resolve();

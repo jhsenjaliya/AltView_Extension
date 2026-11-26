@@ -30,6 +30,7 @@ import { buildLocalAssistCard } from "../shared/local-content";
 import {
   getPagePanelOverride,
   getUserPreferences,
+  preferencesFromStoredValue,
   savePagePanelOverride,
   saveUserPreferences,
   STORAGE_KEYS,
@@ -402,6 +403,34 @@ function rankCandidatesForSide(
   });
 }
 
+type StartupState = [UserPreferences, PagePanelOverride | null];
+
+function loadStartupState(href: string): Promise<StartupState> {
+  return Promise.all([getUserPreferences(), getPagePanelOverride(href)]);
+}
+
+/**
+ * Starts reading the settings while the page still parses, instead of after DOMContentLoaded.
+ * The read is taken when the runtime starts; a setting saved in between, or a URL change, makes
+ * it stale, so it is read again then.
+ */
+function prefetchStartupState(): () => Promise<StartupState> {
+  const href = window.location.href;
+  const changes = typeof chrome !== "undefined" ? chrome.storage?.onChanged : undefined;
+  let stale = false;
+  const markStale = (): void => {
+    stale = true;
+  };
+  changes?.addListener(markStale);
+  const early = loadStartupState(href);
+  // The runtime awaits (and reports) this read; an unused early read must not reject unhandled.
+  early.catch(() => undefined);
+  return () => {
+    changes?.removeListener(markStale);
+    return stale || window.location.href !== href ? loadStartupState(window.location.href) : early;
+  };
+}
+
 export class ContentRuntime {
   private prefs: UserPreferences | null = null;
   private readonly dismissedPlacementIds = new Set<string>();
@@ -457,7 +486,8 @@ export class ContentRuntime {
   private visibilityListener: (() => void) | null = null;
   private focusListener: (() => void) | null = null;
 
-  async start(): Promise<void> {
+  /** `startup` is a settings read already in flight (see `prefetchStartupState`). */
+  async start(startup?: Promise<StartupState>): Promise<void> {
     if (this.started) {
       return;
     }
@@ -466,10 +496,7 @@ export class ContentRuntime {
       return;
     }
 
-    const [prefs, override] = await Promise.all([
-      getUserPreferences(),
-      getPagePanelOverride(window.location.href),
-    ]);
+    const [prefs, override] = await (startup ?? loadStartupState(window.location.href));
     if (this.destroyed) {
       return;
     }
@@ -483,7 +510,7 @@ export class ContentRuntime {
         if (areaName !== "sync" || !change || isOwnPresetWrite(change, this.prefs)) {
           return;
         }
-        void this.refreshPreferences();
+        void this.refreshPreferences({ value: change.newValue });
       };
       chrome.storage.onChanged.addListener(this.storageListener);
     }
@@ -543,8 +570,9 @@ export class ContentRuntime {
       );
     }
 
-    // Starts the observers and warmup reruns, since nothing is watched yet.
-    this.requestRunCycle(true);
+    // Starts the observers and warmup reruns, since nothing is watched yet. The first cycle runs
+    // now: a queued one would let the page paint its native layout first.
+    this.runCycleNow();
   }
 
   private hasActiveOrMatchingAdapter(): boolean {
@@ -605,13 +633,21 @@ export class ContentRuntime {
     return !this.prefs?.enabled ? "PERMISSION_DISABLED" : "BLOCKED_SITE";
   }
 
-  private async refreshPreferences(): Promise<void> {
+  /**
+   * `stored` is the new value a storage change carried. It is applied in the same task, so the
+   * page never paints between undoing the old layout and applying the new one. Without it the
+   * preferences (and this page's panel override) are read again.
+   */
+  private async refreshPreferences(stored?: { value: unknown }): Promise<void> {
     // Overlapping refreshes must not apply older preferences last, nor revive a destroyed runtime.
     const generation = ++this.preferencesGeneration;
-    const [prefs, override] = await Promise.all([
-      getUserPreferences(),
-      getPagePanelOverride(window.location.href),
-    ]);
+    let prefs: UserPreferences;
+    let override = this.pagePanelOverride;
+    if (stored) {
+      prefs = preferencesFromStoredValue(stored.value);
+    } else {
+      [prefs, override] = await loadStartupState(window.location.href);
+    }
     if (generation !== this.preferencesGeneration || this.destroyed) {
       return;
     }
@@ -639,9 +675,26 @@ export class ContentRuntime {
       return;
     }
 
-    this.observers.start();
+    // Restarting running observers would read scroll geometry right after a restore wrote
+    // styles, forcing a full layout of the page for nothing.
+    if (!this.observers.isRunning) {
+      this.observers.start();
+    }
     this.scheduleWarmupReruns();
+    this.runCycleNow();
+  }
+
+  /**
+   * Runs the cycle `requestRunCycle(true)` would schedule in this task instead. A Site View that
+   * `configure` just restored is then applied again before the page paints its native layout.
+   */
+  private runCycleNow(): void {
     this.requestRunCycle(true);
+    if (this.cycleTimer !== null) {
+      window.clearTimeout(this.cycleTimer);
+      this.cycleTimer = null;
+      this.runCycle();
+    }
   }
 
   private renderHidden(
@@ -1661,14 +1714,16 @@ export function installPageLifecycle(
   });
 }
 
-function bootstrap(): void {
+function bootstrap(startup?: () => Promise<StartupState>): void {
   const runtime = new ContentRuntime();
-  void runtime.start();
+  void runtime.start(startup?.());
   installPageLifecycle(runtime);
 }
 
 if (document.readyState === "loading") {
-  document.addEventListener("DOMContentLoaded", bootstrap, { once: true });
+  // Settings are read while the page parses, so the first cycle can run at DOMContentLoaded.
+  const startup = window.top === window.self ? prefetchStartupState() : undefined;
+  document.addEventListener("DOMContentLoaded", () => bootstrap(startup), { once: true });
 } else {
   bootstrap();
 }
