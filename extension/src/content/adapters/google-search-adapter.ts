@@ -676,7 +676,8 @@ export class GoogleSearchAdapter implements SiteAdapter {
       if (mixedUnit.contains(target)) {
         // The unit holds the AI root, so it keeps its native place. Its independent modules
         // join the results instead, in page order.
-        const anchor = centerCol.firstChild;
+        const before = Boolean(mixedUnit.compareDocumentPosition(centerCol) & 4);
+        const anchor = before ? centerCol.firstChild : null;
         for (const child of Array.from(mixedUnit.children) as HTMLElement[]) {
           if (child.contains(target) || child.matches("script, style, link")) continue;
           this.ledger.relocate(child, centerCol, anchor);
@@ -761,11 +762,13 @@ export class GoogleSearchAdapter implements SiteAdapter {
       this.restore();
       this.invalidate?.();
     });
-    observer.observe(doc.body, {
-      attributes: true,
-      attributeFilter: ["class", "data-lf-root"],
-      subtree: true,
-    });
+    // Body gains I4P0zd on every in-place AI Mode entry; the AI roots carry the other markers.
+    // Watching only these nodes keeps Google's constant class animations out of the callback.
+    const watched = new Set<Element>([doc.body, ...Array.from(doc.querySelectorAll(GOOGLE_AI_ROOTS))]);
+    if (this.currentTarget) watched.add(this.currentTarget);
+    for (const node of watched) {
+      observer.observe(node, { attributes: true, attributeFilter: ["class", "data-lf-root"] });
+    }
     this.detachAiModeGuard = () => {
       observer.disconnect();
       this.detachAiModeGuard = null;
@@ -913,7 +916,8 @@ export class GoogleSearchAdapter implements SiteAdapter {
       if (!this.hasAiTwoColumnSpace(doc)) return false;
       if (this.isValidAiOverview(target)) return true;
       const overviewPane = this.panes?.overview ?? target;
-      if (interactionBlocksMove(doc, [overviewPane])) return true;
+      // The pinned AI root (and its Ask anything field) lives outside the rail.
+      if (interactionBlocksMove(doc, this.overviewRoots(overviewPane))) return true;
       const assessment = assessIdentity(target);
       return assessment.signals.length > 0 && assessment.visible && assessment.content === "placeholder";
     }
@@ -1283,7 +1287,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
     const host = this.sideHost?.isConnected ? this.sideHost : (canLazyAttach ? this.attachSideHost(doc) : null);
     if (!host?.isConnected) return;
     for (const { block, rule } of eligible) {
-      if (host.contains(block) || block.contains(host)) continue;
+      if (host.contains(block) || block.contains(host) || this.ledger.wouldMoveProtected(block)) continue;
       const before = Array.from(host.children).find((child) =>
         (this.sideSections.get(child as HTMLElement) ?? 0) > rule.priority) ?? null;
       this.sideSections.set(block, rule.priority);
@@ -1613,6 +1617,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
     if (!results || !this.shouldExtractVideos(doc)) return;
     for (const block of this.findVideoBlocks(results)) {
       if (interactionBlocksMove(doc, [block])) continue;
+      if (this.ledger.wouldMoveProtected(block)) continue;
       this.videoModules.add(block);
       this.ledger.relocate(block, this.getVideoPanel(doc).panel);
     }
@@ -2398,7 +2403,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
     if (!this.edgeAllowed(doc)) return;
     for (const block of this.findQuestionBlocks(doc)) {
       // Move the native module so question handlers survive; the ledger restores its exact position.
-      if (interactionBlocksMove(doc, [block])) continue;
+      if (interactionBlocksMove(doc, [block]) || this.ledger.wouldMoveProtected(block)) continue;
       this.questionModules.add(block);
       this.ledger.setStyle(block, "width", "100%", "important");
       this.ledger.setStyle(block, "max-width", "100%", "important");
