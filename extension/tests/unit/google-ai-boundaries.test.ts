@@ -34,8 +34,12 @@ describe("tie query AI boundaries and native fallback", () => {
     const probe = adapter.probe(document);
     expect(probe.target?.id).toBe("Odp5De");
     expect(adapter.apply(document, probe)).toBe(true);
-    const ai = document.querySelector("#rhs #Odp5De");
-    expect(ai).not.toBeNull();
+    // The AI root keeps its native parent and is pinned over a slot in the rail.
+    const ai = document.getElementById("Odp5De")!;
+    expect(ai.closest("#rhs")).toBeNull();
+    expect(ai.parentElement?.id).toBe("shared-pane");
+    expect(ai.hasAttribute("data-myspace-ai-pinned")).toBe(true);
+    expect(document.querySelector("#rhs > .myspace-ai-slot")).not.toBeNull();
     expect(document.getElementById("rhs")!.style.gridColumn).toBe("14 / -1");
     expect(document.getElementById("center_col")!.contains(imageModule)).toBe(true);
     expect(document.getElementById("rhs")!.contains(imageModule)).toBe(false);

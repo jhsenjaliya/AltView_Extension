@@ -146,6 +146,7 @@ export class TransactionLedger {
   private attributes: AttributeRecord[] = [];
   private relocations: RelocationRecord[] = [];
   private createdElements: HTMLElement[] = [];
+  private protectedNodes: Node[] = [];
 
   /** Applies style writes to an element and takes ownership of every property they changed. */
   writeStyle(element: HTMLElement, write: (style: CSSStyleDeclaration) => void): void {
@@ -192,10 +193,29 @@ export class TransactionLedger {
     else element.setAttribute(name, value);
   }
 
-  /** Moves a native node and records where it came from and where the adapter put it. */
-  relocate(node: Node, parent: Node, before: Node | null = null): void {
+  /**
+   * Marks a native node whose ancestor chain the adapter must never change. Google's AI Mode
+   * handoff walks the live ancestors of its AI root to decide what stays visible, so moving the
+   * root or anything that contains it hides the page when the user submits "Ask anything".
+   * Protection lasts until the next restore.
+   */
+  protect(node: Node): void {
+    if (!this.protectedNodes.includes(node)) this.protectedNodes.push(node);
+  }
+
+  /** Whether relocating `node` would change the ancestors of a protected node. */
+  wouldMoveProtected(node: Node): boolean {
+    return this.protectedNodes.some((guarded) => node === guarded || node.contains(guarded));
+  }
+
+  /**
+   * Moves a native node and records where it came from and where the adapter put it. A move that
+   * would carry a protected node is refused and reported as `false`; the page stays as it was.
+   */
+  relocate(node: Node, parent: Node, before: Node | null = null): boolean {
+    if (this.wouldMoveProtected(node)) return false;
     const originalParent = node.parentNode;
-    if (originalParent === parent && node.nextSibling === before) return;
+    if (originalParent === parent && node.nextSibling === before) return true;
     if (originalParent) {
       this.relocations.push({
         node,
@@ -206,6 +226,7 @@ export class TransactionLedger {
       });
     }
     moveNode(node, parent, before);
+    return true;
   }
 
   recordCreatedElement(element: HTMLElement): void {
@@ -227,6 +248,7 @@ export class TransactionLedger {
    * finds nothing recorded and reports `complete`.
    */
   restore(): RestoreOutcome {
+    this.protectedNodes = [];
     let conflicts = 0;
     let failures = 0;
     const stranded: Node[] = [];

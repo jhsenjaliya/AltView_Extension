@@ -82,7 +82,7 @@ test("restores once, disables the page and badges the tab when the columns overl
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(AI_FIXTURE);
   await expectState(page, "transformed");
-  await expect(page.locator("#rhs #ai-overview-block")).toBeVisible();
+  await expect(page.locator("#ai-overview-block[data-myspace-ai-pinned]")).toBeVisible();
   expect(await badgeText(context, page)).not.toBe("!");
 
   await injectOverlap(page);
@@ -118,7 +118,7 @@ test("rolls back while the user is typing and keeps the field, its value and foc
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(`${FIXTURE_ROOT}/google-search-solar-panels.html`);
   await expectState(page, "transformed");
-  await expect(page.locator("#rhs #solar-show-more")).toHaveAttribute("aria-expanded", "true");
+  await expect(page.locator("[data-myspace-ai-pinned] #solar-show-more")).toHaveAttribute("aria-expanded", "true");
   const followUp = page.locator('#Odp5De .lACQkd input[placeholder="Ask anything"]');
   await expect(followUp).toBeVisible();
   await followUp.fill("how efficient are they in winter");
@@ -154,7 +154,7 @@ test("still qualifies through its label when Google renames every id and class",
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(AI_FIXTURE);
   await expectState(page, "transformed");
-  await expect(page.locator("#rhs #xQ9")).toBeVisible();
+  await expect(page.locator("#xQ9[data-myspace-ai-pinned]")).toBeVisible();
   await page.waitForTimeout(1800);
   expect(await state(page)).toBe("transformed");
 });
@@ -167,7 +167,7 @@ test("does not treat a large summary without an identity signal as an AI Overvie
   await page.goto(AI_FIXTURE);
   await page.waitForTimeout(2500);
   await expect(page.locator("#center_col > #xQ9")).toBeVisible();
-  await expect(page.locator("#rhs #xQ9")).toHaveCount(0);
+  await expect(page.locator("#xQ9[data-myspace-ai-pinned]")).toHaveCount(0);
   await expect(page.locator("#rhs-knowledge-panel")).toBeVisible();
 });
 
@@ -216,7 +216,7 @@ test("a window that narrows and widens again is a planned restore, not a failure
   await expect(page.locator("#center_col > #ai-overview-block")).toBeVisible();
   await page.setViewportSize({ width: 1440, height: 900 });
   await expectState(page, "transformed");
-  await expect(page.locator("#rhs #ai-overview-block")).toBeVisible();
+  await expect(page.locator("#ai-overview-block[data-myspace-ai-pinned]")).toBeVisible();
 });
 
 test("an answer that grows after placement stays applied", async ({ page }) => {

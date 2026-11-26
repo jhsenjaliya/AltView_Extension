@@ -46,7 +46,7 @@ test("Site Views ignore Content Box rules and restore immediately when excluded"
     });
   });
   await page.goto(`${FIXTURE_ROOT}/google-search-with-ai-overview.html`);
-  await expect(page.locator("#rhs #ai-overview-block")).toBeVisible();
+  await expect(page.locator("#ai-overview-block[data-myspace-ai-pinned]")).toBeVisible();
   await expect(page.locator("#myspace-assist-host")).toHaveCount(0);
 
   await settings.evaluate(async () => {
@@ -66,7 +66,7 @@ test("Site Views ignore Content Box rules and restore immediately when excluded"
       myspace_user_preferences: { allowedDomains: [], siteViewsExcludedDomains: [] },
     });
   });
-  await expect(page.locator("#rhs #ai-overview-block")).toBeVisible();
+  await expect(page.locator("#ai-overview-block[data-myspace-ai-pinned]")).toBeVisible();
 });
 
 for (const surface of ["config.html", "options.html"]) {
@@ -221,7 +221,7 @@ test("auto-selects google.com when active and toggles Google live without reload
     await route.fulfill({ contentType: "text/html", body: await readFile(path.resolve("tests/fixtures/google-search-with-ai-overview.html"), "utf8") });
   });
   await page.goto("https://www.google.com/search?q=fixture");
-  await expect(page.locator("#rhs #ai-overview-block")).toBeVisible();
+  await expect(page.locator("#ai-overview-block[data-myspace-ai-pinned]")).toBeVisible();
 
   const settings = await context.newPage();
   await settings.goto(`chrome-extension://${extensionId}/config.html`);
@@ -232,7 +232,7 @@ test("auto-selects google.com when active and toggles Google live without reload
   await expect(page.locator("#center_col #ai-overview-block")).toBeVisible();
   await expect(settings.locator("#siteContentBoxesEnabled")).not.toBeChecked();
   await settings.getByRole("switch", { name: "Alternate site view", exact: true }).check();
-  await expect(page.locator("#rhs #ai-overview-block")).toBeVisible();
+  await expect(page.locator("#ai-overview-block[data-myspace-ai-pinned]")).toBeVisible();
 });
 
 test("leaves selector empty on an unlisted site and hides add-site and beta content controls by default", async ({ page, context, extensionId }) => {

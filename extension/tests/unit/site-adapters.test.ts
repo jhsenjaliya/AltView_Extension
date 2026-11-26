@@ -103,7 +103,9 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
     const overview = document.getElementById("ai-overview-block")!;
     expect(adapter.apply(document, adapter.probe(document))).toBe(true);
     const overviewPane = document.getElementById("rhs")!;
-    expect(overviewPane.contains(overview)).toBe(true);
+    expect(overviewPane.contains(overview)).toBe(false);
+    expect(overview.hasAttribute("data-myspace-ai-pinned")).toBe(true);
+    expect(overviewPane.firstElementChild!.classList.contains("myspace-ai-slot")).toBe(true);
     if (display === "block") {
       expect(overviewPane.nextElementSibling).toBe(results);
     } else {
@@ -113,7 +115,7 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
     expect(results.style.gridColumn).toBe("14 / -1");
     expect(search.firstElementChild).toBe(nativeResult);
     expect(search.innerHTML).toBe(markup);
-    expect(overview.hasAttribute("style")).toBe(true);
+    expect(overview.hasAttribute("data-myspace-ai-pinned")).toBe(true);
     adapter.configure({ ...EDGE_PREFERENCES, googleSearchAiOverviewSide: "right" });
     expect(overview.parentElement).toBe(results);
     expect(results.hasAttribute("style")).toBe(false);
@@ -283,14 +285,17 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
     expect(applied).toBe(true);
     expect(adapter.isTransformed()).toBe(true);
 
-    // In canonical layout, AI Overview is relocated to #rhs on the right rail
+    // In canonical layout, the AI Overview stays in its native parent and is pinned over a slot
+    // in #rhs on the right rail, so Google's AI Mode handoff always walks the native ancestors.
     const centerCol = document.getElementById("center_col");
     const aiOverview = document.getElementById("ai-overview-block");
     const rhs = document.getElementById("rhs");
     const search = document.getElementById("search");
 
-    expect(rhs?.contains(aiOverview)).toBe(true);
-    expect(centerCol?.contains(aiOverview)).toBe(false);
+    expect(rhs?.contains(aiOverview)).toBe(false);
+    expect(centerCol?.contains(aiOverview)).toBe(true);
+    expect(aiOverview?.hasAttribute("data-myspace-ai-pinned")).toBe(true);
+    expect(rhs?.querySelector(":scope > .myspace-ai-slot")).not.toBeNull();
     // Search results remain in #center_col on the left
     expect(centerCol?.contains(search)).toBe(true);
     expect(rhs?.contains(search)).toBe(false);
@@ -622,7 +627,8 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
     expect(adapter.apply(document, probe)).toBe(true);
 
     const rhs = document.getElementById("rhs")!;
-    expect(rhs.contains(document.getElementById("eKIzJc"))).toBe(true);
+    expect(rhs.contains(document.getElementById("eKIzJc"))).toBe(false);
+    expect(document.getElementById("eKIzJc")!.hasAttribute("data-myspace-ai-pinned")).toBe(true);
     // Three rows stay above the panes: Google's empty spacer, the entity header and the stock chart
     expect(document.getElementById("center_col")!.style.gridRow).toBe("4");
     expect(rhs.style.gridRow).toBe("4");
@@ -875,11 +881,12 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
 
     adapter.apply(document, probe);
 
-    // The answer moves independently; native entity context remains with results.
+    // The answer is pinned in the rail without leaving its card; entity context stays with results.
     const rhs = document.getElementById("rhs")!;
     expect(rhs.contains(card)).toBe(false);
     expect(document.querySelector("#rso #entity-header")).not.toBeNull();
-    expect(rhs.contains(document.getElementById("eKIzJc"))).toBe(true);
+    expect(card.contains(document.getElementById("eKIzJc"))).toBe(true);
+    expect(document.getElementById("eKIzJc")!.hasAttribute("data-myspace-ai-pinned")).toBe(true);
     expect(document.getElementById("knowledge-panel")!.style.display).toBe("none");
     expect(document.querySelector("#center_col #rso .tF2Cxc")).not.toBeNull();
 
@@ -1033,7 +1040,8 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
     expect(aiProbe.targets).toBeUndefined();
     expect(document.querySelector("#bres > #related-searches")).not.toBeNull();
     expect(adapter.apply(document, aiProbe)).toBe(true);
-    expect(document.getElementById("rhs")!.contains(ai)).toBe(true);
+    expect(ai.hasAttribute("data-myspace-ai-pinned")).toBe(true);
+    expect(document.querySelector("#rhs > .myspace-ai-slot")).not.toBeNull();
     expect(document.getElementById("rhs")!.style.gridColumn).toBe("2 / span 12");
     ai.remove();
     const fallbackProbe = (() => {
@@ -1241,7 +1249,8 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
     // Custom answers went back to the left column before the AI Overview takes the rail
     expect(document.querySelector("#rso #weather")).not.toBeNull();
     adapter.apply(document, probe);
-    expect(document.querySelector("#rhs .hdzaWe")).not.toBeNull();
+    expect(probe.target?.hasAttribute("data-myspace-ai-pinned")).toBe(true);
+    expect(document.querySelector("#rhs > .myspace-ai-slot")).not.toBeNull();
     expect(document.querySelector("#rso #weather")).not.toBeNull();
 
     adapter.restore();

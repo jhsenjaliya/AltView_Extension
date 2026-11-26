@@ -35,10 +35,10 @@ for (const mode of ["present", "missing", "unavailable"] as const) {
     }));
     await configure(true);
     if (mode === "present") {
-      await expect(page.locator("#rhs #Odp5De")).toBeVisible();
+      await expect(page.locator("#Odp5De[data-myspace-ai-pinned]")).toBeVisible();
       await expect(page.locator("#center_col #tie-images")).toBeVisible();
       await expect(page.locator("#rhs #tie-images")).toHaveCount(0);
-      const ai = (await page.locator("#rhs #Odp5De").boundingBox())!;
+      const ai = (await page.locator("#Odp5De[data-myspace-ai-pinned]").boundingBox())!;
       const image = (await page.locator("#tie-images").boundingBox())!;
       expect(ai.x + ai.width).toBeLessThanOrEqual(image.x);
     } else {
@@ -77,7 +77,7 @@ for (const side of ["left", "right"] as const) {
     await page.goto(`${FIXTURE_ROOT}/google-search-ai-related.html`);
     const nativeBody = await page.locator("body").innerHTML();
     await configure(true);
-    const ai = page.locator("#rhs #Odp5De");
+    const ai = page.locator("#Odp5De[data-myspace-ai-pinned]");
     const results = page.locator("#center_col #rso");
     await expect(ai).toBeVisible();
     await expect.poll(async () => {
@@ -147,7 +147,7 @@ test("defaults AI to the right and switches sides from configuration without rew
   await expect(rightToggle).toHaveAttribute("aria-pressed", "true");
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(`${FIXTURE_ROOT}/google-search-solar-panels.html`);
-  const ai = page.locator("#rhs #Odp5De");
+  const ai = page.locator("#Odp5De[data-myspace-ai-pinned]");
   const results = page.locator("#center_col #rso");
   await expect(ai).toBeVisible();
   await expect.poll(async () => (await ai.boundingBox())!.x > (await results.boundingBox())!.x).toBe(true);
@@ -200,7 +200,7 @@ test("hides the separate AI source list and opens native videos from the edge pa
   });
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(`${FIXTURE_ROOT}/google-search-solar-panels.html`);
-  await expect(page.locator("#rhs #Odp5De")).toBeVisible();
+  await expect(page.locator("#Odp5De[data-myspace-ai-pinned]")).toBeVisible();
   await expect(page.locator("#extra-sources")).toBeHidden();
   await expect(page.locator("#inline-citation")).toBeVisible();
   const trigger = page.getByRole("button", { name: "Videos", exact: true });
@@ -306,8 +306,8 @@ test("restructures Google Search: moves AI Overview to right rail and keeps sear
     })
     .toBe("transformed");
 
-  // 1. Verify AI Overview has relocated to #rhs on the right rail
-  const aiOverviewInRhs = page.locator("#rhs #ai-overview-block");
+  // 1. Verify AI Overview is shown in the right rail (pinned over its #rhs slot)
+  const aiOverviewInRhs = page.locator("#ai-overview-block[data-myspace-ai-pinned]");
   await expect(aiOverviewInRhs).toBeVisible();
 
   // 2. Verify #search remains inside #center_col on the left
@@ -323,7 +323,7 @@ test("restructures Google Search: moves AI Overview to right rail and keeps sear
   // 4. The adapter expands the collapsed answer once the layout is active, and the native
   //    control still works after relocation: the user can collapse it and it stays collapsed.
   const expandedContent = page.locator("#expanded-details");
-  const showMore = page.locator("#rhs #show-more-button");
+  const showMore = page.locator("[data-myspace-ai-pinned] #show-more-button");
   await expect(showMore).toHaveAttribute("aria-expanded", "true");
   await expect(expandedContent).toHaveClass(/is-open/);
   await showMore.click();
@@ -375,8 +375,8 @@ test("restructures Google Search on production DOM layout for 'how do solar pane
     })
     .toBe("transformed");
 
-  // 1. Verify production overview (#Odp5De) has relocated to #rhs on the right rail
-  const aiOverviewInRhs = page.locator("#rhs #Odp5De");
+  // 1. Verify production overview (#Odp5De) is shown in the right rail (pinned over its #rhs slot)
+  const aiOverviewInRhs = page.locator("#Odp5De[data-myspace-ai-pinned]");
   await expect(aiOverviewInRhs).toBeVisible();
 
   // 2. Verify #search remains inside #center_col on the left
@@ -392,7 +392,7 @@ test("restructures Google Search on production DOM layout for 'how do solar pane
   // 4. The production toggle is activated once, expanding the answer through Google's own handler
   const expandedContent = page.locator("#solar-more-details");
   await expect(expandedContent).toHaveClass(/is-open/);
-  await expect(page.locator("#rhs #solar-show-more")).toHaveAttribute("aria-expanded", "true");
+  await expect(page.locator("[data-myspace-ai-pinned] #solar-show-more")).toHaveAttribute("aria-expanded", "true");
   await expect(expandedContent).toBeVisible();
   await expect
     .poll(async () => page.evaluate(() => document.documentElement.dataset.myspaceAdapterState))
@@ -502,7 +502,7 @@ test("relocates dynamically injected AI Overview in standard floated layout and 
     })
     .toBe("transformed");
 
-  const aiInRhs = page.locator("#rhs #Odp5De");
+  const aiInRhs = page.locator("#Odp5De[data-myspace-ai-pinned]");
   await expect(aiInRhs).toBeVisible();
 
   const searchInCenter = page.locator("#center_col #search");
@@ -561,7 +561,7 @@ test("dynamically activates Google adapter without reload when storage changes f
     })
     .toBe("transformed");
 
-  await expect(page.locator("#rhs #ai-overview-block")).toBeVisible();
+  await expect(page.locator("#ai-overview-block[data-myspace-ai-pinned]")).toBeVisible();
   await expect(page.locator("#center_col #search")).toBeVisible();
 
   await configPage.close();
@@ -701,17 +701,17 @@ test("expands the AI Overview through Google's own control and keeps Google's \"
     })
     .toBe("transformed");
 
-  // 1. Content is expanded in #rhs
-  const content = page.locator("#rhs #Odp5De .h7Tj7e");
+  // 1. Content is expanded in the rail
+  const content = page.locator("#Odp5De[data-myspace-ai-pinned] .h7Tj7e");
   await expect(content).toBeVisible();
 
   // 2. The adapter activates Google's control once; Google's own handler expands the overview
-  const showMoreBtn = page.locator("#rhs #solar-show-more");
+  const showMoreBtn = page.locator("[data-myspace-ai-pinned] #solar-show-more");
   await expect(showMoreBtn).toHaveAttribute("aria-expanded", "true");
   await expect(showMoreBtn).toBeHidden();
 
   // 3. Google's asynchronously mounted "Ask anything" follow-up is visible and usable in the rail
-  const askAnything = page.locator('#rhs #Odp5De .lACQkd input[placeholder="Ask anything"]');
+  const askAnything = page.locator('#Odp5De[data-myspace-ai-pinned] .lACQkd input[placeholder="Ask anything"]');
   await expect(askAnything).toBeVisible();
   await askAnything.fill("how efficient are they in winter?");
   await expect(askAnything).toHaveValue("how efficient are they in winter?");
@@ -741,11 +741,15 @@ test("treats an untitled AI answer inside a knowledge card as an AI Overview and
     })
     .toBe("transformed");
 
-  // The AI answer moves independently of its native entity context and pictures.
-  const answerInRhs = page.locator("#rhs #eKIzJc");
+  // The AI answer is shown in the rail, apart from its native entity context and pictures, while it
+  // stays in its native card so Google's AI Mode handoff keeps its ancestor chain.
+  const answerInRhs = page.locator("#eKIzJc[data-myspace-ai-pinned]");
   await expect(answerInRhs).toBeVisible();
-  await expect(page.locator("#rso #eKIzJc")).toHaveCount(0);
+  await expect(page.locator("#rso #eKIzJc")).toHaveCount(1);
   await expect(page.locator("#rso #entity-header")).toBeVisible();
+  const pinnedAnswerBox = (await answerInRhs.boundingBox())!;
+  const entityBox = (await page.locator("#rso #entity-header").boundingBox())!;
+  expect(pinnedAnswerBox.x).toBeGreaterThanOrEqual(entityBox.x + entityBox.width);
 
   // 2. Organic results stay in the left column; the conflicting knowledge panel is cleared
   await expect(page.locator("#center_col #rso .g").first()).toBeVisible();
@@ -814,7 +818,7 @@ test("keeps working after leaving the page and returning with Back (back/forward
       .toEqual({ sameDocument: true, persisted: true });
 
     // The runtime survived: the overview is still in the right rail and the adapter is still active
-    await expect(page.locator("#rhs #Odp5De")).toBeVisible();
+    await expect(page.locator("#Odp5De[data-myspace-ai-pinned]")).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.dataset.myspaceAdapterState)).toBe("transformed");
   } finally {
     await context.close();
@@ -860,7 +864,7 @@ test("keeps native task answers in results without AI and opens Questions at the
 test("opens late People also ask on hover and keyboard, retaining native interactions and restoring on disable", async ({ page, context, extensionId }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(`${FIXTURE_ROOT}/google-search-with-ai-overview.html`);
-  await expect(page.locator("#rhs #ai-overview-block")).toBeVisible();
+  await expect(page.locator("#ai-overview-block[data-myspace-ai-pinned]")).toBeVisible();
 
   await page.evaluate(() => {
     const rso = document.getElementById("rso")!;
@@ -955,7 +959,7 @@ test.describe("extra sections in the side column", () => {
     const settings = await useSideColumn(page, context, extensionId, { googleSearchAiOverviewSide: "left" });
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(`${FIXTURE_ROOT}/google-search-with-ai-overview.html`);
-    await expect(page.locator("#rhs #ai-overview-block")).toBeVisible();
+    await expect(page.locator("#ai-overview-block[data-myspace-ai-pinned]")).toBeVisible();
     await page.evaluate(() => {
       document.getElementById("rso")!.insertAdjacentHTML("afterbegin", `
         <div class="ULSxyf" id="late-paa" style="margin-top: 7px"><h2>People also ask</h2>
@@ -963,7 +967,7 @@ test.describe("extra sections in the side column", () => {
     });
     const paa = page.locator("#rhs > #late-paa");
     await expect(paa).toBeVisible();
-    const ai = (await page.locator("#rhs #ai-overview-block").boundingBox())!;
+    const ai = (await page.locator("#ai-overview-block[data-myspace-ai-pinned]").boundingBox())!;
     const box = (await paa.boundingBox())!;
     expect(box.y).toBeGreaterThanOrEqual(ai.y + ai.height);
     expect(Math.abs(box.x - ai.x)).toBeLessThan(2);

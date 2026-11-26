@@ -258,4 +258,23 @@ describe("TransactionLedger", () => {
       expect(unit.parentElement).toBe(to);
     });
   });
+
+  it("refuses to move a protected node or anything that contains it, until the next restore", () => {
+    document.body.innerHTML = '<div id="outer"><div id="wrap"><div id="root"><p id="inner">AI</p></div></div><div id="sib"></div></div><div id="rail"></div>';
+    const ledger = new TransactionLedger();
+    const [outer, wrap, root, inner, sib, rail] = ["outer", "wrap", "root", "inner", "sib", "rail"].map((id) => document.getElementById(id)!);
+    ledger.protect(root);
+    expect(ledger.relocate(root, rail)).toBe(false);
+    expect(ledger.relocate(wrap, rail)).toBe(false);
+    expect(ledger.relocate(outer, rail)).toBe(false);
+    expect(root.parentElement).toBe(wrap);
+    expect(wrap.parentElement).toBe(outer);
+    // Descendants and siblings may still move: they do not change the root's ancestors.
+    expect(ledger.relocate(sib, rail)).toBe(true);
+    expect(ledger.relocate(inner, rail)).toBe(true);
+    expect(ledger.restore().status).toBe("complete");
+    expect(inner.parentElement).toBe(root);
+    expect(ledger.relocate(wrap, rail)).toBe(true);
+    ledger.restore();
+  });
 });

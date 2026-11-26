@@ -234,7 +234,11 @@ describe("Google side column for extra sections", () => {
     expect(probe.target?.id).toBe("Odp5De");
     expect(adapter.apply(document, probe)).toBe(true);
     const pane = document.getElementById("rhs")!;
-    expect(ids(pane)).toEqual(["Odp5De", "paa"]);
+    // A slot holds the AI Overview's place; the overview itself never leaves its native parent.
+    expect(ids(pane)).toEqual(["", "paa"]);
+    expect(pane.firstElementChild!.classList.contains("myspace-ai-slot")).toBe(true);
+    expect(document.getElementById("Odp5De")!.closest("#center_col")).not.toBeNull();
+    expect(document.getElementById("Odp5De")!.hasAttribute("data-myspace-ai-pinned")).toBe(true);
     expect(pane.style.gridColumn).toBe(side === "left" ? "2 / span 12" : "14 / -1");
     expect(ids(document.getElementById("rso"))).toEqual(["r1", "videos", "r2"]);
     expect(document.querySelector("#myspace-google-related-panel > #related")).not.toBeNull();

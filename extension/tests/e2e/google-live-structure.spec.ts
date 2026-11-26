@@ -196,10 +196,10 @@ test("preserves sticky follow-up wrapper in AI Overview and avoids clipping wide
   expect(rhsBox.width).toBeLessThanOrEqual(600);
   await expect(page.locator("#rhs #news-sec")).toBeVisible();
 
-  // 3. Pressing Enter in "Ask anything" when #eKIzJc is nested inside #rso > .ULSxyf > .MjjYud (live q=pitch+vc Case B,
-  //    where #eKIzJc is relocated into #rhs before Enter is pressed) and Google transitions in-place to
-  //    &csuir=1&udm=50&aioh=3#aof=1 immediately restores #eKIzJc back into #rso, propagates .Dylz0d across the
-  //    restored #center_col -> #rso ancestor chain, and renders the AI Mode interface visibly (never blank!).
+  // 3. Pressing Enter in "Ask anything" when #eKIzJc is nested inside #rso > .ULSxyf > .MjjYud (live q=pitch+vc,
+  //    shown in the rail) hands off to in-place AI Mode (&csuir=1&udm=50&aioh=3#aof=1) and renders it visibly.
+  //    Google's handler here runs in the window capture phase, before any extension listener can react: the
+  //    handoff must work because the AI root never left its native ancestors, not because a restore won a race.
   const handoffUrl = "https://www.google.com/search?q=pitch+vc&newwindow=1";
   const handoffHtml = `<!doctype html><html><head><style>
     body { margin: 0; font-family: Arial, sans-serif; }
@@ -245,8 +245,8 @@ test("preserves sticky follow-up wrapper in AI Overview and avoids clipping wide
     <script>
       (function() {
         const input = document.querySelector("textarea.ITIRGe");
-        input.addEventListener("keydown", function(e) {
-          if (e.key === "Enter" && !e.shiftKey) {
+        window.addEventListener("keydown", function(e) {
+          if (e.target === input && e.key === "Enter" && !e.shiftKey) {
             e.preventDefault();
             const q = (input.value || "").trim();
             if (!q) return;
@@ -262,15 +262,22 @@ test("preserves sticky follow-up wrapper in AI Overview and avoids clipping wide
             turnRoot.textContent = "AI Mode answer for: " + q;
             input.value = "";
           }
-        });
+        }, true);
       })();
     </script>
   </body></html>`;
   await page.route(handoffUrl, (route) => route.fulfill({ contentType: "text/html", body: handoffHtml }));
   await page.goto(handoffUrl);
   await expect(page.locator("html")).toHaveAttribute("data-myspace-adapter-state", "transformed");
-  // Confirm Case B moved #eKIzJc into #rhs before Enter is pressed
-  await expect(page.locator("#rhs #eKIzJc")).toBeVisible();
+  // The overview is shown in the rail beside the results while it stays inside #rso.
+  await expect(page.locator("#center_col #rso #eKIzJc[data-myspace-ai-pinned]")).toBeVisible();
+  const pinnedBox = (await page.locator("#eKIzJc").boundingBox())!;
+  const resultsBox = (await page.locator("#organic-1").boundingBox())!;
+  expect(pinnedBox.x).toBeGreaterThanOrEqual(resultsBox.x + resultsBox.width);
+  const slotBox = (await page.locator("#rhs > .myspace-ai-slot").boundingBox())!;
+  expect(Math.abs(slotBox.x - pinnedBox.x)).toBeLessThanOrEqual(1);
+  expect(Math.abs(slotBox.y - pinnedBox.y)).toBeLessThanOrEqual(1);
+  expect(Math.abs(slotBox.height - pinnedBox.height)).toBeLessThanOrEqual(1);
   const handoffInput = page.locator("textarea.ITIRGe");
   await expect(handoffInput).toBeVisible();
   await handoffInput.fill("what stage do they invest in");

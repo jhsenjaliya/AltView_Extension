@@ -229,98 +229,11 @@ describe("Google's live AI component and transparent grid wrapper", () => {
     expect(document.querySelector("#rso > #native-questions")).not.toBeNull();
   });
 
-  it("propagates .Dylz0d across restored #center_col / #rso ancestors when #eKIzJc was relocated to #rhs before AI Mode handoff", () => {
-    // Reproduce live q=pitch+vc layout where #eKIzJc is nested inside #rso > .ULSxyf > .MjjYud (Case B relocation to #rhs)
-    document.body.innerHTML = `
-      <div id="main">
-        <div id="cnt">
-          <div id="rcnt" class="YNk70c">
-            <div class="col" role="main" style="display:contents">
-              <div id="center_col" class="s6JM6d">
-                <div id="gevUs">
-                  <div id="search">
-                    <div>
-                      <div id="rso">
-                        <div class="ULSxyf" id="aio-uls">
-                          <div class="MjjYud" id="aio-mjj">
-                            <div id="eKIzJc" class="SePcAf" style="margin-bottom:30px">
-                              <div class="YzCcne" data-mg-cp="YzCcne">
-                                <h2 class="VW3apb">AI Overview</h2>
-                                <div class="hdzaWe">
-                                  <div class="rPeykc">Pitch VC is a venture capital concept...</div>
-                                  <div jsname="rPRdsc" role="button" aria-expanded="true">Show more</div>
-                                  <div class="eYq7id lk8i6">
-                                    <div class="lACQkd">
-                                      <div class="b1NYf" data-xid="aim-bootstrapper-root">
-                                        <div class="WzWwpc YtJc2b" role="main" data-xid="Lr04i">
-                                          <div class="y4VEUd YNk70c">
-                                            <textarea class="ITIRGe" aria-label="Ask anything"></textarea>
-                                          </div>
-                                        </div>
-                                      </div>
-                                    </div>
-                                  </div>
-                                </div>
-                              </div>
-                            </div>
-                          </div>
-                        </div>
-                        <div class="MjjYud" id="organic-1">
-                          <div class="g"><div class="tF2Cxc"><a href="https://pitch.com"><h3>Pitch</h3></a></div></div>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-    `;
-
-    adapter.configure({ ...EDGE_PREFERENCES, googleSearchAiOverviewSide: "right", googleSearchExtraSections: "side" });
-    const probe = adapter.probe(document);
-    expect(probe.status).toBe("eligible");
-    expect(adapter.apply(document, probe)).toBe(true);
-
-    // Case B relocates #eKIzJc out of #rso > #aio-uls > #aio-mjj into #rhs
-    const ekizjc = document.getElementById("eKIzJc")!;
-    const rhs = document.getElementById("rhs")!;
-    expect(rhs).not.toBeNull();
-    expect(rhs.contains(ekizjc)).toBe(true);
-
-    // Simulate Google's Enter handler on textarea.ITIRGe while #eKIzJc is still inside #rhs:
-    // Google walks up ekizjc.parentElement (#rhs -> div.col -> #rcnt -> #cnt -> #main), skipping #center_col / #rso!
-    document.body.classList.add("I4P0zd");
-    for (let el: HTMLElement | null = ekizjc; el && el !== document.body; el = el.parentElement) {
-      el.classList.add("Dylz0d");
-    }
-    ekizjc.classList.add("OEFRze");
-    ekizjc.setAttribute("data-lf-root", "");
-    window.history.pushState({}, "", "/search?q=pitch+vc&csuir=1&udm=50&aioh=3#aof=1");
-
-    // Before restore(), #center_col and #rso did NOT receive .Dylz0d because #eKIzJc was inside #rhs
-    expect(document.getElementById("center_col")!.classList.contains("Dylz0d")).toBe(false);
-    expect(document.getElementById("rso")!.classList.contains("Dylz0d")).toBe(false);
-
-    // Now adapter.restore() runs on URL/DOM invalidation
-    adapter.restore();
-
-    // #eKIzJc is back inside #aio-mjj inside #rso, #rhs is removed, AND every ancestor from #aio-mjj up to #main has .Dylz0d!
-    expect(document.getElementById("rhs")).toBeNull();
-    expect(document.getElementById("aio-mjj")!.contains(ekizjc)).toBe(true);
-    for (const id of ["aio-mjj", "aio-uls", "rso", "search", "gevUs", "center_col", "rcnt", "cnt", "main"]) {
-      expect(document.getElementById(id)!.classList.contains("Dylz0d")).toBe(true);
-    }
-    // Sibling organic result must NOT have .Dylz0d so Google's .Dylz0d > :not(.Dylz0d) rule hides it
-    expect(document.getElementById("organic-1")!.classList.contains("Dylz0d")).toBe(false);
-  });
-
-  describe("Ask anything → AI Mode handoff guard", () => {
-    const RELOCATED_LAYOUT = `
+  describe("Ask anything → AI Mode handoff", () => {
+    // Live q=pitch+vc layout: #eKIzJc nests inside #rso > .ULSxyf > .MjjYud (the rail layout, Case B).
+    const LIVE_LAYOUT = `
       <div id="main"><div id="cnt"><div id="rcnt" class="YNk70c">
-        <div class="col" role="main" style="display:contents">
+        <div class="col" id="role-main" role="main">
           <div id="center_col"><div id="search"><div id="rso">
             <div class="ULSxyf" id="aio-uls"><div class="MjjYud" id="aio-mjj">
               <div id="eKIzJc" class="SePcAf"><div class="YzCcne">
@@ -338,104 +251,112 @@ describe("Google's live AI component and transparent grid wrapper", () => {
           </div></div></div>
         </div>
       </div></div></div>`;
+    const NATIVE_CHAIN = ["aio-mjj", "aio-uls", "rso", "search", "center_col", "role-main", "rcnt", "cnt", "main"];
 
-    // What Google's jsaction handler does on submit: walk up the AI root's *current* ancestors.
-    const googleEntersAiMode = (ekizjc: HTMLElement) => {
-      document.body.classList.add("I4P0zd");
-      for (let el: HTMLElement | null = ekizjc; el && el !== document.body; el = el.parentElement) {
-        el.classList.add("Dylz0d");
-      }
-      ekizjc.classList.add("OEFRze");
-      ekizjc.setAttribute("data-lf-root", "");
+    // Google's own hiding rule for in-place AI Mode.
+    const installGoogleAiModeCss = () => {
+      const style = document.createElement("style");
+      style.textContent = ".Dylz0d:not([data-lf-root]) > :not(.Dylz0d):not([data-lf-root]) { display: none; }";
+      document.head.appendChild(style);
     };
 
-    const applyRelocated = () => {
-      document.body.innerHTML = RELOCATED_LAYOUT;
+    // What Google's handler does on submit: walk up the AI root's *current* ancestors.
+    const googleEntersAiMode = (root: HTMLElement) => {
+      document.body.classList.add("I4P0zd");
+      for (let el: HTMLElement | null = root; el && el !== document.body; el = el.parentElement) {
+        el.classList.add("Dylz0d");
+      }
+      root.classList.add("OEFRze");
+      root.setAttribute("data-lf-root", "");
+    };
+
+    const ancestorIds = (node: Element) => {
+      const ids: string[] = [];
+      for (let el = node.parentElement; el && el !== document.body; el = el.parentElement) ids.push(el.id);
+      return ids;
+    };
+
+    const applyLive = () => {
+      document.body.innerHTML = LIVE_LAYOUT;
+      installGoogleAiModeCss();
       adapter.configure({ ...EDGE_PREFERENCES, googleSearchAiOverviewSide: "right", googleSearchExtraSections: "side" });
       const probe = adapter.probe(document);
       expect(adapter.apply(document, probe)).toBe(true);
-      const ekizjc = document.getElementById("eKIzJc")!;
-      expect(document.getElementById("rhs")!.contains(ekizjc)).toBe(true);
-      return ekizjc;
+      return document.getElementById("eKIzJc")!;
     };
 
-    const expectNativeAiModeChain = (ekizjc: HTMLElement) => {
-      expect(adapter.isTransformed()).toBe(false);
-      expect(document.getElementById("rhs")).toBeNull();
-      expect(document.getElementById("aio-mjj")!.contains(ekizjc)).toBe(true);
-      for (const id of ["aio-mjj", "aio-uls", "rso", "search", "center_col", "rcnt", "cnt", "main"]) {
+    it.each(["left", "right"] as const)("shows the overview in the %s rail without ever moving Google's AI root", (side) => {
+      document.body.innerHTML = LIVE_LAYOUT;
+      const root = document.getElementById("eKIzJc")!;
+      const nativeChain = ancestorIds(root);
+      expect(nativeChain).toEqual(NATIVE_CHAIN);
+      adapter.configure({ ...EDGE_PREFERENCES, googleSearchAiOverviewSide: side, googleSearchExtraSections: "side" });
+      expect(adapter.apply(document, adapter.probe(document))).toBe(true);
+      expect(adapter.isTransformed()).toBe(true);
+      expect(ancestorIds(root)).toEqual(nativeChain);
+      expect(root.hasAttribute("data-myspace-ai-pinned")).toBe(true);
+      expect(document.querySelector("#rhs > .myspace-ai-slot")).not.toBeNull();
+      // Later amendments cannot move it either.
+      adapter.amend(document);
+      expect(ancestorIds(root)).toEqual(nativeChain);
+    });
+
+    it("keeps results and the AI root visible when Google enters AI Mode before any restore runs", () => {
+      const root = applyLive();
+      expect(getComputedStyle(root).position).toBe("absolute");
+      // Google's walk runs while the layout is fully applied (no keydown pre-restore exists).
+      googleEntersAiMode(root);
+      for (const id of NATIVE_CHAIN) {
         expect(document.getElementById(id)!.classList.contains("Dylz0d")).toBe(true);
+        expect(getComputedStyle(document.getElementById(id)!).display).not.toBe("none");
       }
-    };
+      // Google's own rule hides the rest of the SERP, as it does natively.
+      expect(getComputedStyle(document.getElementById("organic-1")!).display).toBe("none");
+      // The pin's stylesheet lets go of the root on Google's markers, with no script involved.
+      expect(getComputedStyle(root).position).not.toBe("absolute");
+    });
 
-    it("restores the native DOM before Google's Enter handler runs, so the Dylz0d walk takes the native chain", () => {
-      const ekizjc = applyRelocated();
+    it.each([
+      ["Enter in the Ask anything box", (root: HTMLElement) => {
+        const textarea = document.querySelector<HTMLTextAreaElement>("textarea.ITIRGe")!;
+        textarea.addEventListener("keydown", () => googleEntersAiMode(root));
+        textarea.focus();
+        textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+      }],
+      ["the Send button", (root: HTMLElement) => {
+        const send = document.getElementById("aim-send")!;
+        send.addEventListener("click", () => googleEntersAiMode(root));
+        send.click();
+      }],
+      ["a route the extension never sees", (root: HTMLElement) => googleEntersAiMode(root)],
+    ])("hands the page back to Google after AI Mode is entered by %s", async (_label, enter) => {
+      const root = applyLive();
       const invalidated: number[] = [];
       adapter.setInvalidationHandler(() => invalidated.push(1));
-      const textarea = document.querySelector<HTMLTextAreaElement>("textarea.ITIRGe")!;
-      let parentSeenByGoogle: Element | null = null;
-      textarea.addEventListener("keydown", (event) => {
-        if (event.key !== "Enter") return;
-        parentSeenByGoogle = ekizjc.parentElement;
-        googleEntersAiMode(ekizjc);
-      });
-
-      textarea.focus();
-      textarea.value = "what is a pitch deck?";
-      textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
-
-      expect(parentSeenByGoogle).toBe(document.getElementById("aio-mjj"));
-      expectNativeAiModeChain(ekizjc);
-      expect(textarea.value).toBe("what is a pitch deck?");
-      expect(document.activeElement).toBe(textarea);
+      enter(root);
+      await Promise.resolve();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(adapter.isTransformed()).toBe(false);
       expect(invalidated.length).toBeGreaterThan(0);
+      expect(document.getElementById("rhs")).toBeNull();
+      expect(root.hasAttribute("data-myspace-ai-pinned")).toBe(false);
+      expect(ancestorIds(root)).toEqual(NATIVE_CHAIN);
+      for (const id of NATIVE_CHAIN) {
+        expect(getComputedStyle(document.getElementById(id)!).display).not.toBe("none");
+      }
       window.history.pushState({}, "", "/search?q=pitch+vc&csuir=1&udm=50&aioh=3#aof=1");
       expect(adapter.probe(document)).toEqual({ status: "ineligible", reason: "route-mismatch" });
     });
 
-    it("restores the native DOM before Google's Send click handler runs", () => {
-      const ekizjc = applyRelocated();
-      const send = document.getElementById("aim-send")!;
-      let parentSeenByGoogle: Element | null = null;
-      send.addEventListener("click", () => {
-        parentSeenByGoogle = ekizjc.parentElement;
-        googleEntersAiMode(ekizjc);
-      });
-      send.click();
-      expect(parentSeenByGoogle).toBe(document.getElementById("aio-mjj"));
-      expectNativeAiModeChain(ekizjc);
-    });
-
-    it("ignores Shift+Enter (newline) and keeps the layout", () => {
-      applyRelocated();
+    it("keeps the layout while the user types in Ask anything", () => {
+      applyLive();
       const textarea = document.querySelector<HTMLTextAreaElement>("textarea.ITIRGe")!;
+      textarea.focus();
+      textarea.value = "what is a pitch deck?";
       textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", shiftKey: true, bubbles: true }));
+      textarea.dispatchEvent(new Event("input", { bubbles: true }));
       expect(adapter.isTransformed()).toBe(true);
-    });
-
-    it("restores as a backstop when AI Mode is entered by a route it could not intercept", async () => {
-      const ekizjc = applyRelocated();
-      googleEntersAiMode(ekizjc);
-      await Promise.resolve();
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      expect(adapter.isTransformed()).toBe(false);
-      expect(document.getElementById("rhs")).toBeNull();
-      expect(document.getElementById("aio-mjj")!.contains(ekizjc)).toBe(true);
-      // The restore propagates Dylz0d up the native chain so #center_col is not hidden.
-      for (const id of ["aio-mjj", "rso", "center_col", "rcnt", "main"]) {
-        expect(document.getElementById(id)!.classList.contains("Dylz0d")).toBe(true);
-      }
-    });
-
-    it("stops guarding once the layout is restored", () => {
-      const ekizjc = applyRelocated();
-      adapter.restore();
-      const invalidated: number[] = [];
-      adapter.setInvalidationHandler(() => invalidated.push(1));
-      const textarea = document.querySelector<HTMLTextAreaElement>("textarea.ITIRGe")!;
-      textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-      expect(invalidated).toEqual([]);
-      expect(document.getElementById("aio-mjj")!.contains(ekizjc)).toBe(true);
+      expect(document.activeElement).toBe(textarea);
     });
   });
 });

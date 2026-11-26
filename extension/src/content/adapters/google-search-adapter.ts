@@ -2,6 +2,7 @@ import type { AdapterProbeResult, AdapterSafetyStatus, SiteAdapter, UserPreferen
 import { TransactionLedger, type RestoreOutcome } from "./transaction-ledger";
 import { GoogleEdgePanel, HOVER_CLOSE_DELAY_MS } from "./google-edge-panel";
 import { AiOverviewExpander, GOOGLE_AI_ANSWER_EXPANDER } from "./google-ai-expansion";
+import { AiOverviewPin, PINNED_ATTRIBUTE } from "./google-ai-pin";
 import { findSideSections, hasRenderedContent } from "./google-sections";
 import {
   attachGoogleToolbarControl,
@@ -51,6 +52,8 @@ let nextRootIdentity = 1;
 
 const GOOGLE_WEB_RESULT = ".tF2Cxc, [data-snc]";
 const GOOGLE_AI_CONTENT = '#Odp5De, #ai-overview-block, .ai-overview-container, .hdzaWe, [data-attrid="AIOverview"], [data-component="uni-ai-generated-summary"]';
+// Google's live AI roots. Their native ancestor chain must survive every layout (see apply).
+const GOOGLE_AI_ROOTS = "#eKIzJc, #Odp5De, [data-lf-root]";
 const TWO_COLUMN_MIN_VIEWPORT = 1100;
 
 // Whitespace padding separating left content pane and right rail content from the dividing line
@@ -157,6 +160,8 @@ export class GoogleSearchAdapter implements SiteAdapter {
   private detachTimeFilterListener: (() => void) | null = null;
   private detachAuxiliaryLayout: (() => void) | null = null;
   private detachAiModeGuard: (() => void) | null = null;
+  // The AI Overview shown in the rail while it stays in its native parent (see google-ai-pin.ts).
+  private pin: AiOverviewPin | null = null;
 
   private readonly lifecycle = new SafetyLifecycle();
   private doc: Document | null = null;
@@ -328,6 +333,10 @@ export class GoogleSearchAdapter implements SiteAdapter {
 
     const base = this.captureBaseState(doc, target);
     this.lifecycle.beginApplying();
+    // Google's AI Mode handoff depends on the native ancestors of its AI root: no layout write
+    // may ever move the root or anything that contains it.
+    if (!customAnswers) this.ledger.protect(target);
+    for (const root of Array.from(doc.querySelectorAll<HTMLElement>(GOOGLE_AI_ROOTS))) this.ledger.protect(root);
     this.abortReason = "UNSAFE_MOVEMENT_BOUNDARY";
     let applied: boolean;
     try {
@@ -367,7 +376,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
     const answer = this.currentTarget;
     if (this.mode !== "ai-overview" || !answer) return;
     const generation = this.lifecycle.generation;
-    this.expander.start(this.panes?.overview ?? answer, answer, {
+    this.expander.start(this.pin?.target ?? this.panes?.overview ?? answer, answer, {
       mayAct: () =>
         this.transformed && this.lifecycle.state === "active" && generation === this.lifecycle.generation,
       onExpanded: () => this.requestVerification?.(),
@@ -385,7 +394,8 @@ export class GoogleSearchAdapter implements SiteAdapter {
     this.placeSideSections(doc);
     this.attachTimeFilter(doc);
     const railHost = this.panes?.overview ?? this.currentTarget;
-    if (railHost) this.formatFollowUpBars(railHost);
+    if (railHost) for (const root of this.overviewRoots(railHost)) this.formatFollowUpBars(root);
+    this.pin?.sync();
     this.startExpansion();
     this.requestVerification?.();
   }
@@ -584,9 +594,10 @@ export class GoogleSearchAdapter implements SiteAdapter {
         }
       }
 
-      // Relocate the AI Overview (or every custom answer block, keeping page order) to the top of #rhs
+      // Custom answer blocks move to the top of #rhs, keeping page order. The AI Overview never
+      // moves: it is pinned over a slot in #rhs once the rail is laid out (below).
       const railAnchor = rhs.firstChild;
-      for (const node of customAnswers ?? [target]) {
+      for (const node of customAnswers ?? []) {
         if (customAnswers && this.isPeopleAlsoAsk(node)) {
           continue;
         }
@@ -657,12 +668,23 @@ export class GoogleSearchAdapter implements SiteAdapter {
     // Restrict internal sub-grid widths so that Google's 20-column grid does not overflow horizontally.
     const railHost = isDirectRcntChild ? aiUnit : (doc.getElementById("rhs") ?? target);
     if (mixedUnit && centerCol && !mixedUnit.contains(centerCol)) {
-      // Keep independent native modules with results, not inside the relocated AI pane.
+      // Keep independent native modules with results, not inside the AI pane. A unit that holds
+      // the AI root keeps its native place (moving it would move the root); the grid aligns it.
       this.ledger.setStyle(mixedUnit, "width", "100%", "important");
       this.ledger.setStyle(mixedUnit, "max-width", "100%", "important");
       this.clampInternalGrids(mixedUnit);
-      const before = Boolean(mixedUnit.compareDocumentPosition(centerCol) & 4);
-      this.ledger.relocate(mixedUnit, centerCol, before ? centerCol.firstChild : null);
+      if (mixedUnit.contains(target)) {
+        // The unit holds the AI root, so it keeps its native place. Its independent modules
+        // join the results instead, in page order.
+        const anchor = centerCol.firstChild;
+        for (const child of Array.from(mixedUnit.children) as HTMLElement[]) {
+          if (child.contains(target) || child.matches("script, style, link")) continue;
+          this.ledger.relocate(child, centerCol, anchor);
+        }
+      } else {
+        const before = Boolean(mixedUnit.compareDocumentPosition(centerCol) & 4);
+        this.ledger.relocate(mixedUnit, centerCol, before ? centerCol.firstChild : null);
+      }
     }
     const overviewOnLeft = !customAnswers && this.aiOverviewSide === "left" && centerCol;
     if (overviewOnLeft) {
@@ -672,19 +694,24 @@ export class GoogleSearchAdapter implements SiteAdapter {
       this.ledger.setStyle(centerCol, "order", overviewOnLeft ? "1" : "0", "important");
       this.ledger.setStyle(railHost, "order", overviewOnLeft ? "0" : "1", "important");
     }
+    if (!customAnswers && !isDirectRcntChild && railHost !== target) {
+      this.pin = AiOverviewPin.create(this.ledger, doc, target, railHost);
+    }
     this.movePeopleAlsoAsk(doc);
-    this.clampInternalGrids(railHost);
-
-    this.formatFollowUpBars(railHost);
+    for (const root of this.overviewRoots(railHost)) {
+      this.clampInternalGrids(root);
+      this.formatFollowUpBars(root);
+    }
 
     this.mode = customAnswers ? "custom-answers" : "ai-overview";
 
     // Center the two panes and shift Google's header left only when Maximize content space is enabled.
     if (this.maximizeContentSpace && isGrid && centerCol && this.layoutParent(centerCol) === rcnt && this.layoutParent(railHost) === rcnt && win) {
       this.stopCentering();
-      const recenter = () => this.centerLayout(
-        doc, rcnt, overviewOnLeft ? railHost : centerCol, overviewOnLeft ? centerCol : railHost,
-      );
+      const recenter = () => {
+        this.centerLayout(doc, rcnt, overviewOnLeft ? railHost : centerCol, overviewOnLeft ? centerCol : railHost);
+        this.pin?.sync();
+      };
       recenter();
       win.addEventListener("resize", recenter, { passive: true });
       this.detachRecenterListener = () => win.removeEventListener("resize", recenter);
@@ -702,6 +729,8 @@ export class GoogleSearchAdapter implements SiteAdapter {
       this.sideHost = railHost;
       this.placeSideSections(doc);
     }
+    // The rail is laid out now: land the pin on its slot before the layout is verified.
+    this.pin?.sync();
     this.attachTimeFilter(doc);
     this.installResultStyles(doc);
     this.startResultModulesWatcher(doc, railHost, doc.getElementById("rso"));
@@ -709,106 +738,36 @@ export class GoogleSearchAdapter implements SiteAdapter {
   }
 
   /**
-   * Installs a capture-phase guard that fires BEFORE Google's jsaction handlers when the user
-   * submits from "Ask anything" in the AI Overview. Without it, Google's synchronous SPA
-   * transition to AI Mode walks up the relocated #eKIzJc's (wrong) ancestor chain, adding
-   * .Dylz0d to #rhs → #rcnt → #main instead of #center_col → #rso → #rcnt → #main. This makes
-   * #rhs display: none and the AI Mode UI invisible.
+   * Hands the page back to Google when it enters AI Mode in place ("Ask anything" follow-ups, the
+   * AI Mode tab, history). Google marks body with I4P0zd and the AI root with OEFRze / Dylz0d /
+   * data-lf-root; this observer restores the layout in the microtask after Google's handler,
+   * before paint.
    *
-   * The guard has two layers:
-   *   1. Capture-phase keydown/click on doc — fires synchronously before Google's bubble-phase
-   *      jsaction handler. When Enter is pressed or a submit button clicked inside the AI
-   *      Overview follow-up area, we immediately restore the layout so #eKIzJc is back in its
-   *      native home before Google's script runs.
-   *   2. MutationObserver on <body> class changes — catches transitions triggered by means we
-   *      cannot intercept (tab clicks, popstate, etc.). When body gains I4P0zd or #eKIzJc gains
-   *      OEFRze/Dylz0d, we restore immediately.
+   * Correctness does not depend on this running first, or at all: the AI root is never moved
+   * (TransactionLedger.protect), so Google's ancestor walk always follows the native chain, and the
+   * pin's stylesheet stops matching on the same markers. This only cleans up our remaining styles.
    */
   private installAiModeGuard(doc: Document): void {
     this.detachAiModeGuard?.();
     const generation = this.lifecycle.generation;
     const current = () => generation === this.lifecycle.generation && this.transformed;
-
-    // Selector for follow-up controls inside the AI Overview.
-    const FOLLOW_UP_AREA =
-      '.lACQkd, .eYq7id, .lk8i6, .follow-up-bar, [data-component="follow-up"], ' +
-      'textarea.ITIRGe, [role="textbox"], [role="combobox"]';
-
-    // Whether the event target is inside the AI Overview follow-up area that our layout relocated.
-    const isInRelocatedFollowUp = (target: EventTarget | null): boolean => {
-      if (!target || !(target instanceof HTMLElement)) return false;
-      const field = target.closest(FOLLOW_UP_AREA);
-      if (!field) return false;
-      // Must be inside our managed AI content, not in Google's main search box.
-      const aiRoot = target.closest(
-        '#eKIzJc, #Odp5De, .hdzaWe, [data-attrid="AIOverview"], [data-component="uni-ai-generated-summary"]',
-      );
-      if (!aiRoot) return false;
-      // Only trigger when the AI content is inside a container the ledger has relocated
-      // (Case B: moved into #rhs / .myspace-ai-rail). In Case A the overview stays in its
-      // native .bzXtMb wrapper and no relocation occurs — no pre-restore needed there.
-      for (let el: Element | null = aiRoot; el && el !== doc.body; el = el.parentElement) {
-        if (this.ledger.holds(el)) return true;
-      }
-      return false;
-    };
-
-    // Restores the native DOM now, keeps the user's caret in the field, and tells the runtime so
-    // it re-probes (and declines the AI Mode surface) instead of reapplying the layout.
-    const handOff = () => {
-      if (!current()) return;
-      const active = doc.activeElement as HTMLElement | null;
-      this.restore();
-      if (active && active !== doc.body && active.isConnected && doc.activeElement !== active) {
-        active.focus({ preventScroll: true });
-      }
-      this.invalidate?.();
-    };
-
-    // 1. Capture-phase keydown: fires before Google's bubble-phase jsaction handler.
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (!current() || event.key !== "Enter" || event.shiftKey || event.isComposing) return;
-      if (!isInRelocatedFollowUp(event.target)) return;
-      // Synchronously restore so Google's Dylz0d walk goes up the correct native chain.
-      handOff();
-    };
-    doc.addEventListener("keydown", onKeyDown, { capture: true });
-
-    // 2. Capture-phase click on submit-like controls in the relocated follow-up area.
-    const onClick = (event: MouseEvent) => {
-      if (!current()) return;
-      const target = event.target instanceof Element ? event.target : null;
-      const button = target?.closest('button, [role="button"]');
-      if (!button || !isInRelocatedFollowUp(button)) return;
-      handOff();
-    };
-    doc.addEventListener("click", onClick, { capture: true });
-
-    // 3. Backstop for any other route into AI Mode (tab click, history, programmatic): Google marks
-    //    body with I4P0zd and the AI root with OEFRze / Dylz0d / data-lf-root. A MutationObserver
-    //    callback runs as a microtask right after Google's synchronous handler, before paint.
     const Observer = doc.defaultView?.MutationObserver;
-    const observers: MutationObserver[] = [];
-    if (Observer) {
-      const entered = () =>
-        Boolean(doc.body?.classList.contains("I4P0zd")) ||
-        doc.querySelector("#eKIzJc.OEFRze, #eKIzJc.Dylz0d, [data-lf-root]") !== null;
-      const watch = (node: Element | null | undefined) => {
-        if (!node) return;
-        const observer = new Observer(() => {
-          if (current() && entered()) handOff();
-        });
-        observer.observe(node, { attributes: true, attributeFilter: ["class", "data-lf-root"] });
-        observers.push(observer);
-      };
-      watch(doc.body);
-      watch(doc.getElementById("eKIzJc"));
-    }
-
+    if (!Observer) return;
+    const entered = () =>
+      Boolean(doc.body?.classList.contains("I4P0zd")) ||
+      doc.querySelector("#eKIzJc.OEFRze, #eKIzJc.Dylz0d, [data-lf-root]") !== null;
+    const observer = new Observer(() => {
+      if (!current() || !entered()) return;
+      this.restore();
+      this.invalidate?.();
+    });
+    observer.observe(doc.body, {
+      attributes: true,
+      attributeFilter: ["class", "data-lf-root"],
+      subtree: true,
+    });
     this.detachAiModeGuard = () => {
-      doc.removeEventListener("keydown", onKeyDown, { capture: true });
-      doc.removeEventListener("click", onClick, { capture: true });
-      for (const observer of observers) observer.disconnect();
+      observer.disconnect();
       this.detachAiModeGuard = null;
     };
   }
@@ -830,6 +789,8 @@ export class GoogleSearchAdapter implements SiteAdapter {
 
   /** Stops all scheduled work and runs every inverse operation whose ownership is established. */
   private teardown(): RestoreOutcome {
+    this.pin?.stop();
+    this.pin = null;
     this.expander.stop();
     this.stopMonitoring?.();
     this.detachAiModeGuard?.();
@@ -1050,7 +1011,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
     const shared = {
       viewportWidth: root.clientWidth,
       results: this.panes?.results.isConnected ? toBox(this.panes.results.getBoundingClientRect()) : null,
-      overview: this.panes?.overview.isConnected ? toBox(this.panes.overview.getBoundingClientRect()) : null,
+      overview: this.overviewBox(),
       controls: toolbar.control ? [toBox(toolbar.control)] : [],
       navigation: toolbar.navigation.map(toBox),
     };
@@ -1065,6 +1026,27 @@ export class GoogleSearchAdapter implements SiteAdapter {
       clips: clipped.map((pane) => ({ scrollWidth: pane.scrollWidth, clientWidth: pane.clientWidth })),
     };
     return checkGeometry(before, after);
+  }
+
+  /**
+   * Where the overview is drawn: the rail, together with the pinned AI root when it stays in its
+   * native parent. A pin that failed to land over its slot then overlaps the results and fails
+   * the same geometry checks as a misplaced rail.
+   */
+  private overviewBox(): ReturnType<typeof toBox> | null {
+    const pane = this.panes?.overview;
+    if (!pane?.isConnected) return null;
+    const box = toBox(pane.getBoundingClientRect());
+    const pinned = this.pin?.target;
+    if (!pinned?.isConnected || pane.contains(pinned)) return box;
+    const rect = pinned.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return box;
+    return {
+      left: Math.min(box.left, rect.left),
+      top: Math.min(box.top, rect.top),
+      right: Math.max(box.right, rect.right),
+      bottom: Math.max(box.bottom, rect.bottom),
+    };
   }
 
   /**
@@ -1095,6 +1077,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
         this.invalidate?.();
         return;
       }
+      this.pin?.sync();
       const violation = this.geometryViolation(doc);
       if (violation) this.fail(violation);
     };
@@ -1384,6 +1367,12 @@ export class GoogleSearchAdapter implements SiteAdapter {
     );
   }
 
+  /** The pane that holds the overview, plus the pinned AI root when it stays in its native parent. */
+  private overviewRoots(pane: HTMLElement): HTMLElement[] {
+    const pinned = this.pin?.target;
+    return pinned && pinned.isConnected && !pane.contains(pinned) ? [pane, pinned] : [pane];
+  }
+
   private placeOverviewOnLeft(
     rcnt: HTMLElement, results: HTMLElement, overview: HTMLElement, isGrid: boolean, isFlex: boolean,
   ): void {
@@ -1611,9 +1600,11 @@ export class GoogleSearchAdapter implements SiteAdapter {
       this.relatedEdgePanel = null;
     }
     if (overview) {
-      this.clampInternalGrids(overview);
-      this.formatFollowUpBars(overview);
-      if (this.hideSourceCards) this.hideOverviewSourceCards(overview);
+      for (const root of this.overviewRoots(overview)) {
+        this.clampInternalGrids(root);
+        this.formatFollowUpBars(root);
+        if (this.hideSourceCards) this.hideOverviewSourceCards(root);
+      }
     }
     if (this.questionEdgePanel && !Array.from(this.questionModules).some((block) => doc.contains(block))) {
       this.questionEdgePanel.destroy();
@@ -1649,7 +1640,6 @@ export class GoogleSearchAdapter implements SiteAdapter {
 
   private restoreContent(): RestoreOutcome {
     const outcome = this.ledger.restore();
-    this.syncRestoredAiModeAncestors();
     // A panel that still holds native content the page can no longer take back stays usable.
     for (const panel of [this.videoEdgePanel, this.questionEdgePanel, this.relatedEdgePanel]) {
       if (panel && !outcome.retained.includes(panel.host)) panel.destroy();
@@ -1661,49 +1651,6 @@ export class GoogleSearchAdapter implements SiteAdapter {
     this.sideSections.clear();
     this.sideHost = null;
     return outcome;
-  }
-
-  /**
-   * When Google Search transitions in-place to AI Mode (&csuir=1&udm=50&aioh=3#aof=1),
-   * Google's script marks the active AI root (#eKIzJc / [data-lf-root] / .OEFRze) and walks up its
-   * current parentElement chain to #main, adding class "Dylz0d" to every ancestor. Google's CSS rule
-   * `.Dylz0d:not([data-lf-root]) > :not(.Dylz0d):not([data-lf-root]):not(.DaraOc):not(.ZnszFd) { display: none }`
-   * hides any child of a .Dylz0d element that lacks .Dylz0d. If the AI Overview was relocated into #rhs
-   * when Enter was pressed, Google walked up #rhs -> #rcnt -> #main and skipped the native #center_col / #rso
-   * ancestor chain. Once ledger.restore() returns the AI root to its native home inside #center_col / #rso,
-   * we must propagate .Dylz0d up its restored ancestor chain to #main so #center_col and #rso are not hidden.
-   */
-  private syncRestoredAiModeAncestors(): void {
-    const doc = this.doc;
-    if (!doc) return;
-    const isAiModeHandoff =
-      Boolean(doc.body?.classList.contains("I4P0zd")) ||
-      doc.querySelector("#rcnt.Dylz0d, #cnt.Dylz0d, #main.Dylz0d, .OEFRze, [data-lf-root]") !== null;
-    if (!isAiModeHandoff) return;
-
-    const roots = new Set<HTMLElement>(
-      Array.from(doc.querySelectorAll<HTMLElement>("[data-lf-root], .OEFRze, #eKIzJc.Dylz0d, #Odp5De.Dylz0d")),
-    );
-    if (
-      this.currentTarget &&
-      doc.contains(this.currentTarget) &&
-      (this.currentTarget.classList.contains("Dylz0d") ||
-        this.currentTarget.classList.contains("OEFRze") ||
-        this.currentTarget.hasAttribute("data-lf-root") ||
-        this.currentTarget.querySelector("[data-lf-root], .OEFRze, .Dylz0d") !== null)
-    ) {
-      roots.add(this.currentTarget);
-    }
-
-    for (const root of roots) {
-      for (
-        let el: HTMLElement | null = root;
-        el && el !== doc.body && el !== doc.documentElement;
-        el = el.parentElement
-      ) {
-        el.classList.add("Dylz0d");
-      }
-    }
   }
 
   private hideOverviewSourceCards(overview: HTMLElement): void {
@@ -1781,10 +1728,11 @@ export class GoogleSearchAdapter implements SiteAdapter {
         attributeFilter: ["class"],
       });
     }
-    for (const root of new Set([doc.getElementById("rcnt"), doc.getElementById("center_col"), overview, results, this.videoEdgePanel?.panel, this.questionEdgePanel?.panel, this.relatedEdgePanel?.panel])) {
+    const deep = new Set([overview, results, this.pin?.target, this.videoEdgePanel?.panel, this.questionEdgePanel?.panel, this.relatedEdgePanel?.panel]);
+    for (const root of new Set([doc.getElementById("rcnt"), doc.getElementById("center_col"), ...deep])) {
       if (root) this.resultModulesObserver.observe(root, {
-        childList: root === overview || root === results || root === this.videoEdgePanel?.panel || root === this.questionEdgePanel?.panel || root === this.relatedEdgePanel?.panel,
-        subtree: root === overview || root === results || root === this.videoEdgePanel?.panel || root === this.questionEdgePanel?.panel || root === this.relatedEdgePanel?.panel,
+        childList: deep.has(root),
+        subtree: deep.has(root),
         attributes: true,
         attributeFilter: ["style", "class", "data-lf-root"],
       });
@@ -1796,9 +1744,9 @@ export class GoogleSearchAdapter implements SiteAdapter {
     const style = doc.createElement("style");
     style.id = "myspace-google-result-styles";
     style.textContent = `
-      #center_col #rso h3 { font-size:18px!important; line-height:1.3!important; }
-      #center_col #rso :is(.VwiC3b, .IsZvec, .g p, .tF2Cxc p) { font-size:14px!important; line-height:1.5!important; }
-      #center_col #rso .VuuXrf { font-size:13px!important; }
+      #center_col #rso h3:not([${PINNED_ATTRIBUTE}] *) { font-size:18px!important; line-height:1.3!important; }
+      #center_col #rso :is(.VwiC3b, .IsZvec, .g p, .tF2Cxc p):not([${PINNED_ATTRIBUTE}] *) { font-size:14px!important; line-height:1.5!important; }
+      #center_col #rso .VuuXrf:not([${PINNED_ATTRIBUTE}] *) { font-size:13px!important; }
     `;
     this.ledger.recordCreatedElement(style);
     (doc.head ?? doc.documentElement).appendChild(style);
