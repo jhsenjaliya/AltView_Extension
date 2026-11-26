@@ -20,10 +20,6 @@ export class PlacementStrategyEngine {
     this.strategies.push(strategy);
   }
 
-  getStrategies(): readonly PlacementStrategy[] {
-    return this.strategies;
-  }
-
   evaluateStrategies(context: PlacementStrategyContext): PlacementDecision | null {
     for (const strategy of this.strategies) {
       try {

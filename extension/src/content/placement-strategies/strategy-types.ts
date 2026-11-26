@@ -1,6 +1,4 @@
 import type {
-  DominantCardSize,
-  FocalLandmark,
   PlacementDecision,
   UserPreferences,
   ViewportSnapshot,

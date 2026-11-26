@@ -1,8 +1,6 @@
 import {
   FLEX_MIN_PANEL_HEIGHT,
   FLEX_MIN_PANEL_WIDTH,
-  PANEL_PADDING_MAX_PERCENT,
-  PANEL_PADDING_MIN_PERCENT,
   PANEL_USAGE_MAX_PERCENT,
   PANEL_USAGE_MIN_PERCENT,
   PANEL_HOST_ID,
@@ -844,10 +842,6 @@ export function detectWhitespaceCandidates(
     ? extractRectanglesFromGrid(grid, config, viewportWidth, viewportHeight)
     : [];
 
-  const paddingPercent = Math.max(
-    PANEL_PADDING_MIN_PERCENT,
-    Math.min(PANEL_PADDING_MAX_PERCENT, preferences.whitespacePaddingPercent),
-  );
   const occupancyRatio =
     Math.max(
       PANEL_USAGE_MIN_PERCENT,

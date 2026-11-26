@@ -1,6 +1,5 @@
 import {
   FLEX_MIN_PANEL_HEIGHT,
-  FLEX_MIN_PANEL_WIDTH,
   MIN_CONTENT_CLEARANCE_PX,
   SAFE_VIEWPORT_MARGIN,
   SURFACE_UNIFORMITY_MIN,
@@ -169,13 +168,16 @@ export class ColumnContinuationStrategy implements PlacementStrategy {
     ];
 
     const scrollY = typeof window !== "undefined" ? window.scrollY : 0;
-    const scrollX = typeof window !== "undefined" ? window.scrollX : 0;
     const rawCards: Array<Rect & { docY: number; radius: number }> = [];
+    // Several selectors match the same card (#rhs > div, #rhs .g, ...); count each element once.
+    const seen = new Set<Element>();
 
     for (const selector of cardSelectors) {
       try {
         const elements = Array.from(doc.querySelectorAll(selector));
         for (const el of elements) {
+          if (seen.has(el)) continue;
+          seen.add(el);
           const html = el as HTMLElement;
           if (
             html.id === "myspace-assist-host" ||
@@ -204,11 +206,11 @@ export class ColumnContinuationStrategy implements PlacementStrategy {
           }
 
           const docY = Math.round(rect.top + scrollY);
-          const docX = Math.round(rect.left + scrollX);
           const radius = Number.parseFloat(computed.borderRadius) || 8;
 
           rawCards.push({
-            x: docX,
+            // Viewport x, like y: the candidate rect and overlap checks are viewport rects.
+            x: Math.round(rect.left),
             y: Math.round(rect.top),
             docY,
             width: Math.round(rect.width),

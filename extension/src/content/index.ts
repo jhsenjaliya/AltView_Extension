@@ -345,24 +345,6 @@ function fallbackModesFromPreferences(prefs: UserPreferences | null): FallbackMo
   return localModes.length > 0 ? localModes : ["none"];
 }
 
-function hashString(value: string): number {
-  let hash = 0;
-  for (let index = 0; index < value.length; index += 1) {
-    hash = (hash * 31 + value.charCodeAt(index)) >>> 0;
-  }
-  return hash;
-}
-
-function pickFallbackMode(url: string, modes: FallbackMode[]): FallbackMode {
-  if (modes.length === 0) {
-    return "none";
-  }
-  if (modes.length === 1) {
-    return modes[0];
-  }
-  return modes[hashString(url) % modes.length];
-}
-
 function isAsyncBackedContentType(contentType: ContentType): boolean {
   return (
     contentType === "weather" ||

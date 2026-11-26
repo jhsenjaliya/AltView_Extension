@@ -66,6 +66,19 @@ describe("ColumnContinuationStrategy", () => {
     expect(group?.cards.length).toBe(2);
   });
 
+  it("keeps card x in viewport coordinates when the page is scrolled sideways", () => {
+    // getBoundingClientRect already reports viewport x; scrollX must not be added to it.
+    Object.defineProperty(window, "scrollX", { configurable: true, value: 120 });
+    createMockCard(850, 120, 360, 280);
+    createMockCard(850, 420, 360, 300);
+    // The same element also matches a second selector; it must count once.
+    document.body.lastElementChild?.classList.add("feed-card");
+
+    const group = new ColumnContinuationStrategy().findDominantColumn(document);
+    expect(group?.x).toBe(850);
+    expect(group?.cards.length).toBe(2);
+  });
+
   it("places an exact matching rectangle below the cards where whitespace is available", () => {
     // 2 vertical cards on right side ending at y=700
     createMockCard(850, 100, 360, 260);
