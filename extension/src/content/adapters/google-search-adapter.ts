@@ -1160,10 +1160,11 @@ export class GoogleSearchAdapter implements SiteAdapter {
     return true;
   }
 
-  /** Attaches Google's native side panel or our auxiliary side column for non-related sections. */
+  /** Attaches our auxiliary side column for non-related sections when Google has no native side panel. */
   private attachSideHost(doc: Document): HTMLElement | null {
     if (this.sideHost?.isConnected) return this.sideHost;
-    const host = this.nativeSidePanel(doc) ?? this.createSideColumn(doc);
+    if (this.nativeSidePanel(doc)) return null;
+    const host = this.createSideColumn(doc);
     if (!host) return null;
     this.sideActive = true;
     this.sideHost = host;
@@ -1269,6 +1270,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
    * there (the overview, or Google's own side panel). Each move is a ledger relocation.
    */
   private placeSideSections(doc: Document): void {
+    if (this.mode === "custom-answers" && this.nativeSidePanel(doc)) return;
     const canLazyAttach =
       !this.sideHost?.isConnected &&
       this.sectionTarget === "side" &&
@@ -2331,6 +2333,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
   }
 
   private canUseSideColumn(doc: Document): boolean {
+    if (this.nativeSidePanel(doc)) return false;
     return this.hasSideColumnSpace(doc, SIDE_COLUMN_MIN_WIDTH_PX);
   }
 

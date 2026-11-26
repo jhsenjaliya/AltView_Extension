@@ -176,14 +176,17 @@ describe("Google side column for extra sections", () => {
     expect(document.querySelector("#rso > #late")).not.toBeNull();
   });
 
-  it("joins Google's own side panel instead of creating a column", () => {
-    document.body.innerHTML = page(result("r1") + section("videos", "Videos")).replace(
+  it("leaves left-side sections in place when Google's own right pane already has content", () => {
+    document.body.innerHTML = page(result("r1") + section("videos", "Videos") + section("products", "Popular products")).replace(
       "</div></div></div>",
       '</div></div></div><div id="rhs"><div id="profile">Taylor Swift · Singer</div></div>',
     );
-    expect(adapter.apply(document, adapter.probe(document))).toBe(true);
-    expect(ids(document.getElementById("rhs"))).toEqual(["profile", "videos"]);
+    const markup = document.body.innerHTML;
+    expect(adapter.probe(document).status).toBe("ineligible");
+    expect(ids(document.getElementById("rhs"))).toEqual(["profile"]);
+    expect(ids(document.getElementById("rso"))).toEqual(["r1", "videos", "products"]);
     expect(document.getElementById("myspace-google-side")).toBeNull();
+    expect(document.body.innerHTML).toBe(markup);
   });
 
   it("puts the column into Google's page grid beside the results and aligns both on the same grid row", () => {
@@ -448,7 +451,7 @@ describe("Google side column for extra sections", () => {
     expect(document.getElementById("myspace-google-side")).toBeNull();
   });
 
-  it("constrains native #rhs with 600px max-width and 40px left padding and moves News sections unless query asks for news", () => {
+  it("leaves News in results when native #rhs already has content, and constrains #myspace-google-side when #rhs is absent", () => {
     history.replaceState(null, "", "?q=broadcom+stock");
     const tracks = `260px ${"36px ".repeat(20)}280px`;
     Object.defineProperty(window, "innerWidth", { configurable: true, value: 1680 });
@@ -459,20 +462,25 @@ describe("Google side column for extra sections", () => {
       `</div>`;
 
     const rhs = document.getElementById("rhs")!;
+    expect(adapter.probe(document).status).toBe("ineligible");
+    expect(ids(rhs)).toEqual(["jOAHU"]);
+    expect(document.querySelector("#rso #news")).not.toBeNull();
+
+    rhs.remove();
     const probe = adapter.probe(document);
     expect(adapter.apply(document, probe)).toBe(true);
-    expect(ids(rhs)).toEqual(["jOAHU", "news"]);
-    expect(rhs.style.minWidth).toBe("0px");
-    expect(rhs.style.width).toBe("100%");
-    expect(rhs.style.maxWidth).toBe("600px");
-    expect(rhs.style.boxSizing).toBe("border-box");
-    expect(rhs.style.marginLeft).toBe("0px");
-    expect(rhs.style.paddingLeft).toBe("40px");
-    expect(rhs.style.paddingRight).toBe("24px");
+    const side = document.getElementById("myspace-google-side")!;
+    expect(ids(side)).toEqual(["news"]);
+    expect(side.style.minWidth).toBe("0px");
+    expect(side.style.width).toBe("100%");
+    expect(side.style.maxWidth).toBe("600px");
+    expect(side.style.boxSizing).toBe("border-box");
+    expect(side.style.marginLeft).toBe("0px");
+    expect(side.style.paddingLeft).toBe("40px");
+    expect(side.style.paddingRight).toBe("24px");
 
     adapter.restore();
-    expect(rhs.style.marginLeft).toBe("16px");
-    expect(rhs.style.maxWidth).toBe("");
+    expect(document.getElementById("myspace-google-side")).toBeNull();
     expect(document.querySelector("#rso #news")).not.toBeNull();
 
     history.replaceState(null, "", "?q=broadcom+stock+news");

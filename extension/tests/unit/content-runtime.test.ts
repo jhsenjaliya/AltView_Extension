@@ -706,3 +706,27 @@ describe("page lifecycle (back/forward cache)", () => {
     expect(refresh).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("ContentRuntime default-off content box guard", () => {
+  it("does not start observers, warmups, or placement on non-adapter pages when content boxes are off", async () => {
+    installChrome(vi.fn().mockResolvedValue({ ok: true }));
+    window.history.replaceState({}, "", "/article");
+    const { ContentRuntime } = await import("../../src/content/index");
+    const runtime = new ContentRuntime() as unknown as RuntimeContract & {
+      start(): Promise<void>;
+      observers: { start(): void; stop(): void };
+      scheduleWarmupReruns(): void;
+      renderHidden(reason: string): void;
+    };
+    const obsStart = vi.spyOn(runtime.observers, "start");
+    const warmup = vi.spyOn(runtime, "scheduleWarmupReruns");
+    const renderHidden = vi.spyOn(runtime, "renderHidden");
+
+    await runtime.start();
+
+    expect(obsStart).not.toHaveBeenCalled();
+    expect(warmup).not.toHaveBeenCalled();
+    expect(renderHidden).toHaveBeenCalledWith("BLOCKED_SITE");
+    runtime.destroy();
+  });
+});

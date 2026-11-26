@@ -529,6 +529,11 @@ export class ContentRuntime {
     }
 
     if (this.shouldDisable()) {
+      this.adapterRegistry.restoreActive();
+      this.stablePlacements = [];
+      this.contentCard = null;
+      this.contentRequestKey = "";
+      this.contentRequestInFlight = false;
       this.renderHidden(this.getDisableReason());
       return;
     }
@@ -572,11 +577,17 @@ export class ContentRuntime {
   }
 
   private shouldDisable(): boolean {
-    return !this.prefs?.enabled;
+    if (!this.prefs?.enabled) {
+      return true;
+    }
+    return (
+      !this.hasActiveOrMatchingAdapter() &&
+      !isContentBoxAllowed(window.location.href, this.prefs)
+    );
   }
 
   private getDisableReason(): "BLOCKED_SITE" | "PERMISSION_DISABLED" {
-    return "PERMISSION_DISABLED";
+    return !this.prefs?.enabled ? "PERMISSION_DISABLED" : "BLOCKED_SITE";
   }
 
   private async refreshPreferences(): Promise<void> {
@@ -1026,6 +1037,11 @@ export class ContentRuntime {
     }
 
     if (this.shouldDisable()) {
+      this.adapterRegistry.restoreActive();
+      this.stablePlacements = [];
+      this.contentCard = null;
+      this.contentRequestKey = "";
+      this.contentRequestInFlight = false;
       this.renderHidden(this.getDisableReason());
       return;
     }
@@ -1150,6 +1166,11 @@ export class ContentRuntime {
     }
 
     if (this.shouldDisable()) {
+      this.adapterRegistry.restoreActive();
+      this.stablePlacements = [];
+      this.contentCard = null;
+      this.contentRequestKey = "";
+      this.contentRequestInFlight = false;
       this.renderHidden(this.getDisableReason());
       return;
     }

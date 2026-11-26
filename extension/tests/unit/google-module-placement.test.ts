@@ -36,7 +36,7 @@ describe("conservative Google module placement", () => {
     },
   );
 
-  it.each(["block", "flex", "grid"])("stacks sections below Google's own side panel in a native %s right column", (display) => {
+  it.each(["block", "flex", "grid"])("does not append left-side sections to Google's own side panel in a native %s right column", (display) => {
     adapter.configure(SIDE);
     document.body.innerHTML = page(relatedModule + questions, '<div id="rhs"><article id="context">Knowledge card</article></div>');
     document.getElementById("rcnt")!.style.display = display;
@@ -44,10 +44,9 @@ describe("conservative Google module placement", () => {
     const probe = adapter.probe(document);
     expect(probe.targets?.map((node) => node.id)).toEqual(["related", "questions"]);
     expect(adapter.apply(document, probe)).toBe(true);
-    expect(Array.from(document.getElementById("rhs")!.children).map((node) => node.id)).toEqual(["context", "questions"]);
+    expect(Array.from(document.getElementById("rhs")!.children).map((node) => node.id)).toEqual(["context"]);
     expect(document.querySelector("#myspace-google-related-panel > #related")).not.toBeNull();
     expect(document.getElementById("myspace-google-side")).toBeNull();
-    expect(document.getElementById("myspace-google-paa")).toBeNull();
     adapter.restore();
     expect(document.body.innerHTML).toBe(markup);
   });
