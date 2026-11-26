@@ -264,7 +264,6 @@ export class GoogleSearchAdapter implements SiteAdapter {
       return this.decline(key, "EVALUATION_LIMIT", { status: "ineligible", reason: "destination-unsafe" });
     }
 
-    const win = doc.defaultView;
     const candidates = this.findAiOverviewContainers(doc);
     if (candidates.length && !this.hasAiTwoColumnSpace(doc)) {
       return this.decline(key, "INSUFFICIENT_LAYOUT_SPACE", { status: "ineligible", reason: "destination-unsafe" });
@@ -1222,6 +1221,9 @@ export class GoogleSearchAdapter implements SiteAdapter {
     const rcnt = doc.getElementById("rcnt");
     const win = doc.defaultView;
     if (!centerCol?.parentElement || !win) return null;
+    // A side column Google detached is being replaced: drop its resize/scroll tracking.
+    this.detachAuxiliaryLayout?.();
+    this.detachAuxiliaryLayout = null;
     const column = doc.createElement("div");
     column.id = "myspace-google-side";
     column.setAttribute("data-myspace-managed", "true");
@@ -1381,8 +1383,8 @@ export class GoogleSearchAdapter implements SiteAdapter {
     rcnt: HTMLElement, results: HTMLElement, overview: HTMLElement, isGrid: boolean, isFlex: boolean,
   ): void {
     // Grid/flex can position existing panes without detaching Google's live AI component.
-    if (!isGrid && !isFlex && overview.nextElementSibling !== results) {
-      this.ledger.relocate(overview, rcnt, results);
+    if (!isGrid && !isFlex && overview.nextElementSibling !== results && !this.ledger.relocate(overview, rcnt, results)) {
+      return; // The overview holds a protected root: keep Google's order rather than style a no-op layout.
     }
     this.ledger.setStyle(overview, "grid-column", "2 / span 12", "important");
     this.ledger.setStyle(results, "grid-column", "14 / -1", "important");
@@ -1713,6 +1715,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
 
   private startResultModulesWatcher(doc: Document, overview: HTMLElement | null, results: HTMLElement | null): void {
     this.resultModulesObserver?.disconnect();
+    this.resultModulesObserver = null;
     const refresh = () => {
       this.refreshResultModules(doc, overview, results);
       this.requestVerification?.();
@@ -1722,10 +1725,10 @@ export class GoogleSearchAdapter implements SiteAdapter {
         });
       }
     };
-    refresh();
     const Observer = doc.defaultView?.MutationObserver;
-    if (!Observer) return;
-    this.resultModulesObserver = new Observer(refresh);
+    if (Observer) this.resultModulesObserver = new Observer(refresh);
+    refresh();
+    if (!this.resultModulesObserver) return;
     const bodyRoot = doc.body ?? doc.documentElement;
     if (bodyRoot) {
       this.resultModulesObserver.observe(bodyRoot, {
@@ -1762,6 +1765,9 @@ export class GoogleSearchAdapter implements SiteAdapter {
     if (this.timeFilterHost && doc.contains(this.timeFilterHost)) {
       return;
     }
+    // Google replaced the toolbar under us: release the old control's document listeners first.
+    this.detachTimeFilterListener?.();
+    this.detachTimeFilterListener = null;
 
     const win = doc.defaultView;
     let currentTbs = "";
@@ -2387,7 +2393,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
   private moveRelatedSearches(doc: Document): void {
     if (this.sectionsPlacement === "results" || !canPlaceGoogleToolbar(doc)) return;
     for (const block of this.findRelatedSearchBlocks(doc)) {
-      if (interactionBlocksMove(doc, [block])) continue;
+      if (interactionBlocksMove(doc, [block]) || this.ledger.wouldMoveProtected(block)) continue;
       this.relatedModules.add(block);
       // Placed in the side column while the Tools row had no room: the dropdown takes it over.
       if (this.sideSections.delete(block)) this.ledger.setAttribute(block, "data-myspace-side-section", null);
@@ -2522,14 +2528,6 @@ export class GoogleSearchAdapter implements SiteAdapter {
     }
 
     return found;
-  }
-
-  private isGoogleAiAnswer(element: HTMLElement): boolean {
-    return (
-      element.id === "eKIzJc" ||
-      element.classList.contains("hdzaWe") ||
-      Boolean(element.querySelector(".hdzaWe"))
-    );
   }
 
   private isContainedOrContains(node: HTMLElement, list: HTMLElement[]): boolean {
