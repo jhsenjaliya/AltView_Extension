@@ -150,20 +150,3 @@ export function upsertDomainPreset(
 
   return [nextPreset, ...filtered].slice(0, 24);
 }
-
-export function removeDomainPreset(
-  presets: DomainPlacementPreset[],
-  hostname: string,
-  pathname: string,
-): DomainPlacementPreset[] {
-  const normalizedHost = normalizePresetHostname(hostname);
-  const normalizedPath = pathname || "/";
-
-  return presets.filter((preset) => {
-    if (preset.hostnamePattern !== normalizedHost) {
-      return true;
-    }
-
-    return (preset.pathPrefix ?? "/") !== normalizedPath;
-  });
-}

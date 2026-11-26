@@ -47,7 +47,11 @@ export const COMPACT_WIDTH = 240;
 export const COMPACT_HEIGHT = 76;
 export const FLEX_MIN_PANEL_WIDTH = 180;
 export const FLEX_MIN_PANEL_HEIGHT = 160;
-export const SECOND_PANEL_WHITESPACE_RATIO_THRESHOLD = 0.7;
+
+/** Session-storage key under which the service worker records a tab's Google layout safety state. */
+export function adapterSafetyKey(tabId: number): string {
+  return `adapterSafety:${tabId}`;
+}
 
 /** Minimum real gap (px) between a newly placed box and any page content. */
 export const MIN_CONTENT_CLEARANCE_PX = 16;

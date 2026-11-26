@@ -1,4 +1,4 @@
-import { DEFAULT_PREFERENCES } from "../shared/constants";
+import { adapterSafetyKey, DEFAULT_PREFERENCES } from "../shared/constants";
 import { SitePreferencesController } from "./site-preferences";
 import { SAFETY_REASON_TEXT, type SafetyReason } from "../content/adapters/google-search-safety";
 import {
@@ -178,6 +178,20 @@ function clampBoxCount(value: number): 1 | 2 | 3 | 4 | 5 {
   return rounded as 2 | 3 | 4;
 }
 
+function showAdapterSafetyStatus(line: HTMLElement, value: unknown): void {
+  const record = value as { state?: string; reason?: string | null } | undefined;
+  if (!record?.state) {
+    line.hidden = true;
+    line.textContent = "";
+    return;
+  }
+  const text = SAFETY_REASON_TEXT[record.reason as SafetyReason] ?? "Google's own layout was restored on this page.";
+  line.textContent = `Google layout is off for this page. ${text} Reload the page to try again.`;
+  line.hidden = false;
+}
+
+let adapterSafetyListening = false;
+
 /** Says why the Google layout is off for the current tab after a safety failure. */
 async function renderAdapterSafetyStatus(): Promise<void> {
   const line = document.getElementById("adapterSafetyStatus");
@@ -185,23 +199,20 @@ async function renderAdapterSafetyStatus(): Promise<void> {
   if (!line || tabId === null || typeof chrome === "undefined" || !chrome.storage?.session) {
     return;
   }
-  const key = `adapterSafety:${tabId}`;
-  const show = (value: unknown): void => {
-    const record = value as { state?: string; reason?: string | null } | undefined;
-    if (!record?.state) {
-      line.hidden = true;
-      line.textContent = "";
-      return;
-    }
-    const text = SAFETY_REASON_TEXT[record.reason as SafetyReason] ?? "Google's own layout was restored on this page.";
-    line.textContent = `Google layout is off for this page. ${text} Reload the page to try again.`;
-    line.hidden = false;
-  };
-  try {
-    show((await chrome.storage.session.get(key))[key]);
+  // One listener for the panel's lifetime; it follows whichever tab is active when it fires.
+  if (!adapterSafetyListening) {
+    adapterSafetyListening = true;
     chrome.storage.onChanged?.addListener((changes, areaName) => {
-      if (areaName === "session" && changes[key]) show(changes[key].newValue);
+      const current = activeTabContext.tabId;
+      const change = current === null ? undefined : changes[adapterSafetyKey(current)];
+      if (areaName === "session" && change) showAdapterSafetyStatus(line, change.newValue);
     });
+  }
+  const key = adapterSafetyKey(tabId);
+  try {
+    const value = (await chrome.storage.session.get(key))[key];
+    // The user may have switched tabs while the read was pending.
+    if (activeTabContext.tabId === tabId) showAdapterSafetyStatus(line, value);
   } catch {
     line.hidden = true;
   }
@@ -402,32 +413,14 @@ function setWhitespacePaddingPercent(nextPercent: number): void {
   renderSizePreview();
 }
 
-async function broadcastPreferencesChanged(): Promise<void> {
-  if (typeof chrome === "undefined" || !chrome.tabs?.query) {
-    return;
-  }
-  try {
-    const tabs = await chrome.tabs.query({});
-    for (const tab of tabs) {
-      if (typeof tab.id === "number") {
-        chrome.tabs.sendMessage(tab.id, {
-          type: "MYSPACE_ASSIST_PREFERENCES_CHANGED",
-        }).catch(() => undefined);
-      }
-    }
-  } catch {
-    // ignore
-  }
-}
-
 async function persistImmediate(
   partial: Partial<UserPreferences>,
   statusMessage = "Saved",
 ): Promise<void> {
   try {
     await saveUserPreferences(partial);
+    // Open tabs pick the change up through chrome.storage.onChanged.
     setStatus(statusMessage, 1600);
-    await broadcastPreferencesChanged();
   } catch {
     setStatus("Could not save settings. Please try again.", 5000);
   }

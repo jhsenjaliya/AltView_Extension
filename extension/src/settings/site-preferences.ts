@@ -40,7 +40,7 @@ export class SitePreferencesController {
       if (!this.selected) return;
       this.update({ alternateViewEnabled: (event.currentTarget as HTMLInputElement).checked });
       this.render();
-      void this.persistDomainSettings();
+      if (this.validate()) void this.persistDomainSettings();
     });
     this.boxes.addEventListener("change", () => {
       if (!this.selected) return;
@@ -55,9 +55,7 @@ export class SitePreferencesController {
       this.aiOverviewSide = nextSide;
       this.prefs = { ...this.prefs, googleSearchAiOverviewSide: this.aiOverviewSide };
       this.render(false);
-      await saveUserPreferences({ googleSearchAiOverviewSide: this.aiOverviewSide });
-      this.status(`Saved: AI Overview on ${this.aiOverviewSide}`);
-      await this.notifyGoogleTabs();
+      await this.save({ googleSearchAiOverviewSide: this.aiOverviewSide }, `Saved: AI Overview on ${this.aiOverviewSide}`);
     };
     sideContainer.addEventListener("click", (event) => {
       const button = (event.target as HTMLElement | null)?.closest<HTMLButtonElement>("[data-ai-side]");
@@ -83,10 +81,8 @@ export class SitePreferencesController {
         googleSearchMaximizeContentSpace: element<HTMLInputElement>("googleSearchMaximizeContentSpace").checked,
       };
       this.prefs = { ...this.prefs, ...updates };
-      await saveUserPreferences(updates);
-      this.status("Saved Google Search layout preferences");
       this.render(false);
-      await this.notifyGoogleTabs();
+      await this.save(updates, "Saved Google Search layout preferences");
     });
     this.scope.addEventListener("change", () => {
       if (!this.selected) return;
@@ -200,22 +196,19 @@ export class SitePreferencesController {
 
   private async persistDomainSettings(statusMessage = "Saved"): Promise<void> {
     this.prefs = { ...this.prefs, domainSettings: structuredClone(this.draft) };
-    await saveUserPreferences({ domainSettings: this.draft });
-    this.status(statusMessage);
-    await this.notifyGoogleTabs();
+    await this.save({ domainSettings: this.draft }, statusMessage);
   }
 
-  private async notifyGoogleTabs(): Promise<void> {
-    if (typeof chrome === "undefined" || !chrome.tabs?.query) return;
+  /**
+   * Writes and reports the outcome; a failed write is shown, never thrown. Open tabs pick the
+   * change up through chrome.storage.onChanged, so no per-tab message is needed.
+   */
+  private async save(updates: Partial<UserPreferences>, statusMessage: string): Promise<void> {
     try {
-      const tabs = await chrome.tabs.query({});
-      for (const tab of tabs) {
-        if (typeof tab.id === "number") {
-          chrome.tabs.sendMessage(tab.id, { type: "MYSPACE_ASSIST_PREFERENCES_CHANGED" }).catch(() => undefined);
-        }
-      }
+      await saveUserPreferences(updates);
+      this.status(statusMessage);
     } catch {
-      // Closed or inaccessible tabs do not prevent a preference from being saved.
+      this.status("Could not save settings. Please try again.");
     }
   }
 

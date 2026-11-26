@@ -1,4 +1,5 @@
 import { contentApiServer } from "./content-api-server";
+import { adapterSafetyKey } from "../shared/constants";
 import { getUserPreferences, STORAGE_KEYS } from "../shared/storage";
 import type { ContentRequestPayload } from "../shared/types";
 
@@ -76,10 +77,6 @@ chrome.tabs.onActivated.addListener((activeInfo) => {
     });
 });
 
-chrome.runtime.onStartup.addListener(() => {
-  void syncActionStateFromPreferences();
-});
-
 chrome.storage.onChanged.addListener((changes, areaName) => {
   if (areaName !== "sync" || !changes[STORAGE_KEYS.USER_PREFERENCES]) {
     return;
@@ -131,10 +128,6 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 /* Google layout safety: a tab whose layout was disabled after a failure gets a badge. */
 
 const SAFETY_BADGE_COLOR = "#b45309";
-
-export function adapterSafetyKey(tabId: number): string {
-  return `adapterSafety:${tabId}`;
-}
 
 async function showAdapterSafety(tabId: number, state: string, reason: string | null): Promise<void> {
   // State name and reason code only: nothing about the page is stored.

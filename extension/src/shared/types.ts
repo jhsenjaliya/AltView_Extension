@@ -233,29 +233,11 @@ export interface ProviderUserPreferences {
   contentSource: ContentSourceMode;
 }
 
-export interface ProviderCard {
-  id: string;
-  type: ContentType;
-  source: "remote";
-  title: string;
-  body: string;
-  sourceLabel?: string;
-  actionLabel?: string;
-  actionUrl?: string;
-  priority?: number;
-  confidence: number;
-  expiresAt?: string;
-}
-
 export interface ProviderCardRequest {
   requestId: string;
   pageContext: PageContext;
   placement: PlacementEnvelope;
   userPreferences: ProviderUserPreferences;
-}
-
-export interface ProviderCardResponse {
-  cards: ProviderCard[];
 }
 
 export interface ContentResponsePayload {
