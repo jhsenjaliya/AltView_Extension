@@ -5,8 +5,8 @@ import { SitePreferencesController } from "../../src/settings/site-preferences";
 import { DEFAULT_PREFERENCES } from "../../src/shared/constants";
 
 describe("Google layout configuration", () => {
-  it.each(["config.html", "options.html"])("retains the side choice across site changes in %s", async (surface) => {
-    const html = readFileSync(resolve(process.cwd(), surface), "utf8");
+  it("retains the side choice across site changes", async () => {
+    const html = readFileSync(resolve(process.cwd(), "config.html"), "utf8");
     document.body.innerHTML = new DOMParser().parseFromString(html, "text/html").body.innerHTML;
     const controller = new SitePreferencesController(() => {});
     controller.load(DEFAULT_PREFERENCES, "google.com");
@@ -107,8 +107,8 @@ describe("Google layout configuration", () => {
 });
 
 describe("Google module placement controls", () => {
-  it.each(["config.html", "options.html"])("persists supported module choices and density in %s", async (surface) => {
-    const html = readFileSync(resolve(process.cwd(), surface), "utf8");
+  it("persists supported module choices and density", async () => {
+    const html = readFileSync(resolve(process.cwd(), "config.html"), "utf8");
     document.body.innerHTML = new DOMParser().parseFromString(html, "text/html").body.innerHTML;
     const controller = new SitePreferencesController(() => {});
     controller.load(DEFAULT_PREFERENCES, "google.com");

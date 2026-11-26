@@ -8,7 +8,10 @@ const __dirname = path.dirname(__filename);
 const root = path.resolve(__dirname, "..");
 const dist = path.join(root, "dist");
 
-const STATIC_FILES = ["manifest.json", "options.html", "config.html", "assets"];
+const STATIC_FILES = ["manifest.json", "config.html", "assets"];
+// Only the icon set the manifest references ships; store screenshots and alternative
+// icon sets stay in the repo for the listing and design work.
+const SHIPPED_ASSETS = ["assets/icons/altview"];
 
 async function buildAll() {
   // Chrome loads the unpacked extension straight from dist/, so the folder is updated in
@@ -32,16 +35,20 @@ async function buildAll() {
     },
     format: "iife",
     target: ["chrome120"],
+    minify: true,
     sourcemap: true,
     metafile: true,
     legalComments: "none",
     logLevel: "info",
   });
 
-  await cp(path.join(root, "manifest.json"), path.join(dist, "manifest.json"));
-  await cp(path.join(root, "options.html"), path.join(dist, "options.html"));
-  await cp(path.join(root, "config.html"), path.join(dist, "config.html"));
-  await cp(path.join(root, "assets"), path.join(dist, "assets"), { recursive: true });
+  for (const file of ["manifest.json", "config.html"]) {
+    await cp(path.join(root, file), path.join(dist, file));
+  }
+  await rm(path.join(dist, "assets"), { recursive: true, force: true });
+  for (const asset of SHIPPED_ASSETS) {
+    await cp(path.join(root, asset), path.join(dist, asset), { recursive: true });
+  }
 
   const produced = new Set([
     ...STATIC_FILES,
