@@ -88,6 +88,12 @@ for (const side of ["left", "right"] as const) {
     await expect(page.locator("#rhs #native-related")).toHaveCount(0);
     const toolbar = page.locator("#myspace-google-search-options");
     await expect(toolbar).toBeVisible();
+    // The layout must hold without help: with the AI on the left it used to re-plan on every
+    // monitor pass and revert to Google's own layout within a second unless the pointer was
+    // over the toolbar. Wait past that point before hovering anything.
+    await page.waitForTimeout(1500);
+    await expect(page.locator("html")).toHaveAttribute("data-myspace-adapter-state", "transformed");
+    await expect(toolbar).toBeVisible();
     expect(await toolbar.locator(":scope > div").evaluateAll((nodes) => nodes.map((node) => node.id))).toEqual([
       "myspace-google-paa", "myspace-google-videos", "myspace-google-related", "myspace-google-time-filter",
     ]);

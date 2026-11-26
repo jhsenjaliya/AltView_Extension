@@ -170,6 +170,8 @@ export class GoogleSearchAdapter implements SiteAdapter {
   private invalidate: (() => void) | null = null;
   // The two side-by-side panes of the applied layout, when it has them.
   private panes: { results: HTMLElement; overview: HTMLElement } | null = null;
+  /** The overview pane while it is placed left of the results; the results then fill the right column. */
+  private leftOverviewPane: HTMLElement | null = null;
   private baseState: BaseState | null = null;
   private abortReason: SafetyReason = "UNSAFE_MOVEMENT_BOUNDARY";
   private stopMonitoring: (() => void) | null = null;
@@ -687,9 +689,9 @@ export class GoogleSearchAdapter implements SiteAdapter {
       }
     }
     const overviewOnLeft = !customAnswers && this.aiOverviewSide === "left" && centerCol;
-    if (overviewOnLeft) {
-      this.placeOverviewOnLeft(rcnt, centerCol, railHost, isGrid, isFlex);
-    }
+    this.leftOverviewPane = overviewOnLeft && this.placeOverviewOnLeft(rcnt, centerCol, railHost, isGrid, isFlex)
+      ? railHost
+      : null;
     if (isFlex && centerCol) {
       this.ledger.setStyle(centerCol, "order", overviewOnLeft ? "1" : "0", "important");
       this.ledger.setStyle(railHost, "order", overviewOnLeft ? "0" : "1", "important");
@@ -809,6 +811,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
     this.currentTarget = null;
     this.mode = null;
     this.panes = null;
+    this.leftOverviewPane = null;
     this.sideActive = false;
     this.sectionTarget = null;
     this.baseState = null;
@@ -1383,10 +1386,10 @@ export class GoogleSearchAdapter implements SiteAdapter {
 
   private placeOverviewOnLeft(
     rcnt: HTMLElement, results: HTMLElement, overview: HTMLElement, isGrid: boolean, isFlex: boolean,
-  ): void {
+  ): boolean {
     // Grid/flex can position existing panes without detaching Google's live AI component.
     if (!isGrid && !isFlex && overview.nextElementSibling !== results && !this.ledger.relocate(overview, rcnt, results)) {
-      return; // The overview holds a protected root: keep Google's order rather than style a no-op layout.
+      return false; // The overview holds a protected root: keep Google's order rather than style a no-op layout.
     }
     this.ledger.setStyle(overview, "grid-column", "2 / span 12", "important");
     this.ledger.setStyle(results, "grid-column", "14 / -1", "important");
@@ -1416,6 +1419,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
         this.ledger.setStyle(results, "max-width", `${652 + extraWidth}px`, "important");
       }
     }
+    return true;
   }
 
   private layoutParent(element: HTMLElement): HTMLElement | null {
@@ -2354,8 +2358,11 @@ export class GoogleSearchAdapter implements SiteAdapter {
       const area = columnTracks.reduce((sum, track) => sum + track, 0) + gap * (columnTracks.length - 1);
       return area >= minWidthPx;
     }
-    // 652px results + 36px gutter + column + 24px outer margin.
-    const results = centerCol ?? doc.getElementById("rso");
+    // 652px results + 36px gutter + column + 24px outer margin. Measure beside the pane on the
+    // left: once the overview is placed on the left, the results sit in the right column and the
+    // space beside them is not the space the layout needs (the monitor would re-plan forever).
+    const leftPane = this.transformed ? this.leftOverviewPane : null;
+    const results = (leftPane?.isConnected ? leftPane : null) ?? centerCol ?? doc.getElementById("rso");
     const right = results?.getBoundingClientRect().right ?? 0;
     return !(width > 0 && right > 0 && width - right - 36 - 24 < minWidthPx);
   }
