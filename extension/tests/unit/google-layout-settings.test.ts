@@ -32,14 +32,17 @@ describe("Google layout configuration", () => {
     expect(leftBtn.disabled).toBe(true);
     expect(rightBtn.disabled).toBe(true);
 
-    // Add site UI is removed; switching away from google.com to the empty selection and back retains the side choice.
-    expect(document.getElementById("addSiteButton")).toBeNull();
+    // Add site UI and beta content sections are hidden in the DOM so they can be restored later.
+    expect((document.getElementById("addSiteButton") as HTMLButtonElement).hidden).toBe(true);
+    expect((document.getElementById("addSiteField") as HTMLElement).hidden).toBe(true);
     expect(document.getElementById("siteContentBoxesRow")!.hidden).toBe(true);
+    expect(document.getElementById("placementEngineSection")!.hidden).toBe(true);
     expect(document.getElementById("myContentSourcesSection")!.hidden).toBe(true);
-    const selector = document.getElementById("siteDomain") as HTMLSelectElement;
-    selector.value = "";
-    selector.dispatchEvent(new Event("change"));
+    const input = document.getElementById("newSiteDomain") as HTMLInputElement;
+    input.value = "youtube.com";
+    document.getElementById("confirmAddSite")!.click();
     expect(document.getElementById("googleSearchLayout")!.hidden).toBe(true);
+    const selector = document.getElementById("siteDomain") as HTMLSelectElement;
     selector.value = "google.com";
     selector.dispatchEvent(new Event("change"));
     expect(document.getElementById("googleSearchLayout")!.hidden).toBe(false);
@@ -70,9 +73,11 @@ describe("Google layout configuration", () => {
     const selector = document.getElementById("siteDomain") as HTMLSelectElement;
     expect(selector.value).toBe("");
     expect(Array.from(selector.options).map((o) => o.value)).not.toContain("unlisted.example.com");
-    expect(document.getElementById("addSiteButton")).toBeNull();
+    expect((document.getElementById("addSiteButton") as HTMLButtonElement).hidden).toBe(true);
     expect(document.getElementById("siteContentBoxesRow")!.hidden).toBe(true);
     expect(document.getElementById("siteContentBoxesRow")!.dataset.featureStage).toBe("beta");
+    expect(document.getElementById("placementEngineSection")!.hidden).toBe(true);
+    expect(document.getElementById("placementEngineSection")!.dataset.featureStage).toBe("beta");
     expect(document.getElementById("myContentSourcesSection")!.hidden).toBe(true);
     expect(document.getElementById("myContentSourcesSection")!.dataset.featureStage).toBe("beta");
     expect((document.getElementById("siteAlternateViewEnabled") as HTMLInputElement).disabled).toBe(true);
@@ -87,8 +92,14 @@ describe("Google layout configuration", () => {
     expect((document.getElementById("siteContentBoxesEnabled") as HTMLInputElement).checked).toBe(false);
     expect(document.getElementById("placementEngineSection")!.hidden).toBe(true);
 
+    // While #siteContentBoxesRow is hidden in beta, Placement Engine remains hidden even if toggled programmatically.
     const showContent = document.getElementById("siteContentBoxesEnabled") as HTMLInputElement;
     showContent.checked = true;
+    showContent.dispatchEvent(new Event("change"));
+    expect(document.getElementById("placementEngineSection")!.hidden).toBe(true);
+
+    // Once #siteContentBoxesRow is unhidden, enabling Show my content reveals Placement Engine.
+    document.getElementById("siteContentBoxesRow")!.hidden = false;
     showContent.dispatchEvent(new Event("change"));
     expect(document.getElementById("placementEngineSection")!.hidden).toBe(false);
     expect(visibilitySpy).toHaveBeenLastCalledWith(true);

@@ -25,9 +25,12 @@ test("opens config.html as an extension page without layout overflow or removed 
     await extensionPage.goto(`chrome-extension://${extensionId}/config.html`);
     await expect(extensionPage.locator("#enabled")).toBeAttached();
     await expect(extensionPage.locator("#siteDomain")).toBeVisible();
-    await expect(extensionPage.locator("#addSiteButton")).toHaveCount(0);
+    await expect(extensionPage.locator("#addSiteButton")).toBeHidden();
+    await expect(extensionPage.locator("#addSiteField")).toBeHidden();
     await expect(extensionPage.locator("#siteContentBoxesRow")).toBeHidden();
     await expect(extensionPage.locator("#siteContentBoxesRow")).toHaveAttribute("data-feature-stage", "beta");
+    await expect(extensionPage.locator("#placementEngineSection")).toBeHidden();
+    await expect(extensionPage.locator("#placementEngineSection")).toHaveAttribute("data-feature-stage", "beta");
     await expect(extensionPage.locator("#myContentSourcesSection")).toBeHidden();
     await expect(extensionPage.locator("#myContentSourcesSection")).toHaveAttribute("data-feature-stage", "beta");
     await expect(extensionPage.locator("#saveButton")).toHaveCount(0);

@@ -346,10 +346,13 @@ export class SitePreferencesController {
       element<HTMLDivElement>("siteRuleError").textContent = "";
     }
     if (!supported) alternate.checked = false;
-    element<HTMLDetailsElement>("sitePageRules").hidden = !this.boxes.checked;
+    const contentBoxesRow = document.getElementById("siteContentBoxesRow");
+    const contentBoxesVisible = !contentBoxesRow || !contentBoxesRow.hidden;
+    const showContentControls = contentBoxesVisible && this.boxes.checked;
+    element<HTMLDetailsElement>("sitePageRules").hidden = !showContentControls;
     element<HTMLDivElement>("siteUrlPatternField").hidden = this.scope.value !== "matching";
     this.patterns.setCustomValidity(this.patternError() ?? "");
-    if (placementSection) placementSection.hidden = !this.boxes.checked;
-    this.onContentBoxesVisibilityChange?.(this.boxes.checked);
+    if (placementSection) placementSection.hidden = !showContentControls;
+    this.onContentBoxesVisibilityChange?.(showContentControls);
   }
 }

@@ -654,6 +654,11 @@
                 <option value=""></option>
                 <option value="google.com">google.com</option>
               </select>
+              <button class="ghost-btn" id="addSiteButton" type="button" disabled hidden>+ Add</button>
+            </div>
+            <div class="site-add" id="addSiteField" hidden>
+              <input class="control" id="newSiteDomain" type="text" aria-label="New site domain" placeholder="example.com" autocomplete="off" spellcheck="false" />
+              <button class="ghost-btn" id="confirmAddSite" type="button">Add site</button>
             </div>
             <div class="site-preference-row">
               <label for="siteAlternateViewEnabled">
@@ -720,8 +725,8 @@
             </details>
           </section>
 
-          <section class="section" id="placementEngineSection" hidden>
-            <h2 class="section-title">Placement Engine</h2>
+          <section class="section" id="placementEngineSection" data-feature-stage="beta" hidden>
+            <h2 class="section-title">Placement Engine <span class="beta-badge">Beta</span></h2>
             <p class="section-note">
               Drag the green corner to model the whitespace candidate. Drag the blue corner to set how much of that chosen whitespace the panel should occupy.
             </p>

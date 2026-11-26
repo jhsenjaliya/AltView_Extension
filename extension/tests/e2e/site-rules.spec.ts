@@ -82,8 +82,10 @@ for (const surface of ["config.html", "options.html"]) {
       } });
     });
     await settings.reload();
-    await expect(settings.locator("#addSiteButton")).toHaveCount(0);
+    await expect(settings.locator("#addSiteButton")).toBeHidden();
+    await expect(settings.locator("#addSiteField")).toBeHidden();
     await expect(settings.locator("#siteContentBoxesRow")).toBeHidden();
+    await expect(settings.locator("#placementEngineSection")).toBeHidden();
     await expect(settings.locator("#myContentSourcesSection")).toBeHidden();
     const section = settings.getByRole("region", { name: "Site preferences" });
     await expect(section.getByRole("switch")).toHaveCount(1);
@@ -233,15 +235,18 @@ test("auto-selects google.com when active and toggles Google live without reload
   await expect(page.locator("#rhs #ai-overview-block")).toBeVisible();
 });
 
-test("leaves selector empty on an unlisted site and disallows adding arbitrary sites from the UI", async ({ page, context, extensionId }) => {
+test("leaves selector empty on an unlisted site and hides add-site and beta content controls by default", async ({ page, context, extensionId }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(`${FIXTURE_ROOT}/right-rail.html`);
 
   const settings = await context.newPage();
   await settings.goto(`chrome-extension://${extensionId}/config.html`);
   await expect(settings.locator("#siteDomain")).toHaveValue("");
-  await expect(settings.locator("#addSiteButton")).toHaveCount(0);
+  await expect(settings.locator("#addSiteButton")).toBeHidden();
+  await expect(settings.locator("#addSiteField")).toBeHidden();
   await expect(settings.locator("#siteContentBoxesRow")).toBeHidden();
+  await expect(settings.locator("#placementEngineSection")).toBeHidden();
+  await expect(settings.locator("#myContentSourcesSection")).toBeHidden();
   await expect(settings.locator("#siteContentBoxesEnabled")).not.toBeChecked();
   await expect(page.locator("#myspace-assist-host")).toHaveCount(0);
 });
