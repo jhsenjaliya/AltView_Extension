@@ -15,7 +15,8 @@ export const test = base.extend<{
   context: async ({}, use) => {
     const context = await chromium.launchPersistentContext("", {
       channel: "chromium",
-      headless: true,
+      // MYVIEW_HEADED=1 shows the browser, e.g. for opt-in live Google runs.
+      headless: process.env.MYVIEW_HEADED !== "1",
       args: [
         `--disable-extensions-except=${path.resolve(EXTENSION_PATH)}`,
         `--load-extension=${path.resolve(EXTENSION_PATH)}`,

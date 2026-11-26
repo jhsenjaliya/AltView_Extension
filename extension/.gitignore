@@ -3,6 +3,7 @@ dist/
 coverage/
 test-results/
 playwright-report/
+playwright-live-report/
 content.js
 content.js.map
 background.js

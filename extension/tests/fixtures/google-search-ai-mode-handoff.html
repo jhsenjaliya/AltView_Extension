@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en"><head><meta charset="UTF-8"><title>pitch vc - Google Search (AI Mode handoff)</title>
+<style>
+  body { margin:0; background:white; color:#202124; font:16px Arial,sans-serif; }
+  .YNk70c { display:grid; grid-template-columns:278px repeat(12,36px) minmax(0,1fr); }
+  #visible-navigation { margin:24px 0 24px 278px; display:flex; gap:24px; align-items:center; height:48px; }
+  .SLPe5b { grid-column:2 / -1; }
+  #center_col { grid-column:2 / span 12; }
+  .Kevs9 { width:1100px; }
+  .lACQkd { padding:16px 0; } textarea { box-sizing:border-box; width:100%; }
+  .g { padding:20px 0; }
+  /* Google's AI Mode rules, verbatim from the live page. */
+  .Dylz0d:not([data-lf-root]) > :not(.Dylz0d):not([data-lf-root]):not(.DaraOc):not(.ZnszFd) { display:none; }
+  .OEFRze .y4VEUd { position:fixed; bottom:0; left:0; width:100%; z-index:10; background:white; }
+</style></head><body id="gsr" class="srp">
+<div id="top_nav" hidden><div id="hdtb"></div></div>
+<div id="main" class="main"><div id="cnt">
+<div id="visible-navigation"><a href="/search?q=pitch+vc">All</a><a href="/search?q=pitch+vc&udm=50">AI Mode</a><div role="button" tabindex="0" id="hdtb-tls">Tools</div></div>
+<div id="rcnt" class="YNk70c"><div role="main" style="display:contents" id="role-main">
+  <!--LAYOUT-->
+</div></div>
+</div></div>
+<template id="ai-overview"><div id="eKIzJc" class="SePcAf"><div class="YzCcne"><div class="hdzaWe">
+  <div class="h7Tj7e"><div id="native-answer" jscontroller="WOnCB">
+    <h2>AI Overview</h2><p>Pitch VC is how founders present a startup to venture capital investors to raise funding.</p>
+    <p>A strong pitch explains the problem, product, market size, traction, business model and team.</p>
+  </div></div>
+  <div class="eYq7id lk8i6"><div class="lACQkd"><div class="WzWwpc"><div class="y4VEUd">
+    <textarea class="ITIRGe" aria-label="Ask anything"></textarea>
+    <button type="button" id="aio-send" aria-label="Send">Send</button>
+  </div></div></div></div>
+</div></div></div></template>
+<template id="organic">
+  <div class="MjjYud" id="organic-1"><div class="g"><div class="tF2Cxc"><h3><a href="https://pitch.com/">Pitch | Presentation software</a></h3><p>Native web result one.</p></div></div></div>
+  <div class="MjjYud" id="organic-2"><div class="g"><div class="tF2Cxc"><h3><a href="https://www.ycombinator.com/library">How to pitch your startup</a></h3><p>Native web result two.</p></div></div></div>
+</template>
+<script>
+  // ?layout=live (default): AI Overview is a sibling of #center_col, as on google.com today.
+  // ?layout=nested: AI Overview sits inside #rso, so the extension relocates it into a right rail.
+  (() => {
+    const nested = new URLSearchParams(location.search).get("layout") === "nested";
+    const ai = document.getElementById("ai-overview").innerHTML;
+    const organic = document.getElementById("organic").innerHTML;
+    const live = `
+      <div class="SLPe5b M8OgIe" jsname="Ya7sxe" id="aio-slot"><div><div><div id="Odp5De"><div class="Kevs9"><div jscontroller="qTdDb" id="aio-native-parent">${ai}</div></div></div></div></div></div>
+      <div id="center_col" class="s6JM6d"><div id="search"><div id="rso">${organic}</div></div></div>`;
+    const nestedLayout = `
+      <div id="center_col" class="s6JM6d"><div id="search"><div id="rso">
+        <div class="ULSxyf" id="aio-uls"><div class="MjjYud" id="aio-native-parent">${ai}</div></div>${organic}
+      </div></div></div>`;
+    document.getElementById("role-main").innerHTML = nested ? nestedLayout : live;
+  })();
+</script>
+<script src="/tests/fixtures/google-ai-mode-sim.js"></script>
+</body></html>
