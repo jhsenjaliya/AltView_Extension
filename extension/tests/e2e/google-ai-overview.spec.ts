@@ -158,10 +158,15 @@ test("defaults AI to the right and switches sides from configuration without rew
   for (const width of [1100, 1920, 1440]) {
     await page.setViewportSize({ width, height: 900 });
     await expect(ai).toBeVisible();
-    const aiBox = (await ai.boundingBox())!;
-    const resultsBox = (await results.boundingBox())!;
-    expect(resultsBox.x + resultsBox.width).toBeLessThanOrEqual(aiBox.x);
-    expect(aiBox.x + aiBox.width).toBeLessThanOrEqual(width);
+    // The adapter re-lays out asynchronously after a resize; measure once it has settled.
+    // A layout that never satisfies both bounds still fails when the poll times out.
+    await expect.poll(async () => {
+      const aiBox = await ai.boundingBox();
+      const resultsBox = await results.boundingBox();
+      return Boolean(aiBox && resultsBox &&
+        resultsBox.x + resultsBox.width <= aiBox.x &&
+        aiBox.x + aiBox.width <= width);
+    }, { message: `AI Overview sits right of the results within ${width}px` }).toBe(true);
   }
   await page.screenshot({ path: path.resolve(process.cwd(), "test-results/google-ai-right.png"), fullPage: true });
   await leftToggle.click();
