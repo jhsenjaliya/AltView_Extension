@@ -17,7 +17,7 @@ export interface SiteViewConfiguration {
 const GOOGLE_SITE_VIEW: SiteViewConfiguration = {
   domain: "google.com",
   alternateView: {
-    description: "Show AI Overview and search results side by side, with People also ask in a popover.",
+    description: "Show the AI Overview beside the search results, with extra sections in a side column.",
     tags: ["AI Overview"],
     adapterIds: [GOOGLE_ADAPTER],
   },
