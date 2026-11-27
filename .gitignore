@@ -5,3 +5,37 @@ _bmad/custom/config.user.toml
 
 # graft's local graph cache — regenerable, not committed (run `graft build`).
 /graft/
+
+# OS and IDE files
+.DS_Store
+.idea/
+.vscode/
+
+# Build, test and scratch output
+__pycache__/
+*.pyc
+/test-results/
+/generated_images/
+/package/
+
+# Personal agent state: credentials, sessions, logs. Only shared prompts and skills are tracked.
+.codex/*
+!.codex/prompts/
+!.codex/skills/
+.claude/settings.local.json
+
+# Generated per machine by `gortex init`; regenerate locally instead of committing.
+.gortex/
+*.gortex-cache
+/AGENTS.md
+/CLAUDE.md
+/GEMINI.md
+/CONVENTIONS.md
+/.rules
+/.windsurfrules
+/.aiderignore
+/opencode.json
+/.github/copilot-instructions.md
+/.github/skills/
+/.claude/skills/
+/.agents/skills/gortex-*/

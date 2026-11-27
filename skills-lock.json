@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "skills": {
+    "agentation": {
+      "source": "benjitaylor/agentation",
+      "sourceType": "github",
+      "skillPath": "skills/agentation/SKILL.md",
+      "computedHash": "52812c1707e9cc8ca68d9dba1dda4e307bfb57b2b3ab0ded89602972808cc699"
+    },
+    "agentation-self-driving": {
+      "source": "benjitaylor/agentation",
+      "sourceType": "github",
+      "skillPath": "skills/agentation-self-driving/SKILL.md",
+      "computedHash": "fb543949073da56a1185f50d110f92499d92fe2b8b6b6df1f7d3589c119523c3"
+    }
+  }
+}

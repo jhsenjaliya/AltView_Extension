@@ -1,0 +1,26 @@
+{
+  "permissions": {
+    "allow": [
+      "mcp__agentation__agentation_list_sessions",
+      "mcp__agentation__agentation_get_session",
+      "mcp__agentation__agentation_get_pending",
+      "mcp__agentation__agentation_get_all_pending",
+      "mcp__agentation__agentation_acknowledge",
+      "mcp__agentation__agentation_resolve",
+      "mcp__agentation__agentation_dismiss",
+      "mcp__agentation__agentation_reply",
+      "mcp__agentation__agentation_watch_annotations",
+      "mcp__gortex__analyze",
+      "mcp__gortex__capabilities",
+      "mcp__gortex__change",
+      "mcp__gortex__explore",
+      "mcp__gortex__read",
+      "mcp__gortex__recall",
+      "mcp__gortex__relations",
+      "mcp__gortex__response",
+      "mcp__gortex__search",
+      "mcp__gortex__trace",
+      "mcp__gortex__workspace"
+    ]
+  }
+}
