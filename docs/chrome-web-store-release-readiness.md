@@ -61,8 +61,8 @@ Verification on the release commit:
 | Clean `pnpm install --frozen-lockfile` (Node 22.22.2, pnpm 12.5.1) | Passed |
 | `pnpm run typecheck` | Passed |
 | `pnpm test` (unit + integration) | 549 tests passed |
-| `pnpm run test:e2e` (test build) | See the release commit's CI run; passed locally |
-| Production ZIP | Built by `pnpm run package`; contents and digest recorded at upload |
+| `pnpm run test:e2e` (test build) | 83 tests passed locally |
+| Production ZIP | 12 files; manifest has no local hosts or `tabs`; no network URLs in the bundle. Record the digest of the ZIP you upload. |
 | Live Google, store dashboard, public website | Not verified yet |
 
 ## Official references
