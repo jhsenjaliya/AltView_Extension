@@ -9,13 +9,13 @@ the publisher. Current release status: [docs/chrome-web-store-release-readiness.
 
 **Name:** AltView
 
-**Summary** (from `extension/manifest.json`, 125/132 characters):
-Shows Google Search AI Overviews beside the results, so the answer, links and extra sections fit on one screen. Configurable.
+**Summary** (from `extension/manifest.json`, 107/132 characters):
+Customize Google Search in Chrome. Put AI Overview beside results and choose where related sections appear.
 
 **Description:**
 
 ```text
-AltView puts Google Search's AI Overview beside the regular results instead of above them. The AI answer and the top links share one screen, so you can compare them without scrolling past a long summary.
+Customize the Google Search layout in your own browser. On supported results pages, AltView uses space beside the regular links for Google's AI Overview, so you can scan both together. Choose which side the overview goes on, where related sections appear, and how much space the layout uses.
 
 What it does
 • Moves the AI Overview into its own column — on the right by default, or on the left if you prefer.
@@ -44,7 +44,7 @@ AltView runs entirely in your browser. It makes no network requests of its own, 
 
 **Graphics:** see [Graphics and assets](#graphics-and-assets).
 
-**Official URL / Homepage URL:** https://altview.github.io
+**Official URL / Homepage URL:** https://jhsenjaliya.github.io/altview.github.io/
 
 **Support URL:** https://altview.github.io/support
 

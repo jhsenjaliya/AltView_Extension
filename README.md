@@ -1,13 +1,18 @@
 # AltView
 
-> Google Search AI Overviews beside your results, so the answer and the links fit on one screen.
+> Choose a view that works for you.
 
-AltView is a Chrome extension (Manifest V3) that rearranges Google Search result pages. When a
-page has an AI Overview, AltView places it in a column beside the regular results instead of
-above them, and gathers extra sections (videos, products, People also ask, related searches) into
-the side column. You see the AI answer and the top results together without scrolling.
+AltView is a Chrome extension (Manifest V3) that lets you adjust supported website layouts in
+your browser. A website’s default layout has to work for many people. Your own layout can help
+you get to the information and controls you use every day. See the
+[product principles](docs/product-principles.md) for how AltView chooses what to support.
 
-Website: <https://altview.github.io> · Privacy policy: <https://altview.github.io/privacy>
+Google Search is the first supported site. On supported result pages with an AI Overview,
+AltView uses the space beside the result list to put the overview and links side by side. You
+can choose the overview’s side, adjust where extra sections such as People also ask appear,
+and switch back to Google’s layout.
+
+Website: <https://jhsenjaliya.github.io/altview.github.io/> · Privacy policy: <https://altview.github.io/privacy>
 
 ---
 

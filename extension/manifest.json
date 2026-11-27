@@ -2,9 +2,9 @@
   "manifest_version": 3,
   "name": "AltView",
   "version": "0.1.0",
-  "description": "Shows Google Search AI Overviews beside the results, so the answer, links and extra sections fit on one screen. Configurable.",
+  "description": "Customize Google Search in Chrome. Put AI Overview beside results and choose where related sections appear.",
   "author": "AltView Team",
-  "homepage_url": "https://altview.github.io",
+  "homepage_url": "https://jhsenjaliya.github.io/altview.github.io/",
   "minimum_chrome_version": "120",
   "icons": {
     "16": "assets/icons/altview/16.png",

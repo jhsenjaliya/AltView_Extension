@@ -2,6 +2,18 @@
 
 This document defines the product scope and UX principles governing AltView and its Configuration Center.
 
+## The user can choose a different view
+
+A website team sets a default layout for many kinds of visits. A first-time visitor needs to understand what the site offers. An occasional visitor needs to find a familiar action again. Someone who relies on the site for daily work may need the same information and controls within reach on every visit. A layout that serves the broad audience can still add friction to a repeat workflow.
+
+Even when a layout change makes sense for a particular workflow, there may be little reason for a website team to make it the default for everyone. AltView gives users a say in how a supported page is laid out in their own browser, with controls to adjust the view or return to the site's layout.
+
+Start with a specific recurring task. Use the space the screen actually offers, keep related information within view, and preserve the site's content and familiar controls. Apply changes only to layouts AltView can recognize and restore. These principles guide which sites and layout options AltView should support.
+
+### First application — Google Search
+
+On a wide laptop or desktop display, a long AI Overview can push regular links below the fold while space beside the result column goes unused. Google also offers [AI Mode](https://support.google.com/websearch/answer/16011537) as a separate search experience. The alternate view keeps the AI Overview and regular links side by side on supported pages in the **All** results tab, so users can scan both during the same search. Placement and density controls let users choose how to use that space.
+
 ## Core Product Scope
 
 AltView delivers two distinct, independently controlled capabilities:
