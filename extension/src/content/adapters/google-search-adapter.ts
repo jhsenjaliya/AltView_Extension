@@ -1,4 +1,6 @@
 import type { AdapterProbeResult, AdapterSafetyStatus, SiteAdapter, UserPreferences } from "../../shared/types";
+
+declare const __ALTVIEW_TEST_BUILD__: boolean;
 import { TransactionLedger, type RestoreOutcome } from "./transaction-ledger";
 import { GoogleEdgePanel, HOVER_CLOSE_DELAY_MS } from "./google-edge-panel";
 import { AiOverviewExpander, GOOGLE_AI_ANSWER_EXPANDER } from "./google-ai-expansion";
@@ -244,8 +246,9 @@ export class GoogleSearchAdapter implements SiteAdapter {
       url.pathname.startsWith("/search/") ||
       url.pathname === "/";
 
-    // Allow test fixture server routes
+    // Test builds also recognise the local fixture server; the shipped build compiles this out.
     const isFixture =
+      __ALTVIEW_TEST_BUILD__ &&
       (host === "127.0.0.1" || host === "localhost") &&
       url.pathname.includes("google-search");
 

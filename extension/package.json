@@ -1,12 +1,15 @@
 {
   "name": "altview",
   "version": "0.1.0",
-  "description": "Smart web companion turning unused webpage whitespace into an assistive workspace with productivity widgets and restructured AI search views.",
-  "homepage": "https://github.com/jhsenjaliya/XSpace",
+  "description": "Shows Google Search AI Overviews beside the results, so the answer, links and extra sections fit on one screen.",
+  "homepage": "https://altview.github.io",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/jhsenjaliya/AltView_Extension.git"
+  },
   "keywords": [
     "chrome-extension",
-    "productivity",
-    "whitespace-assistant",
+    "google-search",
     "search-restructuring",
     "ai-overview",
     "manifest-v3"
@@ -22,8 +25,9 @@
     "test:unit": "vitest run tests/unit",
     "test:integration": "vitest run tests/integration",
     "test:contract": "vitest run tests/contract",
-    "test:e2e": "pnpm run build && playwright test tests/e2e",
-    "test:acceptance": "MYSPACE_ACCEPTANCE=1 pnpm run build && playwright test tests/acceptance"
+    "test:e2e": "ALTVIEW_TEST_BUILD=1 pnpm run build && playwright test tests/e2e",
+    "test:acceptance": "MYSPACE_ACCEPTANCE=1 pnpm run build && playwright test tests/acceptance",
+    "test:live": "pnpm run build && playwright test -c playwright.live.config.ts"
   },
   "packageManager": "pnpm@12.5.1",
   "devDependencies": {

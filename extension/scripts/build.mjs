@@ -1,5 +1,5 @@
 import { build } from "esbuild";
-import { cp, mkdir, readdir, rm } from "node:fs/promises";
+import { cp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -12,6 +12,23 @@ const STATIC_FILES = ["manifest.json", "config.html", "assets"];
 // Only the icon set the manifest references ships; store screenshots and alternative
 // icon sets stay in the repo for the listing and design work.
 const SHIPPED_ASSETS = ["assets/icons/altview"];
+
+// The shipped manifest only matches Google Search domains. Test builds also match the
+// local fixture server, and only they recognise its Google-shaped fixture pages.
+const ACCEPTANCE_BUILD = process.env.MYSPACE_ACCEPTANCE === "1";
+const TEST_BUILD = ACCEPTANCE_BUILD || process.env.ALTVIEW_TEST_BUILD === "1";
+const TEST_HOST_PATTERNS = ["http://127.0.0.1/*", "http://localhost/*"];
+
+async function writeManifest() {
+  const manifest = JSON.parse(await readFile(path.join(root, "manifest.json"), "utf8"));
+  if (TEST_BUILD) {
+    manifest.host_permissions = [...manifest.host_permissions, ...TEST_HOST_PATTERNS];
+    for (const script of manifest.content_scripts) {
+      script.matches = [...script.matches, ...TEST_HOST_PATTERNS];
+    }
+  }
+  await writeFile(path.join(dist, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
+}
 
 async function buildAll() {
   // Chrome loads the unpacked extension straight from dist/, so the folder is updated in
@@ -29,9 +46,8 @@ async function buildAll() {
     bundle: true,
     define: {
       __SITE_VIEW_CATALOG_URL__: JSON.stringify(process.env.ALTVIEW_SITE_CATALOG_URL ?? ""),
-      __MYSPACE_ACCEPTANCE__: JSON.stringify(
-        process.env.MYSPACE_ACCEPTANCE === "1",
-      ),
+      __MYSPACE_ACCEPTANCE__: JSON.stringify(ACCEPTANCE_BUILD),
+      __ALTVIEW_TEST_BUILD__: JSON.stringify(TEST_BUILD),
     },
     format: "iife",
     target: ["chrome120"],
@@ -42,9 +58,8 @@ async function buildAll() {
     logLevel: "info",
   });
 
-  for (const file of ["manifest.json", "config.html"]) {
-    await cp(path.join(root, file), path.join(dist, file));
-  }
+  await writeManifest();
+  await cp(path.join(root, "config.html"), path.join(dist, "config.html"));
   await rm(path.join(dist, "assets"), { recursive: true, force: true });
   for (const asset of SHIPPED_ASSETS) {
     await cp(path.join(root, asset), path.join(dist, asset), { recursive: true });

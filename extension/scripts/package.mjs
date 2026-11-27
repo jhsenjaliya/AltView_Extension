@@ -16,6 +16,18 @@ const zipPath = path.join(root, zipName);
 
 console.log(`Packaging AltView v${version} for Chrome Web Store...`);
 
+// Refuse to package a test or acceptance build: those add local fixture hosts to the
+// manifest and compile in test-only behaviour.
+const distManifest = readFileSync(path.join(dist, "manifest.json"), "utf8");
+if (
+  JSON.stringify(JSON.parse(distManifest)) !== JSON.stringify(manifest) ||
+  process.env.ALTVIEW_TEST_BUILD === "1" ||
+  process.env.MYSPACE_ACCEPTANCE === "1"
+) {
+  console.error("dist/ holds a test build. Run `pnpm run package` without test flags.");
+  process.exit(1);
+}
+
 if (existsSync(zipPath)) {
   rmSync(zipPath);
 }
