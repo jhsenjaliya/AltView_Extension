@@ -2,14 +2,29 @@ import { describe, expect, it } from "vitest";
 import { isContentBoxAllowed, validateUrlPatterns } from "../../src/shared/domain-rules";
 import { DEFAULT_PREFERENCES } from "../../src/shared/constants";
 
+// These tests exercise my content boxes, which are off by default behind a master switch.
+const MY_CONTENT_ON = { ...DEFAULT_PREFERENCES, myContentEnabled: true };
+
 describe("Content Box rules", () => {
   it("requires explicit allow rules, including on fresh installs", () => {
     expect(isContentBoxAllowed("https://example.com/", DEFAULT_PREFERENCES)).toBe(false);
   });
 
+  it("keeps my content off by default, even where a site or URL rule grants it", () => {
+    expect(DEFAULT_PREFERENCES.myContentEnabled).toBe(false);
+    const granted = {
+      ...DEFAULT_PREFERENCES,
+      allowedDomains: ["example.com"],
+      allowedUrlPatterns: [".*"],
+      domainSettings: { "example.com": { contentBoxesEnabled: true } },
+    };
+    expect(isContentBoxAllowed("https://example.com/", granted)).toBe(false);
+    expect(isContentBoxAllowed("https://example.com/", { ...granted, myContentEnabled: true })).toBe(true);
+  });
+
   it("blocks exact and subdomain matches", () => {
     const prefs = {
-      ...DEFAULT_PREFERENCES,
+      ...MY_CONTENT_ON,
       blockedDomains: ["example.com"],
       allowedUrlPatterns: [".*"],
     };
@@ -21,7 +36,7 @@ describe("Content Box rules", () => {
 
   it("enforces allowlist mode when allowedDomains are configured", () => {
     const prefs = {
-      ...DEFAULT_PREFERENCES,
+      ...MY_CONTENT_ON,
       allowedDomains: [" WWW.Allowed.COM "],
     };
 
@@ -34,7 +49,7 @@ describe("Content Box rules", () => {
 
   it("gives blocklist matches precedence over allowlist matches", () => {
     const prefs = {
-      ...DEFAULT_PREFERENCES,
+      ...MY_CONTENT_ON,
       blockedDomains: ["example.com"],
       allowedDomains: ["example.com", "allowed.com"],
     };
@@ -46,7 +61,7 @@ describe("Content Box rules", () => {
 
   it("allows case-sensitive full URL regex matches independently of domain allows", () => {
     const prefs = {
-      ...DEFAULT_PREFERENCES,
+      ...MY_CONTENT_ON,
       allowedDomains: ["other.test"],
       allowedUrlPatterns: ["^https://docs[.]example[.]com/Guide[?]mode=read$"],
     };
@@ -57,7 +72,7 @@ describe("Content Box rules", () => {
   });
 
   it("ignores invalid and blank stored regex rules and rejects non-web URLs", () => {
-    const prefs = { ...DEFAULT_PREFERENCES, allowedUrlPatterns: ["[", "", " "] };
+    const prefs = { ...MY_CONTENT_ON, allowedUrlPatterns: ["[", "", " "] };
     expect(isContentBoxAllowed("https://example.com/", prefs)).toBe(false);
     for (const url of ["invalid", "file:///tmp/example", "chrome://settings", "javascript:void(0)"]) {
       expect(isContentBoxAllowed(url, { ...prefs, allowedUrlPatterns: [".*"] })).toBe(false);
@@ -66,7 +81,7 @@ describe("Content Box rules", () => {
 
   it("keeps Content Boxes independent of Site Views and respects the master switch", () => {
     const prefs = {
-      ...DEFAULT_PREFERENCES,
+      ...MY_CONTENT_ON,
       allowedDomains: ["example.com"],
       siteRestructuringEnabled: false,
       siteViewsExcludedDomains: ["example.com"],

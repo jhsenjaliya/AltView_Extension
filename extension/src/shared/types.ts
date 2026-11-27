@@ -308,6 +308,12 @@ export interface UserPreferences {
   siteViewsExcludedDomains: string[];
   disabledSiteAdapters: string[];
   heroCompanionPlacementEnabled: boolean;
+  /**
+   * Master switch for my content boxes: whitespace detection and box placement run only when it
+   * is on, and per-site content settings apply only then. Off by default while the feature is
+   * beta and its settings are hidden.
+   */
+  myContentEnabled: boolean;
 }
 
 export type AdapterDecisionReason =

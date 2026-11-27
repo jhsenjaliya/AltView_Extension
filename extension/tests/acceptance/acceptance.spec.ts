@@ -25,7 +25,7 @@ async function setPreferences(
   const extensionPage = await context.newPage();
   await extensionPage.goto(`chrome-extension://${extensionId}/config.html`);
   await extensionPage.evaluate(async (value) => {
-    await chrome.storage.sync.set({ myspace_user_preferences: value });
+    await chrome.storage.sync.set({ myspace_user_preferences: { myContentEnabled: true, ...value } });
   }, preferences);
   await extensionPage.close();
 }
@@ -301,7 +301,7 @@ test("meets repository-controlled success thresholds", async ({ page, context, e
 
   await extensionPage.evaluate(async () => {
     await chrome.storage.sync.set({
-      myspace_user_preferences: {
+      myspace_user_preferences: { myContentEnabled: true,
         enabled: true,
         allowedDomains: ["127.0.0.1"],
         preferDomainPlacementPresets: true,

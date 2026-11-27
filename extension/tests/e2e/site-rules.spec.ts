@@ -15,7 +15,7 @@ test("Content Boxes default to hidden and URL rules react to same-page navigatio
 
   await settings.evaluate(async () => {
     await chrome.storage.sync.set({
-      myspace_user_preferences: { allowedUrlPatterns: ["[?]boxes=allowed$"] },
+      myspace_user_preferences: { myContentEnabled: true, allowedUrlPatterns: ["[?]boxes=allowed$"] },
     });
   });
   await expect(panel).toBeVisible();
@@ -27,7 +27,7 @@ test("Content Boxes default to hidden and URL rules react to same-page navigatio
   // A matching block beats a matching URL rule, without a reload.
   await settings.evaluate(async () => {
     await chrome.storage.sync.set({
-      myspace_user_preferences: {
+      myspace_user_preferences: { myContentEnabled: true,
         allowedUrlPatterns: ["[?]boxes=allowed$"],
         blockedDomains: ["127.0.0.1"],
       },
@@ -36,13 +36,37 @@ test("Content Boxes default to hidden and URL rules react to same-page navigatio
   await expect(panel).not.toBeVisible();
 });
 
+test("keeps Content Boxes off while my content is off, even with grants saved before it was hidden", async ({ page, context, extensionId }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const settings = await context.newPage();
+  await settings.goto(`chrome-extension://${extensionId}/config.html`);
+  await settings.evaluate(async () => {
+    await chrome.storage.sync.set({
+      myspace_user_preferences: {
+        allowedDomains: ["127.0.0.1"], allowedUrlPatterns: [".*"],
+        domainSettings: { "127.0.0.1": { contentBoxesEnabled: true } },
+      },
+    });
+  });
+  const panel = page.locator("#myspace-assist-host");
+  await page.goto(`${FIXTURE_ROOT}/right-rail.html`);
+  await page.waitForTimeout(600);
+  await expect(panel).not.toBeVisible();
+
+  await settings.evaluate(async () => {
+    const current = (await chrome.storage.sync.get("myspace_user_preferences")).myspace_user_preferences as object;
+    await chrome.storage.sync.set({ myspace_user_preferences: { ...current, myContentEnabled: true } });
+  });
+  await expect(panel).toBeVisible();
+});
+
 test("Site Views ignore Content Box rules and restore immediately when excluded", async ({ page, context, extensionId }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const settings = await context.newPage();
   await settings.goto(`chrome-extension://${extensionId}/config.html`);
   await settings.evaluate(async () => {
     await chrome.storage.sync.set({
-      myspace_user_preferences: { blockedDomains: ["127.0.0.1"], allowedDomains: [] },
+      myspace_user_preferences: { myContentEnabled: true, blockedDomains: ["127.0.0.1"], allowedDomains: [] },
     });
   });
   await page.goto(`${FIXTURE_ROOT}/google-search-with-ai-overview.html`);
@@ -51,7 +75,7 @@ test("Site Views ignore Content Box rules and restore immediately when excluded"
 
   await settings.evaluate(async () => {
     await chrome.storage.sync.set({
-      myspace_user_preferences: {
+      myspace_user_preferences: { myContentEnabled: true,
         allowedDomains: ["127.0.0.1"],
         siteViewsExcludedDomains: ["127.0.0.1"],
       },
@@ -63,7 +87,7 @@ test("Site Views ignore Content Box rules and restore immediately when excluded"
 
   await settings.evaluate(async () => {
     await chrome.storage.sync.set({
-      myspace_user_preferences: { allowedDomains: [], siteViewsExcludedDomains: [] },
+      myspace_user_preferences: { myContentEnabled: true, allowedDomains: [], siteViewsExcludedDomains: [] },
     });
   });
   await expect(page.locator("#ai-overview-block[data-myspace-ai-pinned]")).toBeVisible();
@@ -74,7 +98,7 @@ test(`config.html auto-saves independent per-domain switches, URL limits and exi
   await settings.setViewportSize({ width: 400, height: 720 });
   await settings.goto(`chrome-extension://${extensionId}/config.html`);
   await settings.evaluate(async () => {
-    await chrome.storage.sync.set({ myspace_user_preferences: {
+    await chrome.storage.sync.set({ myspace_user_preferences: { myContentEnabled: true,
       domainSettings: { "youtube.com": {} },
       contentSource: "hybrid", enabledContentTypes: ["calendar", "remote"],
       remoteEndpoint: "https://provider.example/cards", providerRecommendationsEnabled: false,
@@ -167,7 +191,7 @@ test("preserves legacy URL grants and exclusions when saving an unrelated settin
   const settings = await context.newPage();
   await settings.goto(`chrome-extension://${extensionId}/config.html`);
   await settings.evaluate(async () => {
-    await chrome.storage.sync.set({ myspace_user_preferences: {
+    await chrome.storage.sync.set({ myspace_user_preferences: { myContentEnabled: true,
       siteRestructuringEnabled: false, allowedUrlPatterns: ["/guides/"],
       blockedDomains: ["private.example.com"], siteViewsExcludedDomains: ["google.com"],
     } });

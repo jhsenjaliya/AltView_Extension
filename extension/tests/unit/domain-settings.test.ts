@@ -4,6 +4,9 @@ import type { UserPreferences } from "../../src/shared/types";
 import { isContentBoxAllowed } from "../../src/shared/domain-rules";
 import { getDomainPreferences, isAlternateSiteViewEnabled, normalizeSiteDomain } from "../../src/shared/domain-settings";
 
+// These tests exercise my content boxes, which are off by default behind a master switch.
+const MY_CONTENT_ON = { ...DEFAULT_PREFERENCES, myContentEnabled: true };
+
 describe("per-domain preferences", () => {
   it("normalizes domains without accepting URLs or unsafe keys", () => {
     expect(normalizeSiteDomain(" WWW.Google.COM. ")).toBe("google.com");
@@ -14,7 +17,7 @@ describe("per-domain preferences", () => {
   });
 
   it("changes one permission without changing the other", () => {
-    const prefs = { ...DEFAULT_PREFERENCES, allowedDomains: ["example.com"], domainSettings: {
+    const prefs = { ...MY_CONTENT_ON, allowedDomains: ["example.com"], domainSettings: {
       "example.com": { alternateViewEnabled: false },
     } };
     expect(isContentBoxAllowed("https://example.com/", prefs)).toBe(true);
@@ -23,7 +26,7 @@ describe("per-domain preferences", () => {
   });
 
   it("supports specific overrides without resetting legacy disabled views elsewhere", () => {
-    const prefs = { ...DEFAULT_PREFERENCES, siteRestructuringEnabled: false, domainSettings: {
+    const prefs = { ...MY_CONTENT_ON, siteRestructuringEnabled: false, domainSettings: {
       "google.com": { alternateViewEnabled: true },
       "docs.google.com": { alternateViewEnabled: false },
     } };
@@ -33,7 +36,7 @@ describe("per-domain preferences", () => {
   });
 
   it("keeps more-specific legacy blocks below a broad new allow", () => {
-    const prefs: UserPreferences = { ...DEFAULT_PREFERENCES, blockedDomains: ["private.example.com"], domainSettings: {
+    const prefs: UserPreferences = { ...MY_CONTENT_ON, blockedDomains: ["private.example.com"], domainSettings: {
       "example.com": { contentBoxesEnabled: true },
     } };
     expect(isContentBoxAllowed("https://example.com/", prefs)).toBe(true);
@@ -43,7 +46,7 @@ describe("per-domain preferences", () => {
   });
 
   it("honors scoped URL limits and per-domain denies over old global regex grants", () => {
-    const prefs = { ...DEFAULT_PREFERENCES, allowedUrlPatterns: [".*"], domainSettings: {
+    const prefs = { ...MY_CONTENT_ON, allowedUrlPatterns: [".*"], domainSettings: {
       "example.com": { contentBoxesEnabled: true, contentBoxUrlPatterns: ["/guides/"] },
       "private.example.com": { contentBoxesEnabled: false },
     } };
@@ -54,7 +57,7 @@ describe("per-domain preferences", () => {
   });
 
   it("presents legacy regex grants as restricted, without expanding permissions", () => {
-    const prefs = { ...DEFAULT_PREFERENCES, allowedUrlPatterns: ["/guides/"] };
+    const prefs = { ...MY_CONTENT_ON, allowedUrlPatterns: ["/guides/"] };
     expect(getDomainPreferences("example.com", prefs)).toMatchObject({
       contentBoxesEnabled: true, contentBoxUrlPatterns: ["/guides/"],
     });

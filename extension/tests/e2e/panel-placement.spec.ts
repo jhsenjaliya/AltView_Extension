@@ -8,7 +8,7 @@ test.beforeEach(async ({ context, extensionId }) => {
   await settings.goto(`chrome-extension://${extensionId}/config.html`);
   await settings.evaluate(async () => {
     await chrome.storage.sync.set({
-      myspace_user_preferences: { allowedDomains: ["127.0.0.1"] },
+      myspace_user_preferences: { myContentEnabled: true, allowedDomains: ["127.0.0.1"] },
     });
   });
   await settings.close();

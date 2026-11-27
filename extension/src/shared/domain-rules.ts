@@ -17,7 +17,7 @@ export function validateUrlPatterns(patterns: string[]): string | null {
 }
 
 export function isContentBoxAllowed(url: string, prefs: UserPreferences): boolean {
-  if (!prefs.enabled) {
+  if (!prefs.enabled || !prefs.myContentEnabled) {
     return false;
   }
 

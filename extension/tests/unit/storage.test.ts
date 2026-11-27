@@ -85,6 +85,13 @@ describe("preference storage migration", () => {
     expect((await getUserPreferences()).googleSearchAiOverviewSide).toBe("left");
   });
 
+  it("reads my content as off when it was never saved, and keeps an explicit choice", async () => {
+    installStorage({ domainSettings: { "example.com": { contentBoxesEnabled: true } }, preferencesVersion: 2 });
+    expect((await getUserPreferences()).myContentEnabled).toBe(false);
+    await saveUserPreferences({ myContentEnabled: true });
+    expect((await getUserPreferences()).myContentEnabled).toBe(true);
+  });
+
   it("applies quick successive saves in order without losing either", async () => {
     installStorage({});
     await Promise.all([

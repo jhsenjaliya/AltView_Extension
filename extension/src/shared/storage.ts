@@ -479,6 +479,10 @@ function sanitizePreferences(input: StoredUserPreferences): UserPreferences {
       typeof input.heroCompanionPlacementEnabled === "boolean"
         ? input.heroCompanionPlacementEnabled
         : DEFAULT_PREFERENCES.heroCompanionPlacementEnabled,
+    myContentEnabled:
+      typeof input.myContentEnabled === "boolean"
+        ? input.myContentEnabled
+        : DEFAULT_PREFERENCES.myContentEnabled,
   };
 }
 

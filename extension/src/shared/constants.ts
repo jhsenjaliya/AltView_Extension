@@ -114,5 +114,6 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   siteViewsExcludedDomains: [],
   disabledSiteAdapters: [],
   heroCompanionPlacementEnabled: true,
+  myContentEnabled: false,
 };
 

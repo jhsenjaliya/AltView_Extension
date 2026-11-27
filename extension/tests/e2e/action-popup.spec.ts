@@ -100,7 +100,7 @@ test("restores a persisted exact-page size override", async ({ page, context, ex
   await extensionPage.goto(`chrome-extension://${extensionId}/config.html`);
   await extensionPage.evaluate(async () => {
     await chrome.storage.sync.set({
-      myspace_user_preferences: {
+      myspace_user_preferences: { myContentEnabled: true,
         enabled: true,
         allowedDomains: ["127.0.0.1"],
         preferDomainPlacementPresets: true,

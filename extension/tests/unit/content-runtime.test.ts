@@ -4,6 +4,9 @@ import { DEFAULT_PREFERENCES } from "../../src/shared/constants";
 import type { AssistContentCard, PanelPlacement, UserPreferences } from "../../src/shared/types";
 import type { SiteAdapterRegistry } from "../../src/content/adapters/registry";
 
+// These tests exercise my content boxes, which are off by default behind a master switch.
+const MY_CONTENT_ON = { ...DEFAULT_PREFERENCES, myContentEnabled: true };
+
 interface RuntimeContract {
   runCycle(): void;
   contentCard: AssistContentCard | null;
@@ -71,7 +74,7 @@ describe("ContentRuntime Site View safety flow", () => {
     installChrome(sendMessage);
     const { ContentRuntime } = await import("../../src/content/index");
     const runtime = new ContentRuntime() as unknown as RuntimeContract;
-    runtime.prefs = { ...DEFAULT_PREFERENCES };
+    runtime.prefs = { ...MY_CONTENT_ON };
     runtime.started = true;
     return runtime;
   };
@@ -189,7 +192,7 @@ describe("ContentRuntime request ordering", () => {
       apply: () => false, restore: vi.fn(), isTransformed: () => false,
     };
     vi.spyOn(runtime.adapterRegistry, "findMatchingAdapter").mockReturnValue(adapter);
-    runtime.prefs = { ...DEFAULT_PREFERENCES, googleSearchAiOverviewSide: "right" };
+    runtime.prefs = { ...MY_CONTENT_ON, googleSearchAiOverviewSide: "right" };
     runtime.started = true;
     runtime.runCycle();
     expect(configure).toHaveBeenCalledWith(runtime.prefs);
@@ -211,7 +214,7 @@ describe("ContentRuntime request ordering", () => {
       isTransformed: () => false,
     };
     vi.spyOn(runtime.adapterRegistry, "findMatchingAdapter").mockReturnValue(adapter);
-    runtime.prefs = { ...DEFAULT_PREFERENCES };
+    runtime.prefs = { ...MY_CONTENT_ON };
     runtime.started = true;
     runtime.runCycle();
     runtime.prefs = { ...runtime.prefs, siteViewsExcludedDomains: ["localhost"] };
@@ -226,7 +229,7 @@ describe("ContentRuntime request ordering", () => {
     const { ContentRuntime } = await import("../../src/content/index");
     const runtime = new ContentRuntime() as unknown as RuntimeContract;
     runtime.prefs = {
-      ...DEFAULT_PREFERENCES,
+      ...MY_CONTENT_ON,
       enabledContentTypes: ["remote"],
       contentSource: "remote",
       remoteEndpoint: "https://provider.example/cards",
@@ -271,7 +274,7 @@ describe("ContentRuntime request ordering", () => {
     const { ContentRuntime } = await import("../../src/content/index");
     const runtime = new ContentRuntime() as unknown as RuntimeContract;
     runtime.prefs = {
-      ...DEFAULT_PREFERENCES,
+      ...MY_CONTENT_ON,
       allowedDomains: ["localhost"],
       enabledContentTypes: ["remote"],
       contentSource: "remote",
@@ -299,7 +302,7 @@ describe("ContentRuntime request ordering", () => {
     const { ContentRuntime } = await import("../../src/content/index");
     const runtime = new ContentRuntime() as unknown as RuntimeContract;
     runtime.prefs = {
-      ...DEFAULT_PREFERENCES,
+      ...MY_CONTENT_ON,
       allowedDomains: ["localhost"],
       enabledContentTypes: ["remote"],
       contentSource: "remote",
@@ -342,7 +345,7 @@ describe("ContentRuntime multi-section placement lifecycle", () => {
     const { ContentRuntime } = await import("../../src/content/index");
     const runtime = new ContentRuntime() as unknown as RuntimeContract;
     runtime.prefs = {
-      ...DEFAULT_PREFERENCES,
+      ...MY_CONTENT_ON,
       allowedDomains: ["localhost"],
       maxAssistBoxes: 1,
       preferDomainPlacementPresets: true,
@@ -390,7 +393,7 @@ describe("ContentRuntime multi-section placement lifecycle", () => {
     const { ContentRuntime } = await import("../../src/content/index");
     const runtime = new ContentRuntime() as unknown as RuntimeContract;
     runtime.prefs = {
-      ...DEFAULT_PREFERENCES,
+      ...MY_CONTENT_ON,
       allowedDomains: ["localhost"],
       maxAssistBoxes: 3,
       preferDomainPlacementPresets: true,
@@ -464,7 +467,7 @@ describe("ContentRuntime multi-section placement lifecycle", () => {
         next: PanelPlacement[],
       ): PanelPlacement[];
     };
-    runtime.prefs = DEFAULT_PREFERENCES;
+    runtime.prefs = MY_CONTENT_ON;
     const held: PanelPlacement = {
       id: "primary",
       mode: "panel",
@@ -524,7 +527,7 @@ describe("ContentRuntime multi-section placement lifecycle", () => {
         next: PanelPlacement[],
       ): PanelPlacement[];
     };
-    runtime.prefs = DEFAULT_PREFERENCES;
+    runtime.prefs = MY_CONTENT_ON;
     const initial: PanelPlacement = {
       id: "primary",
       mode: "panel",
@@ -584,7 +587,7 @@ describe("ContentRuntime multi-section placement lifecycle", () => {
         next: PanelPlacement[],
       ): PanelPlacement[];
     };
-    runtime.prefs = DEFAULT_PREFERENCES;
+    runtime.prefs = MY_CONTENT_ON;
     const original = { id: "primary", mode: "panel" as const, panelX: 1000, panelY: 100, panelWidth: 320, panelHeight: 400 };
     runtime.stablePlacements = [{ ...original }];
 
@@ -628,7 +631,7 @@ describe("ContentRuntime multi-section placement lifecycle", () => {
     const runtime = new ContentRuntime() as unknown as RuntimeContract & {
       handleManualMove(panelId: string, panelX: number, panelY: number): void;
     };
-    runtime.prefs = { ...DEFAULT_PREFERENCES, domainPlacementPresets: [] };
+    runtime.prefs = { ...MY_CONTENT_ON, domainPlacementPresets: [] };
     runtime.stablePlacements = [
       {
         id: "primary",
@@ -752,6 +755,7 @@ describe("ContentRuntime URL rules across same-document navigation", () => {
 
     runtime.prefs = {
       ...runtime.prefs,
+      myContentEnabled: true,
       domainSettings: { [window.location.hostname]: { contentBoxesEnabled: true, contentBoxUrlPatterns: ["/allowed$"] } },
     };
     window.history.pushState({}, "", "/allowed");
@@ -787,7 +791,7 @@ describe("ContentRuntime settings latency", () => {
 
     listeners().at(-1)!({
       myspace_user_preferences: {
-        newValue: { enabled: true, preferencesVersion: 2, domainSettings: { [host]: { contentBoxesEnabled: true } } },
+        newValue: { enabled: true, myContentEnabled: true, preferencesVersion: 2, domainSettings: { [host]: { contentBoxesEnabled: true } } },
       },
     }, "sync");
 

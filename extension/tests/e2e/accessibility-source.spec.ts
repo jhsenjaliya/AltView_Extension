@@ -22,7 +22,7 @@ async function setSyncPreferences(
   const extensionPage = await context.newPage();
   await extensionPage.goto(`chrome-extension://${extensionId}/config.html`);
   await extensionPage.evaluate(async (value) => {
-    await chrome.storage.sync.set({ myspace_user_preferences: { allowedDomains: ["127.0.0.1"], ...value } });
+    await chrome.storage.sync.set({ myspace_user_preferences: { myContentEnabled: true, allowedDomains: ["127.0.0.1"], ...value } });
   }, preferences);
   await extensionPage.close();
 }
@@ -132,7 +132,7 @@ test("cleans a failed injected host and logs only the first cycle failure", asyn
       value: {
         sync: {
           get: (_key: string, callback: (value: Record<string, unknown>) => void) => callback({
-            myspace_user_preferences: {
+            myspace_user_preferences: { myContentEnabled: true,
               allowedDomains: ["127.0.0.1"],
               domainPlacementPresets: [preset],
             },
