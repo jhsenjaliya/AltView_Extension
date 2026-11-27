@@ -1,72 +1,106 @@
 # AltView
 
-> Intelligent whitespace utilization and search layout optimizer for Google Chrome.
+> Google Search AI Overviews beside your results, so the answer and the links fit on one screen.
 
-AltView transforms unused webpage gutters and margins into an adaptive productivity workspace. It intelligently detects safe whitespace on widescreen displays and embeds helpful widgets without shifting or obstructing webpage content—plus automatically reorganizes Google Search to place AI summaries neatly into the side rail.
+AltView is a Chrome extension (Manifest V3) that rearranges Google Search result pages. When a
+page has an AI Overview, AltView places it in a column beside the regular results instead of
+above them, and gathers extra sections (videos, products, People also ask, related searches) into
+the side column. You see the AI answer and the top results together without scrolling.
 
----
-
-## Key Features
-
-- **Adaptive Whitespace Detection**: Automatically identifies idle side margins on web pages and positions assistive panels without breaking responsive page layouts or causing layout shifts.
-- **Site Views**: Google AI Overview and native search results side by side, with AI on the left by default. In Configuration Center → Site preferences → Google Search AI Overview, toggle between Left and Right on the same line. People also ask opens from a bottom-right button on hover, click, or keyboard, retaining native question expansion. Per-domain exclusions keep selected sites native.
-- **Contextual Productivity Hub**: Embeds modular cards in margins—calendar schedules, reminders, weather, news headlines, market updates, jokes, quotes, or custom remote feeds.
-- **Daypart-Aware Content Rotation**: Rotates relevant content based on time of day (morning weather, midday headlines, evening leisure).
-- **Native Color Blending**: Samples the host webpage's background and typography automatically to blend seamlessly into the site without manual theme configuration.
-- **Privacy by Design**: 100% on-device layout analysis with zero personal browsing data collection or external tracking.
+Website: <https://altview.github.io> · Privacy policy: <https://altview.github.io/privacy>
 
 ---
 
-## Getting Started
+## What it does
 
-### 1. Load Unpacked Extension in Chrome
+- **AI Overview beside the results.** The AI Overview moves into its own column, on the right
+  by default. You can switch it to the left.
+- **Extra sections out of the way.** Videos, products, People also ask and similar blocks move
+  into the side column (default), into dropdowns on Google's Tools row, or stay where Google put
+  them.
+- **Fewer duplicate links.** Google's separate AI source cards are hidden by default; the
+  sources stay linked inside the AI Overview. You can show them again.
+- **Slightly compact results.** Result text is a little smaller by default so more fits on
+  screen; you can return to Google's native size.
+- **Optional wider layout.** "Maximize content space" shifts the results and header left to give
+  the side column more room. Off by default.
+- **Safe by design.** AltView only changes Google's **All** results tab, on Google Search
+  domains. If a page doesn't look like a layout it recognises, or a change fails, it leaves the
+  page exactly as Google made it and shows a **!** badge on its toolbar icon for that tab. Turning
+  AltView off restores Google's own layout without a reload.
+- **Local only.** AltView makes no network requests of its own. Settings live in Chrome
+  storage. See [PRIVACY.md](PRIVACY.md).
 
-1. Clone or download this repository.
-2. Build the extension:
-   ```bash
-   pnpm install
-   pnpm run build
-   ```
-3. Open Google Chrome and navigate to `chrome://extensions/`.
-4. Enable **Developer mode** via the toggle switch in the top right.
-5. Click **Load unpacked** and select the `extension/dist` directory (or `extension/`).
-6. The AltView icon will appear in your Chrome toolbar.
+## Configuration
 
-### 2. Configuration
+Click the AltView toolbar icon to open the **Configuration Center** in Chrome's side panel.
+Every change saves immediately and applies to open Google tabs live; there is no Save button.
 
-Click the AltView icon in your browser toolbar to open the **Configuration Center** (see [Product Scope & Principles](./docs/product-principles.md)):
-- **Site preferences**: Automatically selects the current site when supported or already listed (or stays empty for unlisted sites until you pick or **+ Add** one). Configure **Alternate site view** and **Show my content** independently, plus inline site layout options such as the **Google Search AI Overview** Left/Right switch. All changes save immediately with no Save or Close buttons.
-- **Placement Engine**: Shown when **Show my content** is enabled; visually adjust whitespace occupancy percentage, padding, maximum box count, and side preference. Manual drags and resizes on a page are remembered automatically.
-- **My content sources**: Toggle active sources (Calendar, Reminders, News, Weather, etc.) and optional external endpoints. Live API-backed feeds are provided through a managed proxy without per-user API key fields.
+| Setting | Options | Default |
+| --- | --- | --- |
+| **Enabled** (header switch) | On / Off for the whole extension. The toolbar badge shows ON or OFF. | On |
+| **Website** | `google.com`. One setting covers every Google Search domain (google.co.uk, google.de, …). It is preselected when the active tab is a Google page. | — |
+| **Alternate site view** | Turns the rearranged layout on or off for the selected site. | On |
+| **Google Search AI Overview** | Left / Right | Right |
+| **Extra sections** | Side column / Tools row dropdowns / Keep in search results | Side column |
+| **AI source cards** | Hide separate source cards / Show native source cards | Hide |
+| **Search result text** | Slightly compact / Native Google size | Slightly compact |
+| **Maximize content space** | On / Off | Off |
 
-My content stays off without an explicit permission. Once enabled for a site,
-expand **Page rules** to restrict it to matching URLs. Rules use case-sensitive
-JavaScript regex sources, one per line, tested against the full HTTP(S) URL within
-that domain. Enter patterns without slash delimiters or flags. Invalid rules must
-be corrected before applying or switching sites.
+The Google layout options appear whenever `google.com` is selected.
 
-The website picker selects the current web domain when supported or listed, and
-remains empty otherwise. Unsupported sites retain the two generic rows, with the
-alternate-view switch unavailable; my content can still be allowed there after adding
-the site. The packaged layout currently supports Google Search. YouTube tile changes
-shown during design exploration are not implemented.
+### Not in this release
 
-Old domain allows, blocks, URL regex grants and view exclusions remain as fallback
-for untouched permissions. Per-domain edits override only the switch you change;
-more-specific legacy Content Box blocks remain below broader allows. Content-source
-settings and placement presets are preserved. See the
-[per-domain design](specs/003-domain-site-preferences/design.md).
+Earlier builds also experimented with "my content": cards placed in empty page margins, fed by
+local prompts or optional third-party APIs. That feature is turned off and has no setting in this
+release, and its network code has been removed from the extension. See
+[docs/parked-features.md](docs/parked-features.md) for what was parked and how to restore it.
 
-### Site configuration catalog
+---
 
-Descriptions and tags come from the bundled catalog. Settings can optionally load
-an updated HTTPS catalog when built with `ALTVIEW_SITE_CATALOG_URL` set. No endpoint
-is configured by default. Refresh happens when configuration is opened, at most
-once per successful refresh hour; requests time out after five seconds and responses
-are limited to 32 KiB. Failed or invalid refreshes retain the last valid local cache.
-Catalog data never changes user permissions or downloads executable adapters.
+## Install for development
 
-Catalog payloads use this shape (one entry can describe several bundled changes):
+```bash
+pnpm install
+pnpm run build
+```
+
+1. Open `chrome://extensions/` and turn on **Developer mode**.
+2. Click **Load unpacked** and choose `extension/dist`.
+
+Requirements: Node.js 22.12 or later and pnpm 12 (the version is pinned in `package.json`).
+Chrome 120 or later.
+
+## Development and testing
+
+```bash
+pnpm run typecheck       # TypeScript
+pnpm test                # unit and integration suites (Vitest)
+pnpm run test:e2e        # Playwright suite against a test build and local fixture pages
+pnpm run test:live       # opt-in: production build against live Google (MYVIEW_HEADED=1 to watch)
+pnpm run package         # production build + extension/altview-v<version>.zip for the store
+```
+
+Build modes:
+
+- `pnpm run build` and `pnpm run package` produce the shipped build. Its manifest matches only
+  Google Search domains.
+- `ALTVIEW_TEST_BUILD=1` (set by `test:e2e`) also matches `127.0.0.1` and `localhost` and lets
+  the Google adapter run on the local fixture pages. `pnpm run package` refuses to zip a test
+  build.
+- `MYSPACE_ACCEPTANCE=1` (set by `test:acceptance`) is a test build with acceptance
+  instrumentation.
+- `ALTVIEW_SITE_CATALOG_URL=https://…` compiles in an optional remote catalog of site
+  descriptions (below). It is unset for store builds.
+
+### Site description catalog
+
+The site descriptions and tags shown in the Configuration Center come from a catalog bundled
+in the extension. A build made with `ALTVIEW_SITE_CATALOG_URL` can refresh that catalog over
+HTTPS when the Configuration Center opens, at most once an hour, with a five-second timeout and
+a 32 KiB response limit; a failed refresh keeps the last good copy. The catalog only changes
+display text: it never changes your settings and never downloads code. New layouts always
+require a new extension version. No catalog endpoint is configured in store builds.
 
 ```json
 {
@@ -74,7 +108,7 @@ Catalog payloads use this shape (one entry can describe several bundled changes)
   "sites": [{
     "domain": "google.com",
     "alternateView": {
-      "description": "Show AI Overview and search results side by side, with People also ask in a popover.",
+      "description": "Show the AI Overview beside the search results, with extra sections in a side column.",
       "tags": ["AI Overview"],
       "adapterIds": ["google-search-ai-overview"]
     },
@@ -83,33 +117,15 @@ Catalog payloads use this shape (one entry can describe several bundled changes)
 }
 ```
 
-New layout behavior still requires a packaged adapter. Descriptions and tags are
-displayed as plain text, and user choices are stored separately from catalog data.
+## Chrome Web Store
 
----
+- Listing copy, permission justifications, privacy answers and asset checklist:
+  [CHROMEWEBSTORE.md](CHROMEWEBSTORE.md)
+- Privacy policy source: [PRIVACY.md](PRIVACY.md)
+- Pages the website must host: [docs/website-requirements.md](docs/website-requirements.md)
+- Release status and remaining steps:
+  [docs/chrome-web-store-release-readiness.md](docs/chrome-web-store-release-readiness.md)
 
-## Development & Testing
+## Support
 
-```bash
-# Build the extension into dist/
-pnpm run build
-
-# Run unit, integration, and contract test suites
-pnpm test
-
-# Type-check TypeScript sources
-pnpm run typecheck
-
-# Package production zip for Chrome Web Store launch
-pnpm run package
-```
-
-The launch package is output to `extension/altview-v0.1.0.zip`.
-
----
-
-## Chrome Web Store Submission
-
-See [`CHROMEWEBSTORE.md`](./CHROMEWEBSTORE.md) for the complete listing copy, screenshots metadata, permissions justifications, and privacy disclosures formatted for the Chrome Developer Dashboard.
-
-For privacy commitments, refer to [`PRIVACY.md`](./PRIVACY.md).
+Email <jaysen@apache.org> or see <https://altview.github.io/support>.

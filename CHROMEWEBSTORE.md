@@ -1,142 +1,151 @@
-# Chrome Web Store Listing — AltView
+# Chrome Web Store listing — AltView
 
-> Last Updated: 2026-09-28
+Last updated: 2026-11-27 · Extension version: 0.1.0
 
-> **Historical draft — not ready for submission.** Privacy declarations, feature claims,
-> screenshots, defaults and publisher contact details need reconciliation with current
-> behavior. Use the [November release-readiness audit](docs/chrome-web-store-release-readiness.md)
-> for the current blockers and verification status; do not copy this draft into the dashboard unchanged.
+Copy each field into the Chrome Web Store Developer Dashboard. Items marked **TODO** still need
+the publisher. Current release status: [docs/chrome-web-store-release-readiness.md](docs/chrome-web-store-release-readiness.md).
 
-## Store Listing
+## Store listing tab
 
-**Extension Name** [REQUIRED]
-AltView
+**Name:** AltView
 
-**Short Description** [REQUIRED]
-Transforms unused webpage whitespace into a clean assistive workspace with productivity widgets and restructured AI search views.
-<!-- 122 characters (Max 132). Specific, benefit-driven, no buzzwords. -->
+**Summary** (from `extension/manifest.json`, 125/132 characters):
+Shows Google Search AI Overviews beside the results, so the answer, links and extra sections fit on one screen. Configurable.
 
-**Detailed Description** [REQUIRED]
-AltView reclaims the empty gutters and wasted margins of the modern web, turning dead screen space into a personalized, non-intrusive productivity hub.
+**Description:**
 
-Key Features:
-- Intelligent Whitespace Utilization: Automatically discovers empty side gutters on widescreen displays and nests helpful widgets naturally beside your content with zero layout shifts.
-- Restructured AI Search Layout: In search engines, moves bulky top AI summaries neatly into the side rail so your primary search results remain immediately accessible without excessive scrolling.
-- Contextual Widget Hub: Access quick tools right in the margin—calendar schedules, reminders, weather updates, top headlines, market stats, or inspirational daily notes.
-- Smart Adaptive Themes: Seamlessly matches the background palette and typography of whatever page you are reading, blending into the website as if it were built natively.
-- Interactive Workspace Controls: Easily resize, move, or minimize panels with smooth handles, or save preferred custom dimensions for your favorite domains.
-- 100% Privacy by Design: Runs entirely on your machine. No web browsing history is collected, tracked, or sold to third parties.
+```text
+AltView puts Google Search's AI Overview beside the regular results instead of above them. The AI answer and the top links share one screen, so you can compare them without scrolling past a long summary.
 
-How to Use AltView:
-1. Click the AltView extension icon in your browser toolbar to open the visual Configuration Center.
-2. Select your favorite widgets (such as Calendar, Weather, Reminders, or News) and pick a visual theme.
-3. Browse normally. Whenever a site has sufficient side space, AltView gently displays your widgets.
-4. On Google Search, AltView automatically streamlines the view by placing AI overviews into the right rail.
-5. Click the top-right close button or resize handle on any panel to customize placement on any website.
+What it does
+• Moves the AI Overview into its own column — on the right by default, or on the left if you prefer.
+• Gathers extra sections such as videos, products, People also ask and related searches into the side column. You can put them in dropdowns on Google's Tools row instead, or leave them where Google puts them.
+• Hides Google's separate AI source cards by default; the sources stay linked inside the AI Overview. You can show them again.
+• Uses slightly more compact result text so more fits on screen, or Google's native size if you prefer.
+• Optional "Maximize content space" widens the side column on large screens.
 
-Privacy & Security:
-AltView respects your screen and your privacy. All layout analysis and widget preferences run locally in your browser. You can disable external network requests at any time with a single toggle for an entirely offline experience.
+Safe by design
+• Works only on Google Search's All results tab, on Google Search domains.
+• If a page doesn't look like a layout AltView recognises, or a change fails, AltView leaves the page exactly as Google made it and shows a "!" badge on its toolbar icon.
+• Turning AltView off brings Google's own layout back immediately.
 
-Support & Inquiries:
-For questions, feature suggestions, or feedback, visit our project page or open an issue on GitHub at https://github.com/jhsenjaliya/XSpace.
+How to use it
+1. Search on Google as usual. Pages with an AI Overview are rearranged automatically.
+2. Click the AltView toolbar icon to open the settings side panel.
+3. Choose the AI Overview side, where extra sections go, source cards, text size and content space. Changes apply immediately to open Google tabs.
 
-**Category** [REQUIRED]
-Productivity
+Privacy
+AltView runs entirely in your browser. It makes no network requests of its own, has no analytics or ads, and does not collect, store or share your searches or browsing. Settings are kept in Chrome storage. Privacy policy: https://altview.github.io/privacy
+```
 
-**Single Purpose** [REQUIRED]
-Transforms unused webpage whitespace into an adaptive assistive workspace with helpful productivity widgets and optimized search layouts.
+**Category:** Productivity → Tools (choose the closest current dashboard category)
 
-**Primary Language** [REQUIRED]
-English
+**Language:** English
 
----
+**Graphics:** see [Graphics and assets](#graphics-and-assets).
 
-## Graphics & Assets
+**Official URL / Homepage URL:** https://altview.github.io
 
-| Asset | Dimensions | Status | Filename / Location |
-|-------|-----------|--------|---------------------|
-| Store Icon [REQUIRED] | 128×128 PNG | ✅ Ready | `extension/assets/icons/altview/128.png` |
-| Small Icon | 16×16 PNG | ✅ Ready | `extension/assets/icons/altview/16.png` |
-| Medium Icon | 32×32 PNG | ✅ Ready | `extension/assets/icons/altview/32.png` |
-| Toolbar Icon | 48×48 PNG | ✅ Ready | `extension/assets/icons/altview/48.png` |
-| Screenshot 1 [REQUIRED] | 1280×800 | ✅ Ready | `extension/assets/store-assets/screenshot-1-search-restructured-1280x800.png` |
-| Screenshot 2 [RECOMMENDED] | 1280×800 | ✅ Ready | `extension/assets/store-assets/screenshot-3-popup-1280x800.png` |
-| Screenshot 3 [RECOMMENDED] | 1280×800 | ✅ Ready | `extension/assets/store-assets/screenshot-2-custom-answers-1280x800.png` |
-| Small Promo Tile [RECOMMENDED] | 440×280 | ⬜ Not created | To design before featured promotion |
-| Marquee Promo Tile | 1400×560 | ⬜ Not created | Optional for store hero placement |
+**Support URL:** https://altview.github.io/support
 
-### Screenshot Notes
-- **Screenshot 1**: Demonstrates Google Search with AI Overview placed cleanly in the right rail, leaving standard search results prominent on the left.
-- **Screenshot 2**: Shows the interactive Configuration Center popup where users select widgets, adjust whitespace occupancy, and customize themes.
-- **Screenshot 3**: Shows custom productivity widgets displayed naturally in safe margin whitespace on article layouts.
+## Privacy tab
 
----
+**Single purpose:**
+AltView rearranges Google Search result pages so the AI Overview appears beside the search results, with configurable placement of the AI Overview and Google's extra result sections.
 
-## Permissions Justification
+**Permission justifications:**
 
-| Permission | Type | Plain-English Justification for CWS Review Team |
-|------------|------|--------------------------------------------------|
-| `storage` | permissions | Saves user preferences, active widget selections, visual themes, custom panel sizing overrides, and domain blocklist/allowlist rules locally on the device. |
-| `tabs` | permissions | Monitors active tab activation and URL changes to determine whether AltView should be enabled on the current site based on user domain rules, and ensures panels only update when the tab is active. |
-| `sidePanel` | permissions | Displays the AltView Configuration Center in Chrome's dedicated side panel when the toolbar action icon is clicked, allowing persistent configuration while browsing. |
-| `http://*/*` & `https://*/*` | host_permissions | Necessary to analyze rendered webpage geometry and inject the non-intrusive assistive panel into available whitespace across user-permitted websites. AltView does not read personal webpage content. |
+| Permission | Justification |
+| --- | --- |
+| `storage` | Saves the user's AltView settings (on/off, layout switch for Google, AI Overview side, extra-section placement, source-card, text-size and content-space choices) in `chrome.storage.sync`, and a per-tab safety status in `chrome.storage.session` for the toolbar badge. |
+| `sidePanel` | Opens the AltView settings in Chrome's side panel when the toolbar icon is clicked, so users can change the layout while looking at the Google page it affects. |
+| Host permissions: `https://www.google.<domain>/*` for Google's Search domains | The content script must run on Google Search result pages to move the AI Overview and extra sections into columns. The list is limited to Google Search domains (from Google's published supported-domains list); AltView does not run on any other site. The settings panel also uses this access to recognise when the active tab is a Google page. |
 
----
+**Remote code:** No, I am not using remote code. All JavaScript is packaged in the extension. (A build-time option can fetch a JSON catalog of display text; it is not configured in store builds and never contains code.)
 
-## Privacy & Data Use
+**Data usage — what user data do you collect?** None of the categories. Tick nothing.
 
-### Data Collection
+Reasoning to keep on file: the content script reads Google results-page structure locally to rearrange it and never transmits it; the active tab's URL is read locally to preselect the site; settings are stored with Chrome's storage APIs. Per the Chrome Web Store User Data FAQ, data handled only locally and not transmitted is not "collected".
 
-**Does the extension collect user data?** No
+**Certifications** (tick all three):
 
-| Data Type | Collected? | Transmitted Off-Device? | Purpose | Shared with Third Parties? |
-|-----------|-----------|------------------------|---------|---------------------------|
-| Personally identifiable info | No | No | N/A | No |
-| Health info | No | No | N/A | No |
-| Financial info | No | No | N/A | No |
-| Authentication info | No | No | N/A | No |
-| Personal communications | No | No | N/A | No |
-| Location | No | No | N/A | No |
-| Web history | No | No | N/A | No |
-| User activity | No | No | N/A | No |
-| Website content | No | No | N/A | No |
+- I do not sell or transfer user data to third parties, outside of the approved use cases.
+- I do not use or transfer user data for purposes that are unrelated to my item's single purpose.
+- I do not use or transfer user data to determine creditworthiness or for lending purposes.
 
-### Data Use Certification
-- [x] Data is NOT sold to third parties
-- [x] Data is NOT used for purposes unrelated to the extension's core functionality
-- [x] Data is NOT used for creditworthiness or lending purposes
+**Privacy policy URL:** https://altview.github.io/privacy (source: [PRIVACY.md](PRIVACY.md))
 
----
+## Distribution tab
 
-## Privacy Policy
+- **Visibility:** Private (trusted testers) for the first review, then Public.
+- **Regions:** All regions.
+- **Payments:** Free.
 
-**Privacy Policy URL** [REQUIRED]
-https://github.com/jhsenjaliya/XSpace/blob/main/PRIVACY.md
+## Account
 
----
+- **Publisher name:** AltView
+- **Contact email:** jaysen@apache.org (must be verified in the dashboard)
+- **TODO:** developer registration and fee, 2-Step Verification, trader / non-trader declaration.
 
-## Distribution
+## Graphics and assets
 
-**Visibility**: Public  
-**Regions**: All regions  
+Files live in `extension/assets/store-assets/` (screenshots and promo) and
+`extension/assets/icons/altview/` (icons). Store screenshots must be 1280×800 (or 640×400) PNG
+or JPEG, without rounded corners or padding.
 
----
+| Asset | Size | File | Status |
+| --- | --- | --- | --- |
+| Store icon | 128×128 | `extension/assets/icons/altview/128.png` | Ready |
+| Screenshot 1 (required) | 1280×800 | `screenshot-1-ai-overview-beside-results-1280x800.png` | **Placeholder — replace** |
+| Screenshot 2 | 1280×800 | `screenshot-2-extra-sections-side-column-1280x800.png` | **Placeholder — replace** |
+| Screenshot 3 | 1280×800 | `screenshot-3-settings-panel-1280x800.png` | Real capture of the settings panel |
+| Screenshot 4 (optional) | 1280×800 | `screenshot-4-before-after-1280x800.png` | **Placeholder — replace or drop** |
+| Small promo tile (optional) | 440×280 | `promo-small-440x280.png` | **Placeholder — replace or drop** |
+| Marquee tile (optional) | 1400×560 | — | Not needed for launch |
 
-## Developer Info
+### How to capture the real screenshots
 
-**Publisher Name** [REQUIRED]
-AltView Team
+Google shows a CAPTCHA to automated browsers, so these need a normal Chrome profile.
 
-**Contact Email** [REQUIRED]
-support@altview.local (or your registered developer contact)
+1. `pnpm run package`, then load `extension/dist` unpacked in your everyday Chrome (or install
+   the ZIP's contents). Use a window whose page area is exactly 1280×800, at 100% zoom; Chrome
+   DevTools device toolbar → Responsive → 1280×800 works, then "Capture screenshot".
+2. Use English (`&hl=en`) and keep AltView's defaults unless noted. Avoid personal content
+   (signed-in avatar, history suggestions); a guest profile is easiest.
+3. Capture:
+   - **Screenshot 1 — AI Overview beside the results.** Search
+     `how do solar panels work`. AI Overview on the right, results on the left, both above the
+     fold.
+   - **Screenshot 2 — Extra sections in the side column.** A query with videos and People also
+     ask, e.g. `best hikes in yosemite` or `how to make sourdough starter`. Show the side column
+     with the extra sections below the AI Overview.
+   - **Screenshot 4 (optional) — Before / after.** The same query with AltView off and on,
+     placed side by side and scaled into one 1280×800 image.
+   - **Promo tile (optional).** The AltView icon with a short line such as "AI Overview beside
+     your results".
+4. Save over the placeholder files with the same names, and update the Status column above.
 
-**Support URL / Repository** [RECOMMENDED]
-https://github.com/jhsenjaliya/XSpace
+Google's results vary by query, region and time, and not every query gets an AI Overview. Check
+each screenshot shows AltView's layout before uploading.
 
----
+## Notes for the reviewer
 
-## Version History
+Paste into the dashboard's test instructions field:
+
+```text
+No account or login is needed.
+1. Install AltView and open https://www.google.com/search?q=how+do+solar+panels+work&hl=en
+   When Google shows an AI Overview, it appears in a column to the right of the results.
+2. Search for something without an AI Overview (e.g. "asd"); the page stays as Google made it.
+3. Click the AltView toolbar icon to open the side panel. With google.com selected, switch the
+   AI Overview to Left, change "Extra sections", and turn "Alternate site view" off and on; open
+   Google tabs update immediately.
+4. Turn the "Enabled" switch off; Google's normal layout returns without a reload.
+AltView only runs on Google Search domains and makes no network requests of its own.
+```
+
+## Version history
 
 | Version | Date | Changes | Status |
-|---------|------|---------|--------|
-| 0.1.0 | 2026-09-28 | Historical initial-release proposal; feature claims and disclosures require reconciliation. | Draft — release gates outstanding |
+| --- | --- | --- | --- |
+| 0.1.0 | 2026-11-27 | First release: Google Search AI Overview side-by-side layout with configurable side, extra sections, source cards, text size and content space. | Preparing for Private review |
