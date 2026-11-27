@@ -7,7 +7,6 @@ on:
       - "package.json"
       - "pnpm-lock.yaml"
       - "pnpm-workspace.yaml"
-      - "specs/001-whitespace-assist-pane/contracts/**"
       - ".github/workflows/extension-ci.yml"
   pull_request:
     paths:
@@ -15,7 +14,6 @@ on:
       - "package.json"
       - "pnpm-lock.yaml"
       - "pnpm-workspace.yaml"
-      - "specs/001-whitespace-assist-pane/contracts/**"
       - ".github/workflows/extension-ci.yml"
 
 jobs:
@@ -24,21 +22,54 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+      # The pnpm version comes from packageManager in package.json.
       - name: Install pnpm
         uses: pnpm/action-setup@v4
-        with:
-          version: 12
-      - name: Use Node.js 20
+      # Vitest 5 and jsdom 30 need Node 22.12 or later.
+      - name: Use Node.js 22
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: pnpm
           cache-dependency-path: pnpm-lock.yaml
       - name: Install locked dependencies
         run: pnpm install --frozen-lockfile
       - name: Type-check extension
         run: pnpm run typecheck
-      - name: Run unit, integration, and OpenAPI contract suites
+      - name: Run unit and integration suites
         run: pnpm test
+      - name: Build and package the store ZIP
+        run: pnpm run package
+      - name: Upload store ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: altview-extension-zip
+          path: extension/altview-v*.zip
+          if-no-files-found: error
 
-
+  e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+      - name: Use Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - name: Install locked dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Install Playwright Chromium
+        working-directory: extension
+        run: pnpm exec playwright install --with-deps chromium
+      - name: Run end-to-end suite against the test build
+        run: pnpm run test:e2e
+      - name: Upload Playwright report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: extension/playwright-report
