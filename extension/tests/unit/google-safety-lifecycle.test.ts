@@ -306,11 +306,20 @@ describe("Google transformation safety lifecycle", () => {
     it("re-evaluates after a layout preference changes while active", () => {
       expect(adapter.apply(document, adapter.probe(document))).toBe(true);
       const before = adapter.safetyStatus();
-      adapter.configure({ ...EDGE_PREFERENCES, googleSearchAiOverviewSide: "right" });
+      adapter.configure({ ...EDGE_PREFERENCES, googleSearchAiOverviewSide: "left", googleSearchResultDensity: "native" });
       expect(adapter.isTransformed()).toBe(false);
       expect(adapter.safetyStatus().state).toBe("idle");
       expect(adapter.apply(document, adapter.probe(document))).toBe(true);
       expect(adapter.safetyStatus()).toEqual(before);
+    });
+
+    it("switches sides in place without leaving the active state", () => {
+      expect(adapter.apply(document, adapter.probe(document))).toBe(true);
+      const before = adapter.safetyStatus();
+      adapter.configure({ ...EDGE_PREFERENCES, googleSearchAiOverviewSide: "right" });
+      expect(adapter.isTransformed()).toBe(true);
+      expect(adapter.safetyStatus()).toEqual(before);
+      expect(document.documentElement.getAttribute("data-myspace-adapter-state")).toBe("transformed");
     });
 
     it("stops re-planning once a search has used its limit", () => {

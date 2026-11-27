@@ -123,6 +123,28 @@ function countGridColumns(template: string): number {
   return expanded.match(/[a-z-]+\([^()]*\)|[^\s()]+/g)?.length ?? 0;
 }
 
+/** Pane style properties that differ between the overview on the left and on the right. */
+const SIDE_STYLE_PROPERTIES = [
+  "grid-column", "background-image", "background-repeat", "background-position", "background-size",
+  "margin-left", "padding-left", "padding-right", "min-width", "width", "flex", "max-width", "order",
+] as const;
+
+/** Inline declarations of SIDE_STYLE_PROPERTIES; null for a property the pane did not declare. */
+type SideStyles = Map<HTMLElement, Map<string, { value: string; priority: string } | null>>;
+
+function captureSideStyles(panes: HTMLElement[]): SideStyles {
+  const captured: SideStyles = new Map();
+  for (const pane of panes) {
+    const declared = new Map<string, { value: string; priority: string } | null>();
+    for (const property of SIDE_STYLE_PROPERTIES) {
+      const value = pane.style.getPropertyValue(property);
+      declared.set(property, value ? { value, priority: pane.style.getPropertyPriority(property) } : null);
+    }
+    captured.set(pane, declared);
+  }
+  return captured;
+}
+
 export class GoogleSearchAdapter implements SiteAdapter {
   readonly id = "google-search-ai-overview";
   readonly version = 1;
@@ -172,6 +194,13 @@ export class GoogleSearchAdapter implements SiteAdapter {
   private panes: { results: HTMLElement; overview: HTMLElement } | null = null;
   /** The overview pane while it is placed left of the results; the results then fill the right column. */
   private leftOverviewPane: HTMLElement | null = null;
+  /**
+   * How the applied panes sit in #rcnt, with their side styles as they were before the overview
+   * was placed on a side. A side change re-places the panes from this in place.
+   */
+  private paneFrame: { rcnt: HTMLElement; isGrid: boolean; isFlex: boolean; unsided: SideStyles } | null = null;
+  // Re-runs Maximize content space centering for the current side, while it is active.
+  private recenterLayout: (() => void) | null = null;
   private baseState: BaseState | null = null;
   private abortReason: SafetyReason = "UNSAFE_MOVEMENT_BOUNDARY";
   private stopMonitoring: (() => void) | null = null;
@@ -186,6 +215,11 @@ export class GoogleSearchAdapter implements SiteAdapter {
     const hideSources = prefs.googleSearchHideAiSourceCards !== false;
     const density = prefs.googleSearchResultDensity === "native" ? "native" : "compact";
     const maximizeContentSpace = prefs.googleSearchMaximizeContentSpace === true;
+    const othersUnchanged = sections === this.sectionsPlacement && hideSources === this.hideSourceCards &&
+      density === this.resultDensity && maximizeContentSpace === this.maximizeContentSpace;
+    if (side !== this.aiOverviewSide && othersUnchanged && this.switchSideInPlace(side)) {
+      return;
+    }
     if (side !== this.aiOverviewSide || sections !== this.sectionsPlacement ||
       hideSources !== this.hideSourceCards || density !== this.resultDensity ||
       maximizeContentSpace !== this.maximizeContentSpace) {
@@ -693,14 +727,11 @@ export class GoogleSearchAdapter implements SiteAdapter {
     // Result typography reflows every result. Installed with the other pane writes, it is part of
     // the one layout the pin and the checks below measure, rather than invalidating it after them.
     this.installResultStyles(doc);
-    const overviewOnLeft = !customAnswers && this.aiOverviewSide === "left" && centerCol;
-    this.leftOverviewPane = overviewOnLeft && this.placeOverviewOnLeft(rcnt, centerCol, railHost, isGrid, isFlex, leftFrameWidth)
-      ? railHost
+    this.leftOverviewPane = null;
+    this.paneFrame = centerCol && !customAnswers
+      ? { rcnt, isGrid, isFlex, unsided: captureSideStyles([centerCol, railHost]) }
       : null;
-    if (isFlex && centerCol) {
-      this.ledger.setStyle(centerCol, "order", overviewOnLeft ? "1" : "0", "important");
-      this.ledger.setStyle(railHost, "order", overviewOnLeft ? "0" : "1", "important");
-    }
+    if (this.paneFrame && centerCol) this.placePaneSides(this.paneFrame, centerCol, railHost, leftFrameWidth);
     if (!customAnswers && !isDirectRcntChild && railHost !== target) {
       this.pin = AiOverviewPin.create(this.ledger, doc, target, railHost);
     }
@@ -715,13 +746,16 @@ export class GoogleSearchAdapter implements SiteAdapter {
     // Center the two panes and shift Google's header left only when Maximize content space is enabled.
     if (this.maximizeContentSpace && isGrid && centerCol && this.layoutParent(centerCol) === rcnt && this.layoutParent(railHost) === rcnt && win) {
       this.stopCentering();
+      // Reads the side when it runs: a side change re-places the panes without a new listener.
       const recenter = () => {
-        this.centerLayout(doc, rcnt, overviewOnLeft ? railHost : centerCol, overviewOnLeft ? centerCol : railHost);
+        const left = this.leftOverviewPane === railHost;
+        this.centerLayout(doc, rcnt, left ? railHost : centerCol, left ? centerCol : railHost);
         this.pin?.sync();
       };
       recenter();
       win.addEventListener("resize", recenter, { passive: true });
       this.detachRecenterListener = () => win.removeEventListener("resize", recenter);
+      this.recenterLayout = recenter;
     }
 
     // Never leave an empty column while reporting a successful AI layout.
@@ -816,6 +850,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
     this.mode = null;
     this.panes = null;
     this.leftOverviewPane = null;
+    this.paneFrame = null;
     this.sideActive = false;
     this.sectionTarget = null;
     this.baseState = null;
@@ -1413,6 +1448,55 @@ export class GoogleSearchAdapter implements SiteAdapter {
     const content = parent.getBoundingClientRect().width - borders - px(host.paddingLeft) - px(host.paddingRight);
     // An unmeasured parent (no layout yet) predicts nothing.
     return content > 0 ? Math.max(content, minWidth) : null;
+  }
+
+  /** Puts the overview on the configured side of the results, starting from their unsided styles. */
+  private placePaneSides(
+    frame: NonNullable<GoogleSearchAdapter["paneFrame"]>, results: HTMLElement, overview: HTMLElement,
+    frameWidth: number | null,
+  ): void {
+    const left = this.aiOverviewSide === "left" &&
+      this.placeOverviewOnLeft(frame.rcnt, results, overview, frame.isGrid, frame.isFlex, frameWidth);
+    this.leftOverviewPane = left ? overview : null;
+    if (frame.isFlex) {
+      this.ledger.setStyle(results, "order", left ? "1" : "0", "important");
+      this.ledger.setStyle(overview, "order", left ? "0" : "1", "important");
+    }
+  }
+
+  /**
+   * Moves the applied overview to the other side of the results without undoing the layout. Only
+   * the panes' side styles change, through the ledger, so a toggle costs one style pass and one
+   * layout instead of a restore, a native frame and a full apply. False when the panes cannot be
+   * re-placed in place (a block layout reorders nodes); the caller then restores and re-applies.
+   */
+  private switchSideInPlace(side: "left" | "right"): boolean {
+    const doc = this.doc;
+    const frame = this.paneFrame;
+    const panes = this.panes;
+    if (!doc || !frame || !panes || !this.transformed || this.mode !== "ai-overview" ||
+      this.lifecycle.state !== "active" || !(frame.isGrid || frame.isFlex) ||
+      !frame.rcnt.isConnected || !panes.results.isConnected || !panes.overview.isConnected) {
+      return false;
+    }
+    // Read before the writes below, while the current layout is still valid.
+    const frameWidth = side === "left" ? frame.rcnt.getBoundingClientRect().width : null;
+    for (const [pane, declared] of frame.unsided) {
+      for (const [property, declaration] of declared) {
+        if (declaration) this.ledger.setStyle(pane, property, declaration.value, declaration.priority);
+        else this.ledger.removeStyle(pane, property);
+      }
+    }
+    this.aiOverviewSide = side;
+    this.placePaneSides(frame, panes.results, panes.overview, frameWidth);
+    // As in applyOverview: grid clamps and centering run after the panes are placed.
+    for (const root of this.overviewRoots(panes.overview)) this.clampInternalGrids(root);
+    if (this.recenterLayout) this.recenterLayout();
+    else this.pin?.sync();
+    const violation = this.geometryViolation(doc);
+    if (violation) this.fail(violation);
+    else this.requestVerification?.();
+    return true;
   }
 
   private placeOverviewOnLeft(
@@ -2085,6 +2169,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
     this.detachAuxiliaryLayout = null;
     this.detachRecenterListener?.();
     this.detachRecenterListener = null;
+    this.recenterLayout = null;
     this.centeredGrids.clear();
   }
 

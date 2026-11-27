@@ -117,12 +117,55 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
     expect(search.innerHTML).toBe(markup);
     expect(overview.hasAttribute("data-myspace-ai-pinned")).toBe(true);
     adapter.configure({ ...EDGE_PREFERENCES, googleSearchAiOverviewSide: "right" });
-    expect(overview.parentElement).toBe(results);
-    expect(results.hasAttribute("style")).toBe(false);
-    expect(adapter.apply(document, adapter.probe(document))).toBe(true);
+    if (display === "block") {
+      // A block layout reorders the panes for the left side, so a side change restores and re-applies.
+      expect(overview.parentElement).toBe(results);
+      expect(results.hasAttribute("style")).toBe(false);
+      expect(adapter.apply(document, adapter.probe(document))).toBe(true);
+    } else {
+      // Grid and flex layouts switch sides in place.
+      expect(adapter.isTransformed()).toBe(true);
+      expect(overview.hasAttribute("data-myspace-ai-pinned")).toBe(true);
+    }
     expect(document.getElementById("rhs")!.style.gridColumn).toBe("14 / -1");
+    expect(results.style.gridColumn).toBe("2 / span 12");
     adapter.restore();
     expect(overview.nextElementSibling).toBe(search);
+  });
+
+  it.each(["flex", "grid"])("switches sides in place to the %s layout a fresh apply produces", (display) => {
+    document.getElementById("rcnt")!.style.display = display;
+    const results = document.getElementById("center_col")!;
+    // jsdom expands and removes background-position inconsistently (Chrome does not); the e2e
+    // side-switch test compares the panes exactly.
+    const declarations = (pane: HTMLElement) => Object.fromEntries(Array.from(pane.style)
+      .filter((name) => !name.startsWith("background-position"))
+      .map((name) => [name, `${pane.style.getPropertyValue(name)} ${pane.style.getPropertyPriority(name)}`]));
+    const panes = () => [results, document.getElementById("rhs")!].map(declarations);
+    const freshLayout = (side: "left" | "right") => {
+      const fresh = new GoogleSearchAdapter();
+      fresh.configure({ ...EDGE_PREFERENCES, googleSearchAiOverviewSide: side });
+      expect(fresh.apply(document, fresh.probe(document))).toBe(true);
+      const layout = panes();
+      fresh.restore();
+      return layout;
+    };
+    const left = freshLayout("left");
+    const right = freshLayout("right");
+    expect(left).not.toEqual(right);
+
+    adapter = new GoogleSearchAdapter();
+    adapter.configure({ ...EDGE_PREFERENCES, googleSearchAiOverviewSide: "right" });
+    expect(adapter.apply(document, adapter.probe(document))).toBe(true);
+    adapter.configure({ ...EDGE_PREFERENCES, googleSearchAiOverviewSide: "left" });
+    expect(adapter.isTransformed()).toBe(true);
+    expect(adapter.safetyStatus().state).toBe("active");
+    expect(panes()).toEqual(left);
+    adapter.configure({ ...EDGE_PREFERENCES, googleSearchAiOverviewSide: "right" });
+    expect(panes()).toEqual(right);
+    adapter.restore();
+    expect(results.hasAttribute("style")).toBe(false);
+    expect(document.getElementById("rhs")!.hasAttribute("style")).toBe(false);
   });
 
   it("places a direct grid overview on the left without changing its original sibling order", () => {
@@ -163,7 +206,7 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
     expect(disconnected).toBe(0);
     expect(native.contains(answer)).toBe(true);
     adapter.configure({ ...EDGE_PREFERENCES, googleSearchAiOverviewSide: "right" });
-    expect(adapter.apply(document, adapter.probe(document))).toBe(true);
+    expect(adapter.isTransformed()).toBe(true);
     expect(disconnected).toBe(0);
     expect(native.contains(answer)).toBe(true);
     adapter.restore();
