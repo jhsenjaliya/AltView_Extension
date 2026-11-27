@@ -1,29 +1,21 @@
 import type { ContentType } from "./types";
 
-type RotatingContentType = Exclude<ContentType, "remote">;
-
-const DAYPART_PRIORITY: Record<string, RotatingContentType[]> = {
-  morning: ["weather", "history", "quote", "calendar", "latest_news"],
-  midday: ["latest_news", "market", "weather", "history", "reminder"],
-  evening: ["joke", "quote", "photo_day", "latest_news", "image"],
-  night: ["quote", "photo_day", "history", "joke", "image"],
+const DAYPART_PRIORITY: Record<string, ContentType[]> = {
+  morning: ["quote", "calendar", "google_news"],
+  midday: ["google_news", "reminder", "calendar"],
+  evening: ["joke", "quote", "image"],
+  night: ["quote", "joke", "image"],
 };
 
-const DEFAULT_ROTATION: RotatingContentType[] = [
+const DEFAULT_ROTATION: ContentType[] = [
   "calendar",
   "reminder",
   "image",
   "reddit",
   "google_news",
   "x_news",
-  "weather",
-  "latest_news",
   "joke",
   "quote",
-  "photo_day",
-  "market",
-  "history",
-  "ads",
 ];
 
 function localHour(date: Date): number {
@@ -48,14 +40,11 @@ export function selectRotatingContentType(
   enabledContentTypes: ContentType[],
   date = new Date(),
 ): ContentType {
-  const nonRemote = enabledContentTypes.filter(
-    (type): type is RotatingContentType => type !== "remote",
-  );
-  if (nonRemote.length === 0) {
-    return "remote";
+  if (enabledContentTypes.length === 0) {
+    return "calendar";
   }
 
-  const enabledSet = new Set(nonRemote);
+  const enabledSet = new Set(enabledContentTypes);
   const daypart = resolveDaypart(date);
   const preferred = DAYPART_PRIORITY[daypart].filter((type) => enabledSet.has(type));
   if (preferred.length > 0) {
@@ -64,7 +53,7 @@ export function selectRotatingContentType(
 
   const ranked = [
     ...DEFAULT_ROTATION,
-    ...nonRemote,
+    ...enabledContentTypes,
   ].filter((type, index, array) => array.indexOf(type) === index && enabledSet.has(type));
 
   if (ranked.length === 1) {

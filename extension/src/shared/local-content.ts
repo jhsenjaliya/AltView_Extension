@@ -46,16 +46,6 @@ export function buildLocalAssistCard(input: LocalContentInput): AssistContentCar
       title = "X trending news";
       body = `Check trend context on X for: ${context}.`;
       break;
-    case "weather":
-      title = "Weather setup needed";
-      body = `Add your weather location and OpenWeather key to show live weather for ${context}.`;
-      sourceLabel = "setup";
-      break;
-    case "latest_news":
-      title = "News setup needed";
-      body = "Add a News API key to display live headlines in this space.";
-      sourceLabel = "setup";
-      break;
     case "joke":
       title = "Daily joke";
       body = "Why do browsers love whitespace? Because it leaves room for better ideas.";
@@ -63,25 +53,6 @@ export function buildLocalAssistCard(input: LocalContentInput): AssistContentCar
     case "quote":
       title = "Quick quote";
       body = "\"Small, consistent improvements compound faster than big occasional changes.\"";
-      break;
-    case "photo_day":
-      title = "Photo of the day";
-      body = "Add a NASA API key to show today’s featured image and summary.";
-      sourceLabel = "setup";
-      break;
-    case "market":
-      title = "Market watch";
-      body = "Configure an asset id and currency to show a live crypto price here.";
-      sourceLabel = "setup";
-      break;
-    case "history":
-      title = "Today in history";
-      body = "Historical highlights for today will appear here when the API is reachable.";
-      break;
-    case "ads":
-      title = "Ad slot ready";
-      body = "Add your ads client and slot ids to wire monetized content into this panel.";
-      sourceLabel = "setup";
       break;
     case "none":
       title = "Light assist";

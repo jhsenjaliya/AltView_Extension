@@ -1,7 +1,6 @@
 export type EdgeAffinity = "right" | "left" | "center";
 
 export type PanelMode = "panel" | "compact" | "hidden";
-export type ContentSourceMode = "local" | "remote" | "hybrid";
 export type ContentType =
   | "calendar"
   | "reminder"
@@ -9,15 +8,8 @@ export type ContentType =
   | "reddit"
   | "google_news"
   | "x_news"
-  | "weather"
-  | "latest_news"
   | "joke"
-  | "quote"
-  | "photo_day"
-  | "market"
-  | "history"
-  | "ads"
-  | "remote";
+  | "quote";
 export type PanelTheme =
   | "matched"
   | "integrated"
@@ -168,27 +160,11 @@ export interface PlacementEnvelope {
 export interface AssistContentCard {
   id: string;
   type: ContentType;
-  source: "local" | "remote" | "api";
+  source: "local";
   title: string;
   body: string;
   sourceLabel?: string;
-  actionLabel?: string;
-  actionUrl?: string;
-  priority?: number;
-  confidence?: number;
   generatedAt: string;
-  expiresAt?: string;
-}
-
-export interface ApiAccountSettings {
-  weatherLocation: string;
-  openWeatherApiKey: string;
-  newsApiKey: string;
-  newsCountryCode: string;
-  apiNinjasApiKey: string;
-  nasaApiKey: string;
-  marketAssetId: string;
-  marketCurrency: string;
 }
 
 export interface DomainPlacementPreset {
@@ -212,10 +188,6 @@ export interface ContentRequestPreferences {
   fallbackMode: FallbackMode;
   selectedContentType: ContentType;
   enabledContentTypes: ContentType[];
-  contentSource: ContentSourceMode;
-  remoteEndpoint: string;
-  apiAccounts: ApiAccountSettings;
-  providerRecommendationsEnabled: boolean;
 }
 
 export interface ContentRequestPayload {
@@ -225,27 +197,6 @@ export interface ContentRequestPayload {
   preferences: ContentRequestPreferences;
 }
 
-export interface ProviderUserPreferences {
-  providerRecommendationsEnabled: boolean;
-  fallbackMode: FallbackMode;
-  selectedContentType: ContentType;
-  enabledContentTypes: ContentType[];
-  contentSource: ContentSourceMode;
-}
-
-export interface ProviderCardRequest {
-  requestId: string;
-  pageContext: PageContext;
-  placement: PlacementEnvelope;
-  userPreferences: ProviderUserPreferences;
-}
-
-export interface ContentResponsePayload {
-  card: AssistContentCard;
-  sourceUsed: "local" | "remote" | "api";
-  queueDepth: number;
-}
-
 export type FallbackMode =
   | "calendar"
   | "reminder"
@@ -253,14 +204,8 @@ export type FallbackMode =
   | "reddit"
   | "google_news"
   | "x_news"
-  | "weather"
-  | "latest_news"
   | "joke"
   | "quote"
-  | "photo_day"
-  | "market"
-  | "history"
-  | "ads"
   | "none";
 
 export interface DomainSettings {
@@ -287,11 +232,7 @@ export interface UserPreferences {
   panelSidePreference: PanelSidePreference;
   enabledContentTypes: ContentType[];
   fallbackMode: FallbackMode;
-  contentSource: ContentSourceMode;
-  remoteEndpoint: string;
-  apiAccounts: ApiAccountSettings;
   panelTheme: PanelTheme;
-  providerRecommendationsEnabled: boolean;
   debugShowAllWhitespace: boolean;
   siteRestructuringEnabled: boolean;
   googleSearchAiOverviewSide: "left" | "right";

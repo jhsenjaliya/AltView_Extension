@@ -3,7 +3,6 @@ import { validateUrlPatterns } from "./domain-rules";
 import { normalizeSiteDomain } from "./domain-settings";
 import { normalizeDomainPlacementPreset } from "./domain-placement-presets";
 import type {
-  ContentSourceMode,
   ContentType,
   FallbackMode,
   PagePanelOverride,
@@ -30,15 +29,8 @@ const ALLOWED_CONTENT_TYPES: Record<ContentType, true> = {
   reddit: true,
   google_news: true,
   x_news: true,
-  weather: true,
-  latest_news: true,
   joke: true,
   quote: true,
-  photo_day: true,
-  market: true,
-  history: true,
-  ads: true,
-  remote: true,
 };
 const ALLOWED_FALLBACK_MODES: Record<FallbackMode, true> = {
   calendar: true,
@@ -47,20 +39,9 @@ const ALLOWED_FALLBACK_MODES: Record<FallbackMode, true> = {
   reddit: true,
   google_news: true,
   x_news: true,
-  weather: true,
-  latest_news: true,
   joke: true,
   quote: true,
-  photo_day: true,
-  market: true,
-  history: true,
-  ads: true,
   none: true,
-};
-const ALLOWED_CONTENT_SOURCES: Record<ContentSourceMode, true> = {
-  local: true,
-  remote: true,
-  hybrid: true,
 };
 const ALLOWED_SIDE_PREFERENCES: Record<PanelSidePreference, true> = {
   right: true,
@@ -83,19 +64,6 @@ type StoredUserPreferences = Partial<UserPreferences> & {
   panelUsageHeightPercent?: unknown;
   preferencesVersion?: unknown;
 };
-
-export function isValidRemoteEndpoint(value: string): boolean {
-  const normalized = value.trim();
-  if (!normalized) {
-    return true;
-  }
-
-  try {
-    return new URL(normalized).protocol === "https:";
-  } catch {
-    return false;
-  }
-}
 
 function clampBoxCount(value: unknown): 1 | 2 | 3 | 4 | 5 {
   const n = typeof value === "number" ? value : Number.NaN;
@@ -257,19 +225,13 @@ function sanitizePreferences(input: StoredUserPreferences): UserPreferences {
     ALLOWED_FALLBACK_MODES[input.fallbackMode as FallbackMode] === true
       ? (input.fallbackMode as FallbackMode)
       : DEFAULT_PREFERENCES.fallbackMode;
-  const legacyHasRemote =
-    input.contentSource === "remote" || input.contentSource === "hybrid";
-
   const contentTypes: ContentType[] = Array.isArray(input.enabledContentTypes)
     ? input.enabledContentTypes.filter(
         (value): value is ContentType =>
           typeof value === "string" &&
           ALLOWED_CONTENT_TYPES[value as ContentType] === true,
       )
-    : [
-        fallbackMode === "none" ? "calendar" : fallbackMode,
-        ...(legacyHasRemote ? (["remote"] as const) : []),
-      ];
+    : [fallbackMode === "none" ? "calendar" : fallbackMode];
 
   const normalizedContentTypes: ContentType[] =
     contentTypes.length > 0 ? Array.from(new Set(contentTypes)) : ["calendar"];
@@ -347,13 +309,6 @@ function sanitizePreferences(input: StoredUserPreferences): UserPreferences {
     PANEL_PADDING_MIN_PERCENT,
     PANEL_PADDING_MAX_PERCENT,
   );
-  const remoteEndpointInput =
-    typeof input.remoteEndpoint === "string"
-      ? input.remoteEndpoint.trim()
-      : DEFAULT_PREFERENCES.remoteEndpoint;
-  const remoteEndpoint = isValidRemoteEndpoint(remoteEndpointInput)
-    ? remoteEndpointInput
-    : DEFAULT_PREFERENCES.remoteEndpoint;
 
   return {
     domainSettings,
@@ -393,62 +348,11 @@ function sanitizePreferences(input: StoredUserPreferences): UserPreferences {
         : DEFAULT_PREFERENCES.panelSidePreference,
     enabledContentTypes: normalizedContentTypes,
     fallbackMode,
-    contentSource:
-      typeof input.contentSource === "string" &&
-      ALLOWED_CONTENT_SOURCES[input.contentSource as ContentSourceMode] === true
-        ? (input.contentSource as ContentSourceMode)
-        : DEFAULT_PREFERENCES.contentSource,
-    remoteEndpoint,
-    apiAccounts: {
-      ...DEFAULT_PREFERENCES.apiAccounts,
-      ...(input.apiAccounts ?? {}),
-      weatherLocation:
-        typeof input.apiAccounts?.weatherLocation === "string"
-          ? input.apiAccounts.weatherLocation.trim() ||
-            DEFAULT_PREFERENCES.apiAccounts.weatherLocation
-          : DEFAULT_PREFERENCES.apiAccounts.weatherLocation,
-      openWeatherApiKey:
-        typeof input.apiAccounts?.openWeatherApiKey === "string"
-          ? input.apiAccounts.openWeatherApiKey.trim()
-          : DEFAULT_PREFERENCES.apiAccounts.openWeatherApiKey,
-      newsApiKey:
-        typeof input.apiAccounts?.newsApiKey === "string"
-          ? input.apiAccounts.newsApiKey.trim()
-          : DEFAULT_PREFERENCES.apiAccounts.newsApiKey,
-      newsCountryCode:
-        typeof input.apiAccounts?.newsCountryCode === "string"
-          ? input.apiAccounts.newsCountryCode.trim().toLowerCase() ||
-            DEFAULT_PREFERENCES.apiAccounts.newsCountryCode
-          : DEFAULT_PREFERENCES.apiAccounts.newsCountryCode,
-      apiNinjasApiKey:
-        typeof input.apiAccounts?.apiNinjasApiKey === "string"
-          ? input.apiAccounts.apiNinjasApiKey.trim()
-          : DEFAULT_PREFERENCES.apiAccounts.apiNinjasApiKey,
-      nasaApiKey:
-        typeof input.apiAccounts?.nasaApiKey === "string"
-          ? input.apiAccounts.nasaApiKey.trim() ||
-            DEFAULT_PREFERENCES.apiAccounts.nasaApiKey
-          : DEFAULT_PREFERENCES.apiAccounts.nasaApiKey,
-      marketAssetId:
-        typeof input.apiAccounts?.marketAssetId === "string"
-          ? input.apiAccounts.marketAssetId.trim().toLowerCase() ||
-            DEFAULT_PREFERENCES.apiAccounts.marketAssetId
-          : DEFAULT_PREFERENCES.apiAccounts.marketAssetId,
-      marketCurrency:
-        typeof input.apiAccounts?.marketCurrency === "string"
-          ? input.apiAccounts.marketCurrency.trim().toLowerCase() ||
-            DEFAULT_PREFERENCES.apiAccounts.marketCurrency
-          : DEFAULT_PREFERENCES.apiAccounts.marketCurrency,
-    },
     panelTheme:
       typeof input.panelTheme === "string" &&
       ALLOWED_THEMES[input.panelTheme as PanelTheme] === true
         ? (input.panelTheme as PanelTheme)
         : DEFAULT_PREFERENCES.panelTheme,
-    providerRecommendationsEnabled:
-      typeof input.providerRecommendationsEnabled === "boolean"
-        ? input.providerRecommendationsEnabled
-        : DEFAULT_PREFERENCES.providerRecommendationsEnabled,
     debugShowAllWhitespace:
       typeof input.debugShowAllWhitespace === "boolean"
         ? input.debugShowAllWhitespace

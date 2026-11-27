@@ -100,8 +100,7 @@ test(`config.html auto-saves independent per-domain switches, URL limits and exi
   await settings.evaluate(async () => {
     await chrome.storage.sync.set({ myspace_user_preferences: { myContentEnabled: true,
       domainSettings: { "youtube.com": {} },
-      contentSource: "hybrid", enabledContentTypes: ["calendar", "remote"],
-      remoteEndpoint: "https://provider.example/cards", providerRecommendationsEnabled: false,
+      enabledContentTypes: ["calendar", "joke"], panelTheme: "mist",
     } });
   });
   await settings.reload();
@@ -171,8 +170,7 @@ test(`config.html auto-saves independent per-domain switches, URL limits and exi
       "google.com": { alternateViewEnabled: false },
       "youtube.com": { contentBoxesEnabled: true, contentBoxUrlPatterns: ["^https://youtube[.]com/watch"] },
     },
-    contentSource: "hybrid", enabledContentTypes: ["calendar", "remote"],
-    remoteEndpoint: "https://provider.example/cards", providerRecommendationsEnabled: false,
+    enabledContentTypes: ["calendar", "joke"], panelTheme: "mist",
   });
 
   await settings.reload();

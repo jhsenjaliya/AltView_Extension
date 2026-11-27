@@ -223,16 +223,14 @@ describe("ContentRuntime request ordering", () => {
     runtime.destroy();
   });
 
-  it("does not detect, render, or request remote content without an explicit allow rule", async () => {
+  it("does not detect, render, or request content without an explicit allow rule", async () => {
     const sendMessage = vi.fn();
     installChrome(sendMessage);
     const { ContentRuntime } = await import("../../src/content/index");
     const runtime = new ContentRuntime() as unknown as RuntimeContract;
     runtime.prefs = {
       ...MY_CONTENT_ON,
-      enabledContentTypes: ["remote"],
-      contentSource: "remote",
-      remoteEndpoint: "https://provider.example/cards",
+      enabledContentTypes: ["calendar"],
       domainPlacementPresets: [{
         hostnamePattern: "localhost",
         panelXPercent: 70,
@@ -276,10 +274,7 @@ describe("ContentRuntime request ordering", () => {
     runtime.prefs = {
       ...MY_CONTENT_ON,
       allowedDomains: ["localhost"],
-      enabledContentTypes: ["remote"],
-      contentSource: "remote",
-      remoteEndpoint: "https://provider.example/cards",
-      providerRecommendationsEnabled: true,
+      enabledContentTypes: ["calendar"],
     };
     runtime.started = true;
 
@@ -290,8 +285,8 @@ describe("ContentRuntime request ordering", () => {
     runtime.destroy();
   });
 
-  it("turns a malformed runtime response into one local card", async () => {
-    const sendMessage = vi.fn().mockResolvedValue({ ok: true, response: {} });
+  it("builds one local card without messaging the background", async () => {
+    const sendMessage = vi.fn();
     installChrome(sendMessage);
     Object.defineProperty(document, "elementsFromPoint", {
       configurable: true,
@@ -304,10 +299,7 @@ describe("ContentRuntime request ordering", () => {
     runtime.prefs = {
       ...MY_CONTENT_ON,
       allowedDomains: ["localhost"],
-      enabledContentTypes: ["remote"],
-      contentSource: "remote",
-      remoteEndpoint: "https://provider.example/cards",
-      providerRecommendationsEnabled: true,
+      enabledContentTypes: ["calendar"],
       preferDomainPlacementPresets: true,
       domainPlacementPresets: [
         {
@@ -325,9 +317,10 @@ describe("ContentRuntime request ordering", () => {
 
     runtime.runCycle();
     await vi.waitFor(() => {
-      expect(sendMessage).toHaveBeenCalledTimes(1);
       expect(runtime.contentCard?.source).toBe("local");
     });
+    expect(runtime.contentCard?.type).toBe("calendar");
+    expect(sendMessage).not.toHaveBeenCalled();
 
     runtime.destroy();
   });

@@ -10,27 +10,6 @@ export const PANEL_USAGE_MIN_PERCENT = 40;
 export const PANEL_USAGE_MAX_PERCENT = 88;
 export const PANEL_PADDING_MIN_PERCENT = 0;
 export const PANEL_PADDING_MAX_PERCENT = 20;
-export const PRECONFIGURED_AD_PROVIDER_PROFILES = [
-  {
-    id: "google_ad_manager",
-    label: "Google Ad Manager",
-    feedUrl: "YOUR_GOOGLE_AD_MANAGER_FEED_URL",
-    publisherKey: "YOUR_GOOGLE_AD_MANAGER_NETWORK_CODE",
-  },
-  {
-    id: "media_net",
-    label: "Media.net",
-    feedUrl: "YOUR_MEDIA_NET_FEED_URL",
-    publisherKey: "YOUR_MEDIA_NET_ACCOUNT_ID",
-  },
-  {
-    id: "carbon_ads",
-    label: "Carbon Ads",
-    feedUrl: "YOUR_CARBON_ADS_FEED_URL",
-    publisherKey: "YOUR_CARBON_ADS_PLACEMENT",
-  },
-] as const;
-
 export const SYSTEM_DOMAIN_PLACEMENT_PRESETS: DomainPlacementPreset[] = [
   {
     hostnamePattern: "www.reddit.com",
@@ -90,20 +69,7 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   panelSidePreference: "right",
   enabledContentTypes: ["calendar", "reminder", "image", "google_news"],
   fallbackMode: "calendar",
-  contentSource: "local",
-  remoteEndpoint: "",
-  apiAccounts: {
-    weatherLocation: "New York",
-    openWeatherApiKey: "YOUR_OPENWEATHER_KEY",
-    newsApiKey: "YOUR_NEWSAPI_KEY",
-    newsCountryCode: "us",
-    apiNinjasApiKey: "YOUR_API_NINJAS_KEY",
-    nasaApiKey: "DEMO_KEY",
-    marketAssetId: "bitcoin",
-    marketCurrency: "usd",
-  },
   panelTheme: "matched",
-  providerRecommendationsEnabled: true,
   debugShowAllWhitespace: false,
   siteRestructuringEnabled: true,
   googleSearchAiOverviewSide: "right",

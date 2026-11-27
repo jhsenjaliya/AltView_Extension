@@ -3,12 +3,10 @@ import { SitePreferencesController } from "./site-preferences";
 import { SAFETY_REASON_TEXT, type SafetyReason } from "../content/adapters/google-search-safety";
 import {
   getUserPreferences,
-  isValidRemoteEndpoint,
   saveUserPreferences,
   STORAGE_KEYS,
 } from "../shared/storage";
 import type {
-  ContentSourceMode,
   ContentType,
   FallbackMode,
   PanelSidePreference,
@@ -67,14 +65,8 @@ type LocalFallbackMode =
   | "reddit"
   | "google_news"
   | "x_news"
-  | "weather"
-  | "latest_news"
   | "joke"
-  | "quote"
-  | "photo_day"
-  | "market"
-  | "history"
-  | "ads";
+  | "quote";
 
 const CONTENT_ORDER: ContentType[] = [
   "calendar",
@@ -83,15 +75,8 @@ const CONTENT_ORDER: ContentType[] = [
   "reddit",
   "google_news",
   "x_news",
-  "weather",
-  "latest_news",
   "joke",
   "quote",
-  "photo_day",
-  "market",
-  "history",
-  "ads",
-  "remote",
 ];
 const LOCAL_FALLBACK_ORDER: LocalFallbackMode[] = [
   "calendar",
@@ -100,14 +85,8 @@ const LOCAL_FALLBACK_ORDER: LocalFallbackMode[] = [
   "reddit",
   "google_news",
   "x_news",
-  "weather",
-  "latest_news",
   "joke",
   "quote",
-  "photo_day",
-  "market",
-  "history",
-  "ads",
 ];
 
 interface UiState {
@@ -279,21 +258,6 @@ function derivedFallbackMode(): FallbackMode {
   return "none";
 }
 
-function derivedContentSource(): ContentSourceMode {
-  const hasRemote = uiState.enabledContentTypes.has("remote");
-  const hasLocal = LOCAL_FALLBACK_ORDER.some((mode) =>
-    uiState.enabledContentTypes.has(mode),
-  );
-
-  if (hasRemote && hasLocal) {
-    return "hybrid";
-  }
-  if (hasRemote) {
-    return "remote";
-  }
-  return "local";
-}
-
 function setActiveButton(button: HTMLButtonElement, active: boolean): void {
   button.classList.toggle("active", active);
   button.setAttribute("aria-pressed", active ? "true" : "false");
@@ -330,11 +294,6 @@ function previewStageSize(): { width: number; height: number } {
     width: Math.round(width),
     height: Math.round(height),
   };
-}
-
-function updateRemoteEndpointVisibility(): void {
-  const remoteGroup = byId<HTMLDivElement>("remoteEndpointGroup");
-  remoteGroup.hidden = !uiState.enabledContentTypes.has("remote");
 }
 
 function renderSizePreview(): void {
@@ -591,7 +550,6 @@ function applyContentTypeSelection(): void {
     const type = (button.dataset.contentType ?? "") as ContentType;
     setActiveButton(button, uiState.enabledContentTypes.has(type));
   });
-  updateRemoteEndpointVisibility();
 }
 
 function applySidePreferenceSelection(): void {
@@ -655,7 +613,6 @@ function setupContentTypeTiles(): void {
       void persistImmediate({
         enabledContentTypes: contentTypes,
         fallbackMode: derivedFallbackMode(),
-        contentSource: derivedContentSource(),
       });
     });
   });
@@ -683,12 +640,6 @@ function applyPreferencesToUi(prefs: UserPreferences, initialLoad: boolean): voi
     sitePreferences.load(prefs, activeTabContext.hostname);
   } else {
     sitePreferences.syncExternalPreferences(prefs);
-  }
-  byId<HTMLInputElement>("providerRecommendationsEnabled").checked =
-    prefs.providerRecommendationsEnabled;
-  const remoteInput = byId<HTMLInputElement>("remoteEndpoint");
-  if (document.activeElement !== remoteInput) {
-    remoteInput.value = prefs.remoteEndpoint;
   }
 
   uiState.panelUsagePercent = clamp(
@@ -744,40 +695,8 @@ function bootstrap(): void {
   setupContentTypeTiles();
   setupSidePreferenceTiles();
 
-  const remoteInput = byId<HTMLInputElement>("remoteEndpoint");
-  // Typing saves after a pause, not on every key: each save is a sync storage write, and sync
-  // storage refuses more than about two writes a second.
-  let remoteSaveTimer: ReturnType<typeof setTimeout> | undefined;
-  const handleRemoteEndpoint = () => {
-    clearTimeout(remoteSaveTimer);
-    remoteSaveTimer = undefined;
-    const trimmed = remoteInput.value.trim();
-    if (!isValidRemoteEndpoint(trimmed)) {
-      remoteInput.setCustomValidity("Use a blank or HTTPS remote endpoint.");
-      if (uiState.enabledContentTypes.has("remote")) {
-        setStatus("Remote endpoint must use HTTPS");
-      }
-      return;
-    }
-    remoteInput.setCustomValidity("");
-    if (trimmed !== lastOptionsSnapshot.remoteEndpoint) {
-      lastOptionsSnapshot = { ...lastOptionsSnapshot, remoteEndpoint: trimmed };
-      void persistImmediate({ remoteEndpoint: trimmed });
-    }
-  };
-  remoteInput.addEventListener("input", () => {
-    clearTimeout(remoteSaveTimer);
-    remoteSaveTimer = setTimeout(handleRemoteEndpoint, 600);
-  });
-  remoteInput.addEventListener("change", handleRemoteEndpoint);
-
   byId<HTMLInputElement>("enabled").addEventListener("change", () => {
     void saveEnabledImmediately();
-  });
-
-  byId<HTMLInputElement>("providerRecommendationsEnabled").addEventListener("change", (event) => {
-    const checked = (event.currentTarget as HTMLInputElement).checked;
-    void persistImmediate({ providerRecommendationsEnabled: checked });
   });
 
   window.addEventListener("resize", () => {

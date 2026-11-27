@@ -782,7 +782,7 @@
           <section class="section" id="myContentSourcesSection" data-feature-stage="beta" hidden>
             <h2 class="section-title">My content sources <span class="beta-badge">Beta</span></h2>
             <p class="section-note">
-              Choose what my content displays on allowed pages. Remote can run alongside local and social/news sources.
+              Choose what my content displays on allowed pages. Cards are generated on this device.
             </p>
 
             <div class="field">
@@ -811,18 +811,6 @@
                   <span class="tile-icon">𝕏</span>
                   <span>X News</span>
                 </button>
-                <button class="tile-btn" data-content-type="remote" type="button">
-                  <span class="tile-icon">🌐</span>
-                  <span>Remote URL</span>
-                </button>
-                <button class="tile-btn" data-content-type="weather" type="button">
-                  <span class="tile-icon">🌤️</span>
-                  <span>Weather</span>
-                </button>
-                <button class="tile-btn" data-content-type="latest_news" type="button">
-                  <span class="tile-icon">🗞️</span>
-                  <span>Latest News</span>
-                </button>
                 <button class="tile-btn" data-content-type="joke" type="button">
                   <span class="tile-icon">😂</span>
                   <span>Joke</span>
@@ -831,41 +819,11 @@
                   <span class="tile-icon">💬</span>
                   <span>Quote</span>
                 </button>
-                <button class="tile-btn" data-content-type="photo_day" type="button">
-                  <span class="tile-icon">🖼️</span>
-                  <span>Photo Day</span>
-                </button>
-                <button class="tile-btn" data-content-type="market" type="button">
-                  <span class="tile-icon">📈</span>
-                  <span>Market</span>
-                </button>
-                <button class="tile-btn" data-content-type="history" type="button">
-                  <span class="tile-icon">📚</span>
-                  <span>History</span>
-                </button>
-                <button class="tile-btn" data-content-type="ads" type="button">
-                  <span class="tile-icon">💰</span>
-                  <span>Ads</span>
-                </button>
               </div>
-            </div>
-
-            <div class="field toggle-field">
-              <div>
-                <label class="label" for="providerRecommendationsEnabled">External recommendations</label>
-                <div class="hint">Allow remote endpoints, API-backed sources, and configured ad feeds. Turn off to guarantee local-only content.</div>
-              </div>
-              <input class="check" id="providerRecommendationsEnabled" type="checkbox" />
-            </div>
-
-            <div class="field" id="remoteEndpointGroup">
-              <label class="label" for="remoteEndpoint">Remote endpoint URL</label>
-              <input class="control" id="remoteEndpoint" type="url" placeholder="https://api.example.com/cards" />
-              <div class="hint">Used when Remote URL tile is enabled.</div>
             </div>
 
             <div class="hint">
-              Rotation is automatic by time of day: weather in the morning, headline-heavy at midday, lighter content later.
+              Rotation is automatic by time of day: quotes and plans in the morning, headlines at midday, lighter content later.
             </div>
           </section>
         </section>

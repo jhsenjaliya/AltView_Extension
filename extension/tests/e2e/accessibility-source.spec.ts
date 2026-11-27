@@ -27,51 +27,28 @@ async function setSyncPreferences(
   await extensionPage.close();
 }
 
-test("always discloses externally sourced cards", async ({ page, context, extensionId }) => {
-  let providerRequest: unknown = null;
-  await context.route("https://provider.test/cards", async (route) => {
-    providerRequest = route.request().postDataJSON();
-    await route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify({
-        cards: [
-          {
-            id: "e2e-remote-card",
-            type: "remote",
-            source: "remote",
-            title: "Fixture recommendation",
-            body: "Remote fixture body",
-            source_label: "Fixture Provider",
-            confidence: 0.98,
-          },
-        ],
-      }),
-    });
+test("shows local cards without a source line or any off-device request", async ({ page, context, extensionId }) => {
+  const externalRequests: string[] = [];
+  context.on("request", (request) => {
+    const url = request.url();
+    if (!url.startsWith("http://127.0.0.1:4173/") && !url.startsWith("chrome-extension://")) {
+      externalRequests.push(url);
+    }
   });
   await setSyncPreferences(context, extensionId, {
     enabled: true,
     preferDomainPlacementPresets: true,
     domainPlacementPresets: [RAIL_PRESET],
-    enabledContentTypes: ["remote"],
+    enabledContentTypes: ["calendar"],
     fallbackMode: "calendar",
-    contentSource: "remote",
-    remoteEndpoint: "https://provider.test/cards",
-    providerRecommendationsEnabled: true,
   });
 
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(`${FIXTURE_ROOT}/right-rail.html?seed=7`);
-  const source = page.locator("#myspace-assist-host .source");
-  await expect(source).toBeVisible();
-  await expect(source).toContainText("Fixture Provider");
-  expect(providerRequest).toMatchObject({
-    request_id: expect.any(String),
-    page_context: expect.objectContaining({ domain: "127.0.0.1" }),
-    placement: expect.objectContaining({ mode: "panel" }),
-    user_preferences: expect.any(Object),
-  });
-  expect(JSON.stringify(providerRequest)).not.toContain(`${FIXTURE_ROOT}/right-rail.html`);
+  const panel = page.locator("#myspace-assist-host");
+  await expect(panel).toBeVisible();
+  await expect(panel.locator(".source")).toBeHidden();
+  expect(externalRequests).toEqual([]);
 });
 
 test("supports keyboard-only panel resizing and reduced motion", async ({ page, context, extensionId }) => {

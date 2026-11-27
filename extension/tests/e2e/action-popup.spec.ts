@@ -36,6 +36,9 @@ test("opens config.html as an extension page without layout overflow or removed 
     await expect(extensionPage.locator("#saveButton")).toHaveCount(0);
     await expect(extensionPage.locator("#closeButtonFooter")).toHaveCount(0);
     await expect(extensionPage.locator("#weatherLocation")).toHaveCount(0);
+    await expect(extensionPage.locator("#remoteEndpoint")).toHaveCount(0);
+    await expect(extensionPage.locator("#providerRecommendationsEnabled")).toHaveCount(0);
+    await expect(extensionPage.locator('[data-content-type="ads"], [data-content-type="weather"]')).toHaveCount(0);
     await expect(extensionPage.locator('input[name="panelTheme"]')).toHaveCount(0);
     await expect(extensionPage.locator("#debugShowAllWhitespace")).toHaveCount(0);
     const dimensions = await extensionPage.evaluate(() => ({
@@ -190,34 +193,4 @@ test("resizes the preview with the mouse and ends the drag on release", async ({
         panelOccupancyPercent?: number;
       })?.panelOccupancyPercent),
   ).toBe(afterDrag);
-});
-
-test("auto-saves settings while a stale endpoint sits in the hidden remote field", async ({ context, extensionId }) => {
-  const extensionPage = await context.newPage();
-  await extensionPage.setViewportSize({ width: 400, height: 600 });
-  await extensionPage.goto(`chrome-extension://${extensionId}/config.html`);
-  await extensionPage.locator("#siteDomain").selectOption("google.com");
-  await extensionPage.evaluate(() => {
-    document.getElementById("siteContentBoxesRow")?.removeAttribute("hidden");
-  });
-  await extensionPage.getByRole("switch", { name: "Show my content", exact: true }).check();
-  await expect(extensionPage.locator("#remoteEndpointGroup")).toBeHidden();
-  await extensionPage.locator("#remoteEndpoint").evaluate((input) => {
-    (input as HTMLInputElement).value = "http://insecure.example/cards";
-  });
-  await extensionPage.click('[data-panel-side="left"]');
-
-  await expect(extensionPage.locator("#status")).toHaveText("Saved");
-
-  const reader = await context.newPage();
-  await reader.goto(`chrome-extension://${extensionId}/config.html`);
-  const stored = await reader.evaluate(
-    async () =>
-      (await chrome.storage.sync.get("myspace_user_preferences")).myspace_user_preferences as {
-        panelSidePreference?: string;
-        remoteEndpoint?: string;
-      },
-  );
-  expect(stored.panelSidePreference).toBe("left");
-  expect(stored.remoteEndpoint).toBe("");
 });

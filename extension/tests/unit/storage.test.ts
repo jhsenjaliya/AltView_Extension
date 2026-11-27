@@ -95,10 +95,10 @@ describe("preference storage migration", () => {
   it("applies quick successive saves in order without losing either", async () => {
     installStorage({});
     await Promise.all([
-      saveUserPreferences({ remoteEndpoint: "https://a.example" }),
-      saveUserPreferences({ providerRecommendationsEnabled: false }),
+      saveUserPreferences({ panelTheme: "mist" }),
+      saveUserPreferences({ maxAssistBoxes: 3 }),
     ]);
-    expect(await getUserPreferences()).toMatchObject({ remoteEndpoint: "https://a.example", providerRecommendationsEnabled: false });
+    expect(await getUserPreferences()).toMatchObject({ panelTheme: "mist", maxAssistBoxes: 3 });
   });
 
   it("normalizes partial domain overrides without granting a neighboring permission", async () => {
@@ -143,10 +143,7 @@ describe("preference storage migration", () => {
       allowedDomains: ["example.com"],
       blockedDomains: ["private.example.com"],
       disabledSiteAdapters: ["google-search-ai-overview:www.google.com"],
-      contentSource: "hybrid",
-      enabledContentTypes: ["remote", "calendar"],
-      remoteEndpoint: "https://provider.example/cards",
-      providerRecommendationsEnabled: false,
+      enabledContentTypes: ["calendar"],
     });
   });
 
@@ -198,10 +195,28 @@ describe("preference storage migration", () => {
     expect(written).not.toHaveProperty("showSourceBadge");
   });
 
-  it("normalizes non-HTTPS remote endpoints to blank", async () => {
-    installStorage({ remoteEndpoint: "http://provider.example/cards" });
+  it("drops parked provider settings and content types from old settings on the next save", async () => {
+    const storage = installStorage({
+      contentSource: "remote",
+      enabledContentTypes: ["remote", "weather", "ads"],
+      fallbackMode: "weather",
+      remoteEndpoint: "https://provider.example/cards",
+      providerRecommendationsEnabled: true,
+      apiAccounts: { openWeatherApiKey: "stored-key" },
+    });
 
-    expect((await getUserPreferences()).remoteEndpoint).toBe("");
+    expect(await getUserPreferences()).toMatchObject({
+      enabledContentTypes: ["calendar"],
+      fallbackMode: "calendar",
+    });
+
+    await saveUserPreferences({ panelTheme: "mist" });
+
+    const written = storage.myspace_user_preferences;
+    for (const parked of ["contentSource", "remoteEndpoint", "providerRecommendationsEnabled", "apiAccounts"]) {
+      expect(written).not.toHaveProperty(parked);
+    }
+    expect(written?.enabledContentTypes).toEqual(["calendar"]);
   });
 
   it("gives a fresh install the default padding, not one derived from default sizes", async () => {

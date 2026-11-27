@@ -1,7 +1,5 @@
-import { contentApiServer } from "./content-api-server";
 import { adapterSafetyKey } from "../shared/constants";
 import { getUserPreferences, STORAGE_KEYS } from "../shared/storage";
-import type { ContentRequestPayload } from "../shared/types";
 
 const ENABLED_BADGE_COLOR = "#2f855a";
 const DISABLED_BADGE_COLOR = "#6b7280";
@@ -88,42 +86,6 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
   void updateActionState(enabled);
 });
 
-
-chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
-
-  if (message?.type !== "MYSPACE_ASSIST_CONTENT_REQUEST") {
-    return false;
-  }
-
-  const payload = message.payload as ContentRequestPayload | undefined;
-
-  if (!payload) {
-    sendResponse({
-      ok: false,
-      error: "MISSING_PAYLOAD",
-    });
-    return false;
-  }
-
-  void contentApiServer
-    .enqueue(payload)
-    .then((response) => {
-      sendResponse({
-        ok: true,
-        response,
-      });
-    })
-    .catch((error: unknown) => {
-      const messageText =
-        error instanceof Error ? error.message : String(error ?? "UNKNOWN_ERROR");
-      sendResponse({
-        ok: false,
-        error: messageText,
-      });
-    });
-
-  return true;
-});
 
 /* Google layout safety: a tab whose layout was disabled after a failure gets a badge. */
 

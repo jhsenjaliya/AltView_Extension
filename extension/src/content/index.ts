@@ -37,10 +37,8 @@ import {
 } from "../shared/storage";
 import type {
   AssistContentCard,
-  ContentSourceMode,
   ContentType,
   ContentRequestPayload,
-  ContentResponsePayload,
   DomainPlacementPreset,
   FallbackMode,
   PageStyleProfile,
@@ -56,12 +54,6 @@ import type {
 } from "../shared/types";
 
 declare const __MYSPACE_ACCEPTANCE__: boolean;
-
-interface ContentApiMessageResponse {
-  ok: boolean;
-  response?: ContentResponsePayload;
-  error?: string;
-}
 
 const MIN_CYCLE_GAP_MS = 100;
 
@@ -315,14 +307,8 @@ type LocalFallbackMode =
   | "reddit"
   | "google_news"
   | "x_news"
-  | "weather"
-  | "latest_news"
   | "joke"
-  | "quote"
-  | "photo_day"
-  | "market"
-  | "history"
-  | "ads";
+  | "quote";
 const LOCAL_FALLBACK_ORDER: LocalFallbackMode[] = [
   "calendar",
   "reminder",
@@ -330,51 +316,14 @@ const LOCAL_FALLBACK_ORDER: LocalFallbackMode[] = [
   "reddit",
   "google_news",
   "x_news",
-  "weather",
-  "latest_news",
   "joke",
   "quote",
-  "photo_day",
-  "market",
-  "history",
-  "ads",
 ];
 
 function fallbackModesFromPreferences(prefs: UserPreferences | null): FallbackMode[] {
   const enabled = new Set<ContentType>(prefs?.enabledContentTypes ?? ["calendar"]);
   const localModes = LOCAL_FALLBACK_ORDER.filter((mode) => enabled.has(mode));
   return localModes.length > 0 ? localModes : ["none"];
-}
-
-function isAsyncBackedContentType(contentType: ContentType): boolean {
-  return (
-    contentType === "weather" ||
-    contentType === "latest_news" ||
-    contentType === "joke" ||
-    contentType === "quote" ||
-    contentType === "photo_day" ||
-    contentType === "market" ||
-    contentType === "history" ||
-    contentType === "ads" ||
-    contentType === "remote"
-  );
-}
-
-function deriveContentSource(
-  prefs: UserPreferences | null,
-  localModes: FallbackMode[],
-): ContentSourceMode {
-  const enabled = new Set<ContentType>(prefs?.enabledContentTypes ?? ["calendar"]);
-  const hasExternal = [...enabled].some((type) => isAsyncBackedContentType(type));
-  const hasLocal = localModes.some((mode) => mode !== "none");
-
-  if (hasExternal && hasLocal) {
-    return "hybrid";
-  }
-  if (hasExternal) {
-    return "remote";
-  }
-  return "local";
 }
 
 function sidePriority(
@@ -468,7 +417,6 @@ export class ContentRuntime {
 
   private contentCard: AssistContentCard | null = null;
   private contentRequestKey = "";
-  private contentRequestInFlight = false;
   private failureLogged = false;
   private storageListener:
     | ((
@@ -625,7 +573,6 @@ export class ContentRuntime {
     this.stablePlacements = [];
     this.contentCard = null;
     this.contentRequestKey = "";
-    this.contentRequestInFlight = false;
     this.renderHidden(this.getDisableReason());
   }
 
@@ -952,10 +899,9 @@ export class ContentRuntime {
     const localModes = fallbackModesFromPreferences(this.prefs);
     const enabledTypes = this.prefs?.enabledContentTypes ?? ["calendar"];
     const selectedContentType = selectRotatingContentType(enabledTypes, new Date());
-    const fallbackMode =
-      selectedContentType === "remote"
-        ? localModes[0] ?? "calendar"
-        : (selectedContentType as FallbackMode);
+    const fallbackMode: FallbackMode = localModes.includes(selectedContentType)
+      ? selectedContentType
+      : localModes[0] ?? "calendar";
 
     return {
       requestId:
@@ -971,11 +917,6 @@ export class ContentRuntime {
         fallbackMode,
         selectedContentType,
         enabledContentTypes: [...enabledTypes],
-        contentSource: deriveContentSource(this.prefs, localModes),
-        remoteEndpoint: this.prefs?.remoteEndpoint ?? "",
-        apiAccounts: this.prefs?.apiAccounts ?? DEFAULT_PREFERENCES.apiAccounts,
-        providerRecommendationsEnabled:
-          this.prefs?.providerRecommendationsEnabled ?? false,
       },
     };
   }
@@ -1010,69 +951,10 @@ export class ContentRuntime {
     if (key === this.contentRequestKey && this.contentCard) {
       return;
     }
-    if (this.contentRequestInFlight && key === this.contentRequestKey) {
-      return;
-    }
 
     this.contentRequestKey = key;
-    const shouldWaitForAsyncContent =
-      payload.preferences.providerRecommendationsEnabled &&
-      payload.preferences.contentSource !== "local" &&
-      isAsyncBackedContentType(payload.preferences.selectedContentType);
-    this.contentCard = shouldWaitForAsyncContent
-      ? null
-      : this.requestFallbackCard(payload);
-
-    if (!shouldWaitForAsyncContent) {
-      this.contentRequestInFlight = false;
-      return;
-    }
-
-    if (typeof chrome === "undefined" || !chrome.runtime?.sendMessage) {
-      this.contentCard = this.requestFallbackCard(payload);
-      this.contentRequestInFlight = false;
-      return;
-    }
-
-    this.contentRequestInFlight = true;
-    const requestKey = key;
-
-    let request: Promise<unknown>;
-    try {
-      request = chrome.runtime.sendMessage({
-        type: "MYSPACE_ASSIST_CONTENT_REQUEST",
-        payload,
-      });
-    } catch {
-      // The extension was reloaded or updated under this page.
-      this.contentCard = this.requestFallbackCard(payload);
-      this.contentRequestInFlight = false;
-      return;
-    }
-
-    void request
-      .then((response) => {
-        if (this.contentRequestKey !== requestKey) {
-          return;
-        }
-
-        const typed = response as ContentApiMessageResponse | undefined;
-        this.contentCard =
-          typed?.ok && typed.response?.card
-            ? typed.response.card
-            : this.requestFallbackCard(payload);
-      })
-      .catch(() => {
-        if (this.contentRequestKey === requestKey) {
-          this.contentCard = this.requestFallbackCard(payload);
-        }
-      })
-      .finally(() => {
-        if (this.contentRequestKey === requestKey) {
-          this.contentRequestInFlight = false;
-          this.requestRunCycle();
-        }
-      });
+    // Content boxes show local cards only; external providers are parked (see git history).
+    this.contentCard = this.requestFallbackCard(payload);
   }
 
   /** Tells the background script when an adapter latched, so the tab's icon can say so. */
@@ -1321,7 +1203,6 @@ export class ContentRuntime {
         this.stablePlacements = [];
         this.contentCard = null;
         this.contentRequestKey = "";
-        this.contentRequestInFlight = false;
         this.renderHidden("BLOCKED_SITE");
         return;
       }

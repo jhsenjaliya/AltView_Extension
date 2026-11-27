@@ -1407,10 +1407,8 @@ export class PanelInjector {
 
     const title = content?.title ?? "AltView";
     const body = content?.body ?? "Whitespace reserved for assistive content.";
-    const source =
-      content && (content.source === "remote" || content.source === "api")
-        ? `Source: ${content.sourceLabel ?? content.source}`
-        : "";
+    // Local cards carry no source line; the attribution slot stays for parked external providers.
+    const source = "";
 
     if (domRefs.title && domRefs.title.textContent !== title) {
       domRefs.title.textContent = title;

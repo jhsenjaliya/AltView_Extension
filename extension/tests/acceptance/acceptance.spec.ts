@@ -1,5 +1,4 @@
 import { mkdir, writeFile } from "node:fs/promises";
-import { setTimeout as delay } from "node:timers/promises";
 import os from "node:os";
 import path from "node:path";
 import type { BrowserContext, Page } from "@playwright/test";
@@ -124,8 +123,6 @@ test("meets repository-controlled success thresholds", async ({ page, context, e
     domainPlacementPresets: [],
     enabledContentTypes: ["calendar"],
     fallbackMode: "calendar",
-    contentSource: "local",
-    providerRecommendationsEnabled: false,
     panelTheme: "matched",
     debugShowAllWhitespace: false,
   });
@@ -241,54 +238,6 @@ test("meets repository-controlled success thresholds", async ({ page, context, e
 
   const extensionPage = await context.newPage();
   await extensionPage.goto(`chrome-extension://${extensionId}/config.html`);
-  await context.route("https://acceptance-timeout.test/cards", async (route) => {
-    await delay(480);
-    await route.abort("timedout").catch(() => undefined);
-  });
-  const fallbackLatencies: number[] = [];
-  for (const seed of SEEDS) {
-    const latency = await extensionPage.evaluate(async (requestSeed) => {
-      const started = performance.now();
-      const response = await chrome.runtime.sendMessage({
-        type: "MYSPACE_ASSIST_CONTENT_REQUEST",
-        payload: {
-          requestId: `acceptance-fallback-${requestSeed}`,
-          pageContext: {
-            urlClass: "other",
-            domain: "127.0.0.1",
-            titleTokens: ["acceptance"],
-            queryTokens: [],
-            language: "en",
-          },
-          placement: { mode: "panel", width: 320, height: 180 },
-          preferences: {
-            fallbackMode: "calendar",
-            selectedContentType: "remote",
-            enabledContentTypes: ["remote"],
-            contentSource: "remote",
-            remoteEndpoint: "https://acceptance-timeout.test/cards",
-            apiAccounts: {
-              weatherLocation: "New York",
-              openWeatherApiKey: "",
-              newsApiKey: "",
-              newsCountryCode: "us",
-              apiNinjasApiKey: "",
-              nasaApiKey: "DEMO_KEY",
-              marketAssetId: "bitcoin",
-              marketCurrency: "usd",
-            },
-            providerRecommendationsEnabled: true,
-          },
-        },
-      }) as { ok?: boolean; response?: { card?: { source?: string } } };
-      if (!response.ok || response.response?.card?.source !== "local") {
-        return Number.POSITIVE_INFINITY;
-      }
-      return performance.now() - started;
-    }, seed);
-    fallbackLatencies.push(latency);
-  }
-
   let overflowIncidents = 0;
   for (const width of [480, 540, 560]) {
     await extensionPage.setViewportSize({ width, height: 720 });
@@ -317,8 +266,6 @@ test("meets repository-controlled success thresholds", async ({ page, context, e
           },
         ],
         enabledContentTypes: ["calendar"],
-        contentSource: "local",
-        providerRecommendationsEnabled: false,
         debugShowAllWhitespace: false,
       },
     });
@@ -344,9 +291,6 @@ test("meets repository-controlled success thresholds", async ({ page, context, e
   const panelSelectionRate =
     eligibleModes.filter((mode) => mode === "panel").length / eligibleModes.length;
   const overlapRate = overlapIncidents / Math.max(1, overlapSamples);
-  const fallbackRate =
-    fallbackLatencies.filter((latency) => latency <= 500).length /
-    fallbackLatencies.length;
   const colorMatchRate =
     colorDifferences.filter((difference) => difference <= 3).length /
     Math.max(1, colorDifferences.length);
@@ -380,12 +324,6 @@ test("meets repository-controlled success thresholds", async ({ page, context, e
       threshold: "overlap rate < 0.02",
       passed: overlapRate < 0.02,
       samples: overlapSamples,
-    },
-    "SC-005": {
-      value: fallbackRate,
-      threshold: ">= 0.80 local fallback within 500ms",
-      passed: fallbackRate >= 0.8,
-      samples: fallbackLatencies.length,
     },
     "SC-007": {
       value: overflowIncidents,
@@ -444,7 +382,6 @@ test("meets repository-controlled success thresholds", async ({ page, context, e
     measurements: {
       layoutShifts,
       placementLatenciesMs: placementLatencies,
-      fallbackLatenciesMs: fallbackLatencies,
       colorDifferencesCiede2000: colorDifferences,
       eligibleModes,
       tallModes,

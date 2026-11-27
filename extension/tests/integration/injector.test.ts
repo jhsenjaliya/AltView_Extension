@@ -252,7 +252,7 @@ describe("PanelInjector", () => {
 
     injector.destroy();
   });
-  it("always discloses external cards and omits disclosure for local cards", () => {
+  it("omits the source line for local cards", () => {
     const injector = new PanelInjector();
     const placement: PanelPlacement[] = [
       {
@@ -268,23 +268,6 @@ describe("PanelInjector", () => {
     injector.render(panelDecision(), {
       placements: placement,
       content: {
-        id: "remote-card",
-        type: "remote",
-        source: "remote",
-        title: "Remote title",
-        body: "Remote body",
-        sourceLabel: "Required provider",
-        generatedAt: new Date().toISOString(),
-      },
-    });
-    const host = document.getElementById("myspace-assist-host") as HTMLDivElement;
-    const source = host.shadowRoot?.querySelector<HTMLElement>(".source");
-    expect(source?.textContent).toContain("Required provider");
-    expect(source?.style.display).toBe("block");
-
-    injector.render(panelDecision(), {
-      placements: placement,
-      content: {
         id: "local-card",
         type: "calendar",
         source: "local",
@@ -293,6 +276,8 @@ describe("PanelInjector", () => {
         generatedAt: new Date().toISOString(),
       },
     });
+    const host = document.getElementById("myspace-assist-host") as HTMLDivElement;
+    const source = host.shadowRoot?.querySelector<HTMLElement>(".source");
     expect(source?.textContent).toBe("");
     expect(source?.style.display).toBe("none");
     injector.destroy();
