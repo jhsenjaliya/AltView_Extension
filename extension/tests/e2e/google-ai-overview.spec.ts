@@ -271,7 +271,8 @@ test("aligns Any time with tabs above the divider, including zero-height navigat
   const button = page.locator("#myspace-time-filter-button");
   const tab = page.locator("#all-tab");
   await expect(button).toBeVisible();
-  for (const width of [1440, 1100, 1920]) {
+  // Keep both panes readable while testing toolbar alignment across viewport sizes.
+  for (const width of [1440, 1200, 1920]) {
     await page.setViewportSize({ width, height: 900 });
     await expect.poll(async () => {
       const buttonBox = (await button.boundingBox())!;

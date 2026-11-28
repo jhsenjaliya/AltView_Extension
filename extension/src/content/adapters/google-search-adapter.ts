@@ -750,6 +750,15 @@ export class GoogleSearchAdapter implements SiteAdapter {
     // Result typography reflows every result. Installed with the other pane writes, it is part of
     // the one layout the pin and the checks below measure, rather than invalidating it after them.
     this.installResultStyles(doc);
+    if (keepNativeResults && isGrid && nativeResultsBox) {
+      // Google's results can start on a later track and extend into the usual rail track.
+      // Shift only the rail inside that track, leaving the native results box untouched.
+      const overlap = Math.ceil(nativeResultsBox.right - railHost.getBoundingClientRect().left);
+      if (overlap > 0) {
+        this.ledger.setStyle(railHost, "margin-left", `${overlap}px`, "important");
+        this.ledger.setStyle(railHost, "width", `calc(100% - ${overlap}px)`, "important");
+      }
+    }
     this.leftOverviewPane = null;
     this.paneFrame = centerCol && !customAnswers
       ? { rcnt, isGrid, isFlex, unsided: captureSideStyles([centerCol, railHost]) }

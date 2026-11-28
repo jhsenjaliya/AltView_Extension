@@ -33,9 +33,15 @@ for (const side of ["left", "right"] as const) {
     const ai = (await pane.boundingBox())!;
     const results = (await page.locator("#rso .g").boundingBox())!;
     expect(side === "left" ? ai.x + ai.width : results.x + results.width).toBeLessThanOrEqual(side === "left" ? results.x : ai.x);
-    expect(await page.locator("#rcnt").evaluate((node) => parseFloat(getComputedStyle(node).gridTemplateColumns))).toBe(278);
+    const leftGutter = () => page.locator("#rcnt").evaluate((node) => parseFloat(getComputedStyle(node).gridTemplateColumns));
+    expect(await leftGutter()).toBe(278);
     await enable(true, true);
-    await expect.poll(() => page.locator("#rcnt").evaluate((node) => parseFloat(getComputedStyle(node).gridTemplateColumns))).toBeLessThan(278);
+    if (side === "left") {
+      await expect.poll(leftGutter).toBeLessThan(278);
+    } else {
+      await expect(pane).toHaveCSS("padding-left", "70px");
+      expect(await leftGutter()).toBe(278);
+    }
     const trigger = page.locator("#myspace-google-paa > button");
     await expect(trigger).toBeVisible();
     const tools = (await page.locator("#hdtb-tls").boundingBox())!;
@@ -277,6 +283,7 @@ test("preserves sticky follow-up wrapper in AI Overview and avoids clipping wide
   await expect(page.locator("#center_col #rso #eKIzJc[data-myspace-ai-pinned]")).toBeVisible();
   const pinnedBox = (await page.locator("#eKIzJc").boundingBox())!;
   const resultsBox = (await page.locator("#organic-1").boundingBox())!;
+  expect(resultsBox.x).toBe(104); // Native results start on grid line 3.
   expect(pinnedBox.x).toBeGreaterThanOrEqual(resultsBox.x + resultsBox.width);
   const slotBox = (await page.locator("#rhs > .myspace-ai-slot").boundingBox())!;
   expect(Math.abs(slotBox.x - pinnedBox.x)).toBeLessThanOrEqual(1);
