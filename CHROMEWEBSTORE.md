@@ -44,7 +44,9 @@ AltView runs entirely in your browser. It makes no network requests of its own, 
 
 **Graphics:** see [Graphics and assets](#graphics-and-assets).
 
-**Official URL / Homepage URL:** https://jhsenjaliya.github.io/altview.github.io/
+**Homepage URL:** https://jhsenjaliya.github.io/altview.github.io/
+
+**Official URL:** Optional. Select the site after verifying it in Google Search Console.
 
 **Support URL:** https://jhsenjaliya.github.io/altview.github.io/support/
 
