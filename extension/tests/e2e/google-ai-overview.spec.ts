@@ -1050,6 +1050,9 @@ test.describe("extra sections in the side column", () => {
     const logoDefault = (await page.locator("#logo").boundingBox())!;
     const resultsDefault = (await page.locator("#center_col").boundingBox())!;
     const sideDefault = (await side.boundingBox())!;
+    await expect(side).toHaveCSS("background-image", /linear-gradient/);
+    await expect(side).toHaveCSS("background-size", /1px min\(/);
+    await expect(side).toHaveCSS("padding", "16px 32px 16px 56px");
     // With Maximize content space off, left alignment (logo + results at 260px + 20px gap = 280px) is preserved.
     expect(resultsDefault.x).toBe(280);
     expect(sideDefault.x).toBeGreaterThanOrEqual(resultsDefault.x + resultsDefault.width - 2);
@@ -1062,7 +1065,9 @@ test.describe("extra sections in the side column", () => {
     await expect(maximizeSwitch).not.toBeChecked();
     await maximizeSwitch.click();
     await page.bringToFront();
-    await expect(side).toHaveCSS("padding-left", "70px");
+    await expect(side).toHaveCSS("padding-left", "86px");
+    await expect(side).toHaveCSS("padding-right", "32px");
+    await expect(side).toHaveCSS("background-position", "31px 16px");
 
     const logoBox = (await page.locator("#logo").boundingBox())!;
     const mapBox = (await page.locator("#map-block").boundingBox())!;

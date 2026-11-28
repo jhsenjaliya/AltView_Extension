@@ -432,7 +432,8 @@ describe("Google side column for extra sections", () => {
     expect(center.style.gridRow).toBe("2");
     expect(side.style.gridColumn).toBe("14 / -1");
     expect(side.style.gridRow).toBe("2");
-    expect(side.style.paddingLeft).toBe("70px");
+    expect(side.style.paddingLeft).toBe("86px");
+    expect(side.style.paddingRight).toBe("32px");
     expect(rcnt.style.gridTemplateColumns).toBe(tracks);
     expect(document.getElementById("searchform")!.style.gridTemplateColumns).toBe(tracks);
     expect(mapGrid.style.gridTemplateColumns).toBe(tracks);
@@ -468,8 +469,7 @@ describe("Google side column for extra sections", () => {
     expect(side.style.maxWidth).toBe("600px");
     expect(side.style.boxSizing).toBe("border-box");
     expect(side.style.marginLeft).toBe("0px");
-    expect(side.style.paddingLeft).toBe("40px");
-    expect(side.style.paddingRight).toBe("24px");
+    expect(side.style.padding).toBe("16px 32px 16px 56px");
 
     adapter.restore();
     expect(document.getElementById("myspace-google-side")).toBeNull();

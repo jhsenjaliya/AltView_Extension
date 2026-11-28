@@ -87,7 +87,9 @@ const AI_OVERVIEW_MAX_TEXT_WIDTH_PX = 720;
 
 // Widest the side column of extra sections grows; Google designs those sections for 652px.
 const SIDE_COLUMN_MAX_WIDTH_PX = 600;
-const SIDE_COLUMN_EDGE_PADDING = "24px";
+const SIDE_COLUMN_INNER_PADDING_PX = 56;
+const SIDE_COLUMN_EDGE_PADDING_PX = 32;
+const SIDE_COLUMN_DIVIDER_INSET_PX = 16;
 const SIDE_COLUMN_MIN_WIDTH_PX = 360;
 
 export interface TimeFilterOption {
@@ -1281,10 +1283,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
       this.ledger.setStyle(host, "min-width", "0", "important");
       this.ledger.setStyle(host, "width", "100%", "important");
       this.ledger.setStyle(host, "max-width", `${SIDE_COLUMN_MAX_WIDTH_PX}px`, "important");
-      this.ledger.setStyle(host, "box-sizing", "border-box", "important");
       this.ledger.setStyle(host, "margin-left", "0", "important");
-      this.ledger.setStyle(host, "padding-left", PANE_WHITESPACE_PADDING, "important");
-      this.ledger.setStyle(host, "padding-right", SIDE_COLUMN_EDGE_PADDING, "important");
       this.stopCentering();
       if (this.maximizeContentSpace) {
         const recenter = () => this.centerLayout(doc, rcnt, centerCol, host);
@@ -1313,6 +1312,13 @@ export class GoogleSearchAdapter implements SiteAdapter {
     column.setAttribute("data-myspace-managed", "true");
     column.setAttribute("role", "complementary");
     column.setAttribute("aria-label", "More from this search");
+    column.style.boxSizing = "border-box";
+    column.style.padding = `16px ${SIDE_COLUMN_EDGE_PADDING_PX}px 16px ${SIDE_COLUMN_INNER_PADDING_PX}px`;
+    const dividerColor = "color-mix(in srgb, currentColor 20%, transparent)";
+    column.style.backgroundImage = `linear-gradient(to bottom, transparent, ${dividerColor} 8%, ${dividerColor} 92%, transparent)`;
+    column.style.backgroundRepeat = "no-repeat";
+    column.style.backgroundPosition = `${SIDE_COLUMN_DIVIDER_INSET_PX}px 16px`;
+    column.style.backgroundSize = "1px min(480px, calc(100% - 32px))";
     this.ledger.recordCreatedElement(column);
     if (rcnt && this.layoutParent(centerCol) === rcnt && win.getComputedStyle(rcnt).display === "grid") {
       // An in-flow grid item; attachSideHost places it on the results' grid row and columns.
@@ -1320,7 +1326,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
       return column;
     }
     // Other layouts: positioned beside the results column without touching its flow.
-    column.style.cssText = "position:absolute;box-sizing:border-box;";
+    column.style.position = "absolute";
     doc.body.appendChild(column);
     const position = () => {
       const bounds = centerCol.getBoundingClientRect();
@@ -1632,8 +1638,9 @@ export class GoogleSearchAdapter implements SiteAdapter {
     // Extra sections can occupy the rail before Google's overview streams in. Use the same
     // horizontal anchor for both, so switching to the overview cannot move the page grid.
     if (this.leftOverviewPane !== centerCol) {
-      const basePadding = Number.parseFloat(PANE_WHITESPACE_PADDING);
-      const edgePadding = Number.parseFloat(rail.id === "myspace-google-side" ? SIDE_COLUMN_EDGE_PADDING : RIGHT_EDGE_WHITESPACE_PADDING);
+      const sideColumn = rail.id === "myspace-google-side";
+      const basePadding = sideColumn ? SIDE_COLUMN_INNER_PADDING_PX : Number.parseFloat(PANE_WHITESPACE_PADDING);
+      const edgePadding = sideColumn ? SIDE_COLUMN_EDGE_PADDING_PX : Number.parseFloat(RIGHT_EDGE_WHITESPACE_PADDING);
       const width = rail.clientWidth;
       const frameWidth = rcnt.clientWidth;
       const progress = (frameWidth - EXTRA_PANE_GAP_START_PX) / (EXTRA_PANE_GAP_END_PX - EXTRA_PANE_GAP_START_PX);
@@ -1643,10 +1650,15 @@ export class GoogleSearchAdapter implements SiteAdapter {
         width - basePadding - edgePadding - RAIL_MIN_TEXT_WIDTH_PX,
       ));
       const leftPadding = basePadding + gap;
-      const rightPadding = Math.max(MIN_EDGE_MARGIN_PX, edgePadding - gap, width - leftPadding - RAIL_MAX_TEXT_WIDTH_PX);
+      const rightPadding = Math.max(
+        sideColumn ? edgePadding : MIN_EDGE_MARGIN_PX,
+        edgePadding - gap,
+        width - leftPadding - RAIL_MAX_TEXT_WIDTH_PX,
+      );
+      const dividerInset = (sideColumn ? SIDE_COLUMN_DIVIDER_INSET_PX : 0) + Math.floor(gap / 2);
       this.ledger.setStyle(rail, "padding-left", `${leftPadding}px`, "important");
       this.ledger.setStyle(rail, "padding-right", `${rightPadding}px`, "important");
-      this.ledger.setStyle(rail, "background-position", `${Math.floor(gap / 2)}px 16px`, "important");
+      this.ledger.setStyle(rail, "background-position", `${dividerInset}px 16px`, "important");
       return;
     }
     this.ledger.setStyle(rail, "padding-right", RIGHT_EDGE_WHITESPACE_PADDING, "important");
