@@ -31,7 +31,7 @@ were removed and parked: [parked-features.md](parked-features.md).
 
 ## Public pages and listing assets
 
-- [Home](https://jhsenjaliya.github.io/altview.github.io/), [Privacy policy](https://jhsenjaliya.github.io/altview.github.io/privacy/), and [Support](https://jhsenjaliya.github.io/altview.github.io/support/) are publicly reachable. The published policy matches `PRIVACY.md`.
+- [Home](https://jhsenjaliya.github.io/AltView/), [Privacy policy](https://jhsenjaliya.github.io/AltView/privacy/), and [Support](https://jhsenjaliya.github.io/AltView/support/) are publicly reachable. The published policy matches `PRIVACY.md`.
 - The [listing draft](../CHROMEWEBSTORE.md) names the three store screenshots, links to the public pages, and contains the reviewer instructions and proposed privacy answers.
 - The signed-out Google captures document the layouts observed for “how solar panels work” and “why do cats purr.” The home page also compares left/right placement and shows a Marie Curie results example. Google can vary the layout or omit AI Overview.
 - [The previous GitHub Actions run](https://github.com/jhsenjaliya/AltView_Extension/actions/runs/45969759711) passed type-check, unit, integration, end-to-end and ZIP generation. GitHub refused artifact upload because the account had reached its Actions artifact storage quota. A local ZIP can be prepared independently of that upload.

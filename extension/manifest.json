@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "description": "Customize Google Search in Chrome. Put AI Overview beside results and choose where related sections appear.",
   "author": "AltView Team",
-  "homepage_url": "https://jhsenjaliya.github.io/altview.github.io/",
+  "homepage_url": "https://jhsenjaliya.github.io/AltView/",
   "minimum_chrome_version": "120",
   "icons": {
     "16": "assets/icons/altview/16.png",

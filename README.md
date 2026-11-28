@@ -11,7 +11,7 @@ Google Search is the first supported site. When Google shows an AI Overview on a
 results page, AltView can place it beside the regular links. Choose its side, decide where
 related sections such as People also ask appear, or switch back to Google’s layout.
 
-Website: <https://jhsenjaliya.github.io/altview.github.io/> · Privacy policy: <https://jhsenjaliya.github.io/altview.github.io/privacy/>
+Website: <https://jhsenjaliya.github.io/AltView/> · Privacy policy: <https://jhsenjaliya.github.io/AltView/privacy/>
 
 ---
 
@@ -132,4 +132,4 @@ require a new extension version. No catalog endpoint is configured in store buil
 
 ## Support
 
-Email <jaysen@apache.org> or see <https://jhsenjaliya.github.io/altview.github.io/support/>.
+Email <jaysen@apache.org> or see <https://jhsenjaliya.github.io/AltView/support/>.

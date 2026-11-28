@@ -1,13 +1,13 @@
-# altview.github.io — pages required for release
+# AltView website — pages required for release
 
 The extension's manifest (`homepage_url`) and the Chrome Web Store listing point at
-`https://jhsenjaliya.github.io/altview.github.io/`. These pages must be live and public, without a login, before the
+`https://jhsenjaliya.github.io/AltView/`. These pages must be live and public, without a login, before the
 store submission. Paths below are the exact URLs used in `CHROMEWEBSTORE.md`, `README.md` and
 `PRIVACY.md`; if you choose different paths, update those files too.
 
 ## Required
 
-### 1. Home — `https://jhsenjaliya.github.io/altview.github.io/`
+### 1. Home — `https://jhsenjaliya.github.io/AltView/`
 
 Used as the manifest `homepage_url` and the listing's official URL.
 
@@ -20,7 +20,7 @@ Used as the manifest `homepage_url` and the listing's official URL.
   placement, source cards, text size, content space, Google Search only, local only. Don't
   mention widgets, weather, news, calendar or ads; those are parked.
 
-### 2. Privacy policy — `https://jhsenjaliya.github.io/altview.github.io/privacy/`
+### 2. Privacy policy — `https://jhsenjaliya.github.io/AltView/privacy/`
 
 Entered in the dashboard's Privacy tab. Google checks that it is reachable and matches the
 extension's behaviour.
@@ -31,7 +31,7 @@ extension's behaviour.
   cookie wall.
 - Keep previous versions reachable or keep a change log at the bottom when it changes.
 
-### 3. Support — `https://jhsenjaliya.github.io/altview.github.io/support/`
+### 3. Support — `https://jhsenjaliya.github.io/AltView/support/`
 
 Entered as the listing's support URL.
 

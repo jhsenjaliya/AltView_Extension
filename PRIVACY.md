@@ -3,7 +3,7 @@
 Effective date: November 27, 2026
 
 This policy covers the AltView Chrome extension, version 0.1.0 and later. It is published at
-<https://jhsenjaliya.github.io/altview.github.io/privacy/>.
+<https://jhsenjaliya.github.io/AltView/privacy/>.
 
 ## Summary
 

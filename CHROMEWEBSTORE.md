@@ -35,7 +35,7 @@ How to use it
 3. Choose the AI Overview side, where extra sections go, source cards, text size and content space. Changes apply immediately to open Google tabs.
 
 Privacy
-AltView runs entirely in your browser. It makes no network requests of its own, has no analytics or ads, and does not collect, store or share your searches or browsing. Settings are kept in Chrome storage. Privacy policy: https://jhsenjaliya.github.io/altview.github.io/privacy/
+AltView runs entirely in your browser. It makes no network requests of its own, has no analytics or ads, and does not collect, store or share your searches or browsing. Settings are kept in Chrome storage. Privacy policy: https://jhsenjaliya.github.io/AltView/privacy/
 ```
 
 **Category:** Productivity → Tools (choose the closest current dashboard category)
@@ -44,11 +44,11 @@ AltView runs entirely in your browser. It makes no network requests of its own, 
 
 **Graphics:** see [Graphics and assets](#graphics-and-assets).
 
-**Homepage URL:** https://jhsenjaliya.github.io/altview.github.io/
+**Homepage URL:** https://jhsenjaliya.github.io/AltView/
 
 **Official URL:** Optional. Select the site after verifying it in Google Search Console.
 
-**Support URL:** https://jhsenjaliya.github.io/altview.github.io/support/
+**Support URL:** https://jhsenjaliya.github.io/AltView/support/
 
 ## Privacy tab
 
@@ -75,7 +75,7 @@ Reasoning to keep on file: AltView does not receive searches, page contents, or 
 - I do not use or transfer user data for purposes that are unrelated to my item's single purpose.
 - I do not use or transfer user data to determine creditworthiness or for lending purposes.
 
-**Privacy policy URL:** https://jhsenjaliya.github.io/altview.github.io/privacy/ (source: [PRIVACY.md](PRIVACY.md))
+**Privacy policy URL:** https://jhsenjaliya.github.io/AltView/privacy/ (source: [PRIVACY.md](PRIVACY.md))
 
 ## Distribution tab
 
