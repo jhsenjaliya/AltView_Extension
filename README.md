@@ -1,16 +1,15 @@
 # AltView
 
-> Choose a view that works for you.
+> Choose how you see the web.
 
-AltView is a Chrome extension (Manifest V3) that lets you adjust supported website layouts in
-your browser. A website’s default layout has to work for many people. Your own layout can help
-you get to the information and controls you use every day. See the
-[product principles](docs/product-principles.md) for how AltView chooses what to support.
+AltView is a Chrome extension that lets you rearrange information on supported websites in
+your own browser. A website’s default serves a broad audience. AltView gives you a choice
+when your preferences call for a different view. See the
+[product vision and principles](docs/product-principles.md).
 
-Google Search is the first supported site. On supported result pages with an AI Overview,
-AltView uses the space beside the result list to put the overview and links side by side. You
-can choose the overview’s side, adjust where extra sections such as People also ask appear,
-and switch back to Google’s layout.
+Google Search is the first supported site. When Google shows an AI Overview on a supported
+results page, AltView can place it beside the regular links. Choose its side, decide where
+related sections such as People also ask appear, or switch back to Google’s layout.
 
 Website: <https://jhsenjaliya.github.io/altview.github.io/> · Privacy policy: <https://altview.github.io/privacy>
 
