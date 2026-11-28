@@ -161,7 +161,10 @@ test("defaults AI to the right and switches sides from configuration without rew
     (window as any).__nativeResult = document.querySelector("#rso .g");
     (window as any).__resultMarkup = document.getElementById("rso")!.innerHTML;
   });
-  for (const width of [1100, 1920, 1440]) {
+  await page.setViewportSize({ width: 1100, height: 900 });
+  await expect(ai).toHaveCount(0);
+  await expect(page.locator("#Odp5De")).toBeVisible();
+  for (const width of [1200, 1920, 1440]) {
     await page.setViewportSize({ width, height: 900 });
     await expect(ai).toBeVisible();
     // The adapter re-lays out asynchronously after a resize; measure once it has settled.
