@@ -378,7 +378,7 @@ describe("Google side column for extra sections", () => {
     expect(side.style.gridRow).toBe("1");
   });
 
-  it("shifts the left gutter with a top Businesses map and puts related products & forums in the right grid column beside results", () => {
+  it("keeps the Businesses map and results aligned while maximizing space beside them", () => {
     history.replaceState(null, "", "?q=plumber+near+me");
     const tracks = `260px ${"36px ".repeat(20)}300px`;
     Object.defineProperty(window, "innerWidth", { configurable: true, value: 1700 });
@@ -398,28 +398,20 @@ describe("Google side column for extra sections", () => {
     const rcnt = document.getElementById("rcnt")!;
     const center = document.getElementById("center_col")!;
     const mapGrid = document.getElementById("map-grid")!;
-    const placeBox = (el: Element, left: number, right: number, top = 0, bottom = 800) => {
-      Object.defineProperty(el, "getBoundingClientRect", {
-        configurable: true,
-        value: () => ({ left, right, width: right - left, top, bottom, height: bottom - top, x: left, y: top, toJSON: () => ({}) }),
-      });
-    };
-    placeBox(rcnt, 0, 1700, 120, 1200);
-    placeBox(center, 280, 932, 420, 1200);
-    placeBox(document.getElementById("logo")!, 124, 216, 20, 60);
+    Object.defineProperty(rcnt, "clientWidth", { value: 1700 });
 
     const applyAndCheck = () => {
       const probe = adapter.probe(document);
       expect(probe.target?.id).toBe("forums");
       expect(adapter.apply(document, probe)).toBe(true);
     };
-    // Assign side coordinates before apply triggers centerLayout on first attach
+    // jsdom has no layout. Supply the rail width on first attach.
     const origAfter = center.after.bind(center);
     center.after = (...nodes: (Node | string)[]) => {
       origAfter(...nodes);
       for (const n of nodes) {
         if (n instanceof HTMLElement && n.id === "myspace-google-side") {
-          placeBox(n, 952, 1552, 420, 900);
+          Object.defineProperty(n, "clientWidth", { value: 600 });
         }
       }
     };
@@ -440,10 +432,10 @@ describe("Google side column for extra sections", () => {
     expect(center.style.gridRow).toBe("2");
     expect(side.style.gridColumn).toBe("14 / -1");
     expect(side.style.gridRow).toBe("2");
-    const centered = `214px ${"36px ".repeat(20)}minmax(0px, 1fr)`;
-    expect(rcnt.style.gridTemplateColumns).toBe(centered);
-    expect(document.getElementById("searchform")!.style.gridTemplateColumns).toBe(centered);
-    expect(mapGrid.style.gridTemplateColumns).toBe(centered);
+    expect(side.style.paddingLeft).toBe("70px");
+    expect(rcnt.style.gridTemplateColumns).toBe(tracks);
+    expect(document.getElementById("searchform")!.style.gridTemplateColumns).toBe(tracks);
+    expect(mapGrid.style.gridTemplateColumns).toBe(tracks);
 
     adapter.restore();
     expect(rcnt.style.gridTemplateColumns).toBe(tracks);

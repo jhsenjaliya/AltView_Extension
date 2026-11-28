@@ -1006,7 +1006,7 @@ test.describe("extra sections in the side column", () => {
     await settings.close();
   });
 
-  test("without an AI Overview on a full-width CSS grid with a top map, keeps left alignment by default and shifts gutter only when Maximize content space is on", async ({ page, context, extensionId }) => {
+  test("keeps the results grid aligned when a late AI Overview takes over the maximized side rail", async ({ page, context, extensionId }) => {
     const settings = await useSideColumn(page, context, extensionId);
     const gridUrl = "http://127.0.0.1:4173/tests/fixtures/google-search-map-grid.html?q=plumber+near+me";
     const tracks = `260px ${"36px ".repeat(20)}minmax(0px, 1fr)`;
@@ -1051,28 +1051,41 @@ test.describe("extra sections in the side column", () => {
     expect(sideDefault.x).toBeGreaterThanOrEqual(resultsDefault.x + resultsDefault.width - 2);
     expect(Math.abs(sideDefault.y - resultsDefault.y)).toBeLessThanOrEqual(2);
 
-    // Turning Maximize content space on in settings shifts the gutter and logo left.
+    // Maximizing creates a wider gap inside the rail while keeping the left alignment.
     await settings.locator("#siteDomain").selectOption("google.com");
     const maximizeSwitch = settings.locator("#googleSearchMaximizeContentSpace");
     await expect(maximizeSwitch).toBeEnabled();
     await expect(maximizeSwitch).not.toBeChecked();
     await maximizeSwitch.click();
     await page.bringToFront();
-    await expect.poll(async () => (await page.locator("#center_col").boundingBox())?.x ?? 999).toBeLessThan(260);
+    await expect(side).toHaveCSS("padding-left", "70px");
 
     const logoBox = (await page.locator("#logo").boundingBox())!;
     const mapBox = (await page.locator("#map-block").boundingBox())!;
     const resultsBox = (await page.locator("#center_col").boundingBox())!;
     const sideBox = (await side.boundingBox())!;
 
-    expect(logoBox.x).toBeLessThan(logoDefault.x);
-    expect(resultsBox.x).toBeLessThan(260);
+    expect(logoBox.x).toBe(logoDefault.x);
+    expect(resultsBox.x).toBe(resultsDefault.x);
     // Map spans above both columns and aligns with results on the left.
     expect(Math.abs(mapBox.x - resultsBox.x)).toBeLessThanOrEqual(2);
     expect(resultsBox.y).toBeGreaterThanOrEqual(mapBox.y + mapBox.height - 2);
     // Side column sits to the right of results at the exact same vertical top (never pushed below results).
     expect(sideBox.x).toBeGreaterThanOrEqual(resultsBox.x + resultsBox.width - 2);
     expect(Math.abs(sideBox.y - resultsBox.y)).toBeLessThanOrEqual(2);
+
+    await page.evaluate(() => {
+      document.getElementById("center_col")!.insertAdjacentHTML("beforebegin", `
+        <div id="late-overview" style="grid-column:2 / -1">
+          <div id="eKIzJc"><h2>AI Overview</h2><p>Local plumbers commonly repair leaks and blocked drains.</p></div>
+        </div>`);
+    });
+    const overview = page.locator("#late-overview");
+    await expect(overview).toHaveAttribute("data-myspace-managed", "true");
+    await expect(side).toHaveCount(0);
+    expect((await page.locator("#center_col").boundingBox())!.x).toBe(resultsDefault.x);
+    expect((await page.locator("#logo").boundingBox())!.x).toBe(logoDefault.x);
+    expect((await overview.boundingBox())!.x).toBeGreaterThan(resultsDefault.x);
 
     await settings.close();
   });

@@ -1617,15 +1617,14 @@ export class GoogleSearchAdapter implements SiteAdapter {
     for (const [grid, original] of this.centeredGrids) {
       this.ledger.setStyle(grid, "grid-template-columns", original.value, original.priority);
     }
-    this.ledger.setStyle(rail, "padding-right", RIGHT_EDGE_WHITESPACE_PADDING, "important");
-
-    // Right-to-left pages mirror the grid, so the margins below would be measured from the wrong edge
+    // Right-to-left pages mirror the grid, so the margins below would be measured from the wrong edge.
     const rcntStyle = win.getComputedStyle(rcnt);
     if (rcntStyle.direction === "rtl") return;
-    const isOverviewLeft = this.leftOverviewPane === centerCol;
-    if (this.mode === "ai-overview" && !isOverviewLeft) {
+    // Extra sections can occupy the rail before Google's overview streams in. Use the same
+    // horizontal anchor for both, so switching to the overview cannot move the page grid.
+    if (this.leftOverviewPane !== centerCol) {
       const basePadding = Number.parseFloat(PANE_WHITESPACE_PADDING);
-      const edgePadding = Number.parseFloat(RIGHT_EDGE_WHITESPACE_PADDING);
+      const edgePadding = Number.parseFloat(rail.id === "myspace-google-side" ? SIDE_COLUMN_EDGE_PADDING : RIGHT_EDGE_WHITESPACE_PADDING);
       const width = rail.clientWidth;
       const frameWidth = rcnt.clientWidth;
       const progress = (frameWidth - EXTRA_PANE_GAP_START_PX) / (EXTRA_PANE_GAP_END_PX - EXTRA_PANE_GAP_START_PX);
@@ -1641,6 +1640,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
       this.ledger.setStyle(rail, "background-position", `${Math.floor(gap / 2)}px 16px`, "important");
       return;
     }
+    this.ledger.setStyle(rail, "padding-right", RIGHT_EDGE_WHITESPACE_PADDING, "important");
     const tracks = parsePxTracks(rcntStyle.gridTemplateColumns);
     if (!tracks || tracks.length < 3) {
       return;
@@ -1661,19 +1661,12 @@ export class GoogleSearchAdapter implements SiteAdapter {
     const logoHang =
       logoBox && logoBox.width > 0 ? Math.max(0, resultsLeft - (logoBox.left - frame.left)) : 0;
 
-    const keepWidthMargin = (resultsLeft + rightMargin) / 2;
-    let margin = Math.max(keepWidthMargin, logoHang + MIN_EDGE_MARGIN_PX);
-    if (isOverviewLeft) {
-      if (rightMargin > 0) {
-        const extraWidth = Math.round(rightMargin * 0.5);
-        const targetWidth = Math.max(652, railTextRight - railTextLeft) + extraWidth;
-        this.ledger.setStyle(rail, "max-width", `${targetWidth}px`, "important");
-      }
-    } else {
-      const fixedSpan = railTextLeft - resultsLeft;
-      margin = Math.max(margin, (frame.width - fixedSpan - RAIL_MAX_TEXT_WIDTH_PX) / 2);
-      if (margin > keepWidthMargin && frame.width - 2 * margin - fixedSpan < RAIL_MIN_TEXT_WIDTH_PX) return;
+    if (rightMargin > 0) {
+      const extraWidth = Math.round(rightMargin * 0.5);
+      const targetWidth = Math.max(652, railTextRight - railTextLeft) + extraWidth;
+      this.ledger.setStyle(rail, "max-width", `${targetWidth}px`, "important");
     }
+    const margin = Math.max((resultsLeft + rightMargin) / 2, logoHang + MIN_EDGE_MARGIN_PX);
     const shift = resultsLeft - margin;
 
     // The last track absorbs the shift, so the rail still ends at the viewport edge
@@ -1711,9 +1704,6 @@ export class GoogleSearchAdapter implements SiteAdapter {
         });
       }
       this.ledger.setStyle(grid, "grid-template-columns", next, "important");
-    }
-    if (!isOverviewLeft) {
-      this.ledger.setStyle(rail, "padding-right", `${railPaddingRight + margin - rightMargin}px`, "important");
     }
   }
 
