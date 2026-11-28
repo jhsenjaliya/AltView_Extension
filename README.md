@@ -11,7 +11,7 @@ Google Search is the first supported site. When Google shows an AI Overview on a
 results page, AltView can place it beside the regular links. Choose its side, decide where
 related sections such as People also ask appear, or switch back to Google’s layout.
 
-Website: <https://jhsenjaliya.github.io/altview.github.io/> · Privacy policy: <https://altview.github.io/privacy>
+Website: <https://jhsenjaliya.github.io/altview.github.io/> · Privacy policy: <https://jhsenjaliya.github.io/altview.github.io/privacy/>
 
 ---
 
@@ -72,7 +72,7 @@ pnpm run build
 1. Open `chrome://extensions/` and turn on **Developer mode**.
 2. Click **Load unpacked** and choose `extension/dist`.
 
-Requirements: Node.js 22.12 or later and pnpm 12 (the version is pinned in `package.json`).
+Requirements: Node.js 22.22.2 on the Node 22 release line, and pnpm 12 (the version is pinned in `package.json`).
 Chrome 120 or later.
 
 ## Development and testing
@@ -132,4 +132,4 @@ require a new extension version. No catalog endpoint is configured in store buil
 
 ## Support
 
-Email <jaysen@apache.org> or see <https://altview.github.io/support>.
+Email <jaysen@apache.org> or see <https://jhsenjaliya.github.io/altview.github.io/support/>.

@@ -3,8 +3,7 @@
 Updated: November 27, 2026, for version 0.1.0. Supersedes the November 13 audit, whose
 blockers are tracked in the "Resolved" table below.
 
-**Status:** the code, manifest, tests, CI, privacy policy text and listing copy are ready. The
-release is waiting on the publisher items under "Remaining before upload".
+**Status** — Preparing version 0.1.0 for Private review. The public Privacy and Support pages and the three listing screenshots are in place. The publisher account and submission are still open.
 
 ## Scope of 0.1.0
 
@@ -25,45 +24,24 @@ were removed and parked: [parked-features.md](parked-features.md).
 | External recommendations defaulted on without an informed opt-in | The switch and everything it controlled were removed with the parked code. |
 | Broad `http://*/*`, `https://*/*` access, injection on every site, and `tabs` | Manifest now matches only Google Search domains (from `https://www.google.com/supported_domains`), drops `tabs`, and sets `minimum_chrome_version` 120. |
 | Listing advertised calendar, reminders, social, photos and "zero layout shifts" | Listing describes only the Google layout features and their settings. |
-| Copy and screenshots showed AI on the wrong side and "MYSPACE ASSISTANT" | Docs state the code's default (right) and that it is configurable. Mockup screenshots removed; labelled placeholders mark where real captures go. |
-| Placeholder contact `support@altview.local`; repository URLs unverified | Contact is `jaysen@apache.org`; homepage, privacy and support URLs are on `altview.github.io` (see [website-requirements.md](website-requirements.md)); repository renamed to `jhsenjaliya/AltView_Extension`. |
+| Copy and screenshots showed AI on the wrong side and "MYSPACE ASSISTANT" | The listing shows the default right-side overview, a real Tools dropdown, and the current Configuration Center. |
+| Placeholder contact `support@altview.local`; repository URLs unverified | Contact is `jaysen@apache.org`; homepage, privacy and support URLs use the public GitHub Pages project site (see [website-requirements.md](website-requirements.md)); repository renamed to `jhsenjaliya/AltView_Extension`. |
 | CI on Node 20 could not run Vitest 5 / jsdom 30; browser suites not in CI | CI uses Node 22 with pnpm from `packageManager`, builds the store ZIP as an artifact and runs the Playwright suite. |
 | Test fixture hook (`localhost` pages named `google-search`) in the shipped adapter | Compiled only into test builds (`ALTVIEW_TEST_BUILD=1`); `pnpm run package` refuses to zip a test build. |
 
-## Remaining before upload
+## Public pages and listing assets
 
-Publisher (only you can do these):
+- [Home](https://jhsenjaliya.github.io/altview.github.io/), [Privacy policy](https://jhsenjaliya.github.io/altview.github.io/privacy/), and [Support](https://jhsenjaliya.github.io/altview.github.io/support/) are publicly reachable. The published policy matches `PRIVACY.md`.
+- The [listing draft](../CHROMEWEBSTORE.md) names the three store screenshots, links to the public pages, and contains the reviewer instructions and proposed privacy answers.
+- The signed-out Google captures document the layouts observed for “how solar panels work” and “why do cats purr.” The home page also compares left/right placement and shows a Marie Curie results example. Google can vary the layout or omit AI Overview.
+- [The previous GitHub Actions run](https://github.com/jhsenjaliya/AltView_Extension/actions/runs/45969759711) passed type-check, unit, integration, end-to-end and ZIP generation. GitHub refused artifact upload because the account had reached its Actions artifact storage quota. A local ZIP can be prepared independently of that upload.
 
-- [ ] Publish `https://altview.github.io/`, `/privacy` and `/support` per
-      [website-requirements.md](website-requirements.md).
-- [ ] Replace the placeholder screenshots in `extension/assets/store-assets/` with real captures
-      (instructions in `CHROMEWEBSTORE.md` → Graphics). Google blocks automated browsers, so
-      these come from a normal Chrome profile.
-- [ ] Chrome Web Store developer registration, 2-Step Verification, verified contact email,
-      trader / non-trader declaration.
-- [ ] Upload the ZIP from `pnpm run package` (or the CI artifact) as **Private**, paste the
-      listing, privacy answers and reviewer notes from `CHROMEWEBSTORE.md`.
+## Before Private review
 
-Verification on the release commit:
-
-- [ ] Confirm the GitHub Actions run on `main` is green (not visible from this machine's GitHub
-      account).
-- [ ] `pnpm run test:live` against live Google from a normal network, plus a manual pass in a
-      fresh Chrome profile: AI Overview present and absent, left/right switch, extra-section
-      options, Alternate site view off/on, Enabled off/on, and a non-Google site to confirm
-      AltView does nothing there.
-- [ ] Record the ZIP's SHA-256 and source commit, then tag the release `v0.1.0`.
-
-## Verification log
-
-| Check | Result |
-| --- | --- |
-| Clean `pnpm install --frozen-lockfile` (Node 22.22.2, pnpm 12.5.1) | Passed |
-| `pnpm run typecheck` | Passed |
-| `pnpm test` (unit + integration) | 549 tests passed |
-| `pnpm run test:e2e` (test build) | 83 tests passed locally |
-| Production ZIP | 12 files; manifest has no local hosts or `tabs`; no network URLs in the bundle. Record the digest of the ZIP you upload. |
-| Live Google, store dashboard, public website | Not verified yet |
+- Build the production ZIP with `pnpm run package` from the release candidate commit and record its SHA-256. Load its extracted contents in a clean test installation. Check a supported Google results page with AI Overview, the layout switches, a no-overview query, and a non-Google page. Record any Google challenge or absent feature separately from an extension failure.
+- Confirm the publisher’s developer registration, 2-Step Verification, verified contact email, trader declaration and trusted tester list in the [Chrome Web Store dashboard](https://chrome.google.com/webstore/devconsole).
+- Upload the verified ZIP and real screenshots. Use the listing draft to fill out Store listing, Privacy and reviewer instructions. Confirm the disclosure choices in the dashboard before certification.
+- Submit with **Private** visibility for trusted testers and wait for Chrome’s review. Tag the source commit when the submitted ZIP is identified.
 
 ## Official references
 

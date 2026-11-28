@@ -30,12 +30,12 @@ Safe by design
 • Turning AltView off brings Google's own layout back immediately.
 
 How to use it
-1. Search on Google as usual. Pages with an AI Overview are rearranged automatically.
+1. Search on Google as usual. When Google offers an AI Overview on an eligible All results page, AltView can show it beside the regular results.
 2. Click the AltView toolbar icon to open the settings side panel.
 3. Choose the AI Overview side, where extra sections go, source cards, text size and content space. Changes apply immediately to open Google tabs.
 
 Privacy
-AltView runs entirely in your browser. It makes no network requests of its own, has no analytics or ads, and does not collect, store or share your searches or browsing. Settings are kept in Chrome storage. Privacy policy: https://altview.github.io/privacy
+AltView runs entirely in your browser. It makes no network requests of its own, has no analytics or ads, and does not collect, store or share your searches or browsing. Settings are kept in Chrome storage. Privacy policy: https://jhsenjaliya.github.io/altview.github.io/privacy/
 ```
 
 **Category:** Productivity → Tools (choose the closest current dashboard category)
@@ -46,7 +46,7 @@ AltView runs entirely in your browser. It makes no network requests of its own, 
 
 **Official URL / Homepage URL:** https://jhsenjaliya.github.io/altview.github.io/
 
-**Support URL:** https://altview.github.io/support
+**Support URL:** https://jhsenjaliya.github.io/altview.github.io/support/
 
 ## Privacy tab
 
@@ -65,7 +65,7 @@ AltView rearranges Google Search result pages so the AI Overview appears beside 
 
 **Data usage — what user data do you collect?** None of the categories. Tick nothing.
 
-Reasoning to keep on file: the content script reads Google results-page structure locally to rearrange it and never transmits it; the active tab's URL is read locally to preselect the site; settings are stored with Chrome's storage APIs. Per the Chrome Web Store User Data FAQ, data handled only locally and not transmitted is not "collected".
+Reasoning to keep on file: AltView does not receive searches, page contents, or browsing history. The privacy policy discloses browser-local processing of page structure and the active tab URL, as required by the Chrome Web Store User Data FAQ. It also discloses Chrome Sync for settings. Confirm the current dashboard wording before certifying.
 
 **Certifications** (tick all three):
 
@@ -73,7 +73,7 @@ Reasoning to keep on file: the content script reads Google results-page structur
 - I do not use or transfer user data for purposes that are unrelated to my item's single purpose.
 - I do not use or transfer user data to determine creditworthiness or for lending purposes.
 
-**Privacy policy URL:** https://altview.github.io/privacy (source: [PRIVACY.md](PRIVACY.md))
+**Privacy policy URL:** https://jhsenjaliya.github.io/altview.github.io/privacy/ (source: [PRIVACY.md](PRIVACY.md))
 
 ## Distribution tab
 
@@ -96,37 +96,11 @@ or JPEG, without rounded corners or padding.
 | Asset | Size | File | Status |
 | --- | --- | --- | --- |
 | Store icon | 128×128 | `extension/assets/icons/altview/128.png` | Ready |
-| Screenshot 1 (required) | 1280×800 | `screenshot-1-ai-overview-beside-results-1280x800.png` | **Placeholder — replace** |
-| Screenshot 2 | 1280×800 | `screenshot-2-extra-sections-side-column-1280x800.png` | **Placeholder — replace** |
-| Screenshot 3 | 1280×800 | `screenshot-3-settings-panel-1280x800.png` | Real capture of the settings panel |
-| Screenshot 4 (optional) | 1280×800 | `screenshot-4-before-after-1280x800.png` | **Placeholder — replace or drop** |
-| Small promo tile (optional) | 440×280 | `promo-small-440x280.png` | **Placeholder — replace or drop** |
-| Marquee tile (optional) | 1400×560 | — | Not needed for launch |
+| Screenshot 1 | 1280×800 | `screenshot-1-ai-overview-beside-results-1280x800.png` | Live Google results for “how solar panels work” with the overview on the right |
+| Screenshot 2 | 1280×800 | `screenshot-2-tools-dropdown-1280x800.png` | Live Google results for “why do cats purr” with People also ask open from the Tools row |
+| Screenshot 3 | 1280×800 | `screenshot-3-settings-panel-1280x800.png` | Real Configuration Center capture with explanatory text |
 
-### How to capture the real screenshots
-
-Google shows a CAPTCHA to automated browsers, so these need a normal Chrome profile.
-
-1. `pnpm run package`, then load `extension/dist` unpacked in your everyday Chrome (or install
-   the ZIP's contents). Use a window whose page area is exactly 1280×800, at 100% zoom; Chrome
-   DevTools device toolbar → Responsive → 1280×800 works, then "Capture screenshot".
-2. Use English (`&hl=en`) and keep AltView's defaults unless noted. Avoid personal content
-   (signed-in avatar, history suggestions); a guest profile is easiest.
-3. Capture:
-   - **Screenshot 1 — AI Overview beside the results.** Search
-     `how do solar panels work`. AI Overview on the right, results on the left, both above the
-     fold.
-   - **Screenshot 2 — Extra sections in the side column.** A query with videos and People also
-     ask, e.g. `best hikes in yosemite` or `how to make sourdough starter`. Show the side column
-     with the extra sections below the AI Overview.
-   - **Screenshot 4 (optional) — Before / after.** The same query with AltView off and on,
-     placed side by side and scaled into one 1280×800 image.
-   - **Promo tile (optional).** The AltView icon with a short line such as "AI Overview beside
-     your results".
-4. Save over the placeholder files with the same names, and update the Status column above.
-
-Google's results vary by query, region and time, and not every query gets an AI Overview. Check
-each screenshot shows AltView's layout before uploading.
+The first two images are signed-out Chrome captures, reframed to the store’s required aspect ratio. Google can vary the results and AI Overview by query, region, account and time.
 
 ## Notes for the reviewer
 
@@ -134,9 +108,9 @@ Paste into the dashboard's test instructions field:
 
 ```text
 No account or login is needed.
-1. Install AltView and open https://www.google.com/search?q=how+do+solar+panels+work&hl=en
-   When Google shows an AI Overview, it appears in a column to the right of the results.
-2. Search for something without an AI Overview (e.g. "asd"); the page stays as Google made it.
+1. In a wide Chrome window, open https://www.google.com/search?q=how+solar+panels+work&hl=en
+   When Google provides an AI Overview on a supported All results page, it appears to the right of the regular results by default. If needed, try https://www.google.com/search?q=why+do+cats+purr&hl=en .
+2. Open https://www.google.com/search?q=github+login&hl=en for a simple navigational query. If Google shows no AI Overview, AltView does not create one. Supported extra sections may still move when present.
 3. Click the AltView toolbar icon to open the side panel. With google.com selected, switch the
    AI Overview to Left, change "Extra sections", and turn "Alternate site view" off and on; open
    Google tabs update immediately.

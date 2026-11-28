@@ -3,3 +3,10 @@ packages:
 
 allowBuilds:
   esbuild: true
+
+# Patched releases for transitive development dependencies.
+overrides:
+  shell-quote: 1.11.0
+  source-map-js: 1.2.2
+  undici: 8.12.2
+  vite: 8.3.3

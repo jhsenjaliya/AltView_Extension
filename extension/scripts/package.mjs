@@ -16,6 +16,11 @@ const zipPath = path.join(root, zipName);
 
 console.log(`Packaging AltView v${version} for Chrome Web Store...`);
 
+if (process.env.ALTVIEW_SITE_CATALOG_URL) {
+  console.error("Store builds cannot include a remote site catalog. Unset ALTVIEW_SITE_CATALOG_URL before packaging.");
+  process.exit(1);
+}
+
 // Refuse to package a test or acceptance build: those add local fixture hosts to the
 // manifest and compile in test-only behaviour.
 const distManifest = readFileSync(path.join(dist, "manifest.json"), "utf8");

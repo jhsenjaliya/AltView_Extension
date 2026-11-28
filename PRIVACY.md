@@ -3,7 +3,7 @@
 Effective date: November 27, 2026
 
 This policy covers the AltView Chrome extension, version 0.1.0 and later. It is published at
-<https://altview.github.io/privacy>.
+<https://jhsenjaliya.github.io/altview.github.io/privacy/>.
 
 ## Summary
 
@@ -54,9 +54,8 @@ including the Limited Use requirements.
 - Turn AltView off with the switch in the Configuration Center; Google's own layout comes back
   immediately.
 - Turn the layout off for Google only with **Alternate site view**.
-- Remove all stored settings by uninstalling AltView. If Chrome Sync is on, Chrome removes the
-  synchronised copy as well; you can also clear synced data from your Google Account's Chrome
-  Sync settings.
+- Uninstall AltView to remove it and its local settings from your browser. If you use Chrome
+  Sync, you can manage synced data in your Google Account’s Chrome Sync settings.
 
 ## Children
 
