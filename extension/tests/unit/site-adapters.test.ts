@@ -712,7 +712,7 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
     expect(innerGrid.style.display).toBe("");
   });
 
-  describe("centering the two panes", () => {
+  describe("spacing the right AI Overview rail", () => {
     // Live Google at >= 1660px: a 260px left gutter, 20 columns of 36px and the rest on the right
     const resolvedTracks = (first: number, last: number) => `${first}px ${"36px ".repeat(20)}${last}px`;
     const unresolvedTracks = "minmax(0px, 260px) repeat(20, 36px) minmax(0px, 1fr)";
@@ -747,7 +747,10 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
       `;
       placeBox(document.getElementById("rcnt")!, () => ({ left: 0, right: layout.width }));
       placeBox(document.getElementById("center_col")!, () => ({ left: 280, right: 932 }));
-      placeBox(document.querySelector(".bzXtMb")!, () => ({ left: 952, right: layout.width }));
+      const rail = document.querySelector(".bzXtMb")!;
+      placeBox(rail, () => ({ left: 952, right: layout.width }));
+      Object.defineProperty(rail, "clientWidth", { get: () => layout.width - 952 });
+      Object.defineProperty(document.getElementById("rcnt")!, "clientWidth", { get: () => layout.width });
       // On wide screens Google hangs the logo 156px left of the results column
       placeBox(document.getElementById("logo")!, () => ({ left: 124, right: 216 }));
     });
@@ -783,17 +786,15 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
       }
     });
 
-    it("shifts the header and results grids together and mirrors the left margin on the right", () => {
+    it("adds space before the overview and keeps the page grids aligned", () => {
       adapter.configure({ ...EDGE_PREFERENCES, googleSearchMaximizeContentSpace: true });
       expect(adapter.apply(document, adapter.probe(document))).toBe(true);
 
-      // Margins split evenly would be 160px, which leaves the hanging logo 4px from the edge;
-      // the logo keeps 24px instead, so both margins are 180px and everything moves 100px left
-      const centered = `160px ${"36px ".repeat(20)}minmax(0px, 1fr)`;
-      expect(document.getElementById("rcnt")!.style.gridTemplateColumns).toBe(centered);
-      expect(document.getElementById("searchform")!.style.gridTemplateColumns).toBe(centered);
-      expect(document.getElementById("tools-row")!.style.gridTemplateColumns).toBe(centered);
-      expect((document.querySelector(".bzXtMb") as HTMLElement).style.paddingRight).toBe("180px");
+      expect(document.getElementById("rcnt")!.style.gridTemplateColumns).toBe(resolvedTracks(260, 300));
+      expect(document.getElementById("searchform")!.style.gridTemplateColumns).toBe(resolvedTracks(260, 300));
+      expect(document.getElementById("tools-row")!.style.gridTemplateColumns).toBe(unresolvedTracks);
+      expect((document.querySelector(".bzXtMb") as HTMLElement).style.paddingLeft).toBe("70px");
+      expect((document.querySelector(".bzXtMb") as HTMLElement).style.paddingRight).toBe("24px");
       // Grids inside the relocated overview are not page grids
       expect(document.getElementById("inner-grid")!.style.gridTemplateColumns).toBe("");
 
@@ -804,7 +805,7 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
       expect((document.querySelector(".bzXtMb") as HTMLElement).style.paddingRight).toBe("");
     });
 
-    it("moves full-width blocks above the results, such as a stock chart, with the page", () => {
+    it("keeps full-width blocks above the results aligned with the native page grid", () => {
       adapter.configure({ ...EDGE_PREFERENCES, googleSearchMaximizeContentSpace: true });
       // Mirrors live q=broadcom+stock: the stock chart is an #rcnt row laid out on its own page grid
       document.getElementById("rcnt")!.insertAdjacentHTML(
@@ -818,26 +819,28 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
 
       adapter.apply(document, adapter.probe(document));
 
-      const centered = `160px ${"36px ".repeat(20)}minmax(0px, 1fr)`;
-      expect(document.getElementById("stock-grid")!.style.gridTemplateColumns).toBe(centered);
+      expect(document.getElementById("stock-grid")!.style.gridTemplateColumns).toBe(resolvedTracks(260, 300));
       expect(document.getElementById("inner-grid")!.style.gridTemplateColumns).toBe("");
 
       adapter.restore();
       expect(document.getElementById("stock-grid")!.style.gridTemplateColumns).toBe(resolvedTracks(260, 300));
     });
 
-    it("recenters on resize, capping the rail's text width on wide screens", () => {
+    it("caps the rail text on wide screens and reduces the extra gap when space gets tight", () => {
       adapter.configure({ ...EDGE_PREFERENCES, googleSearchMaximizeContentSpace: true });
       adapter.apply(document, adapter.probe(document));
+      const rail = document.querySelector<HTMLElement>(".bzXtMb")!;
 
-      // At 2560px the rail's text stops at 760px, so the extra width becomes equal margins of
-      // (2560 - 712 - 760) / 2 = 544px and the page moves right of Google's 260px gutter
       layout.width = 2560;
       window.dispatchEvent(new Event("resize"));
-      expect(document.getElementById("searchform")!.style.gridTemplateColumns).toBe(
-        `524px ${"36px ".repeat(20)}minmax(0px, 1fr)`,
-      );
-      expect((document.querySelector(".bzXtMb") as HTMLElement).style.paddingRight).toBe("544px");
+      expect(rail.style.paddingLeft).toBe("70px");
+      expect(rail.style.paddingRight).toBe("778px");
+      expect(document.getElementById("searchform")!.style.gridTemplateColumns).toBe(resolvedTracks(260, 300));
+
+      layout.width = 1350;
+      window.dispatchEvent(new Event("resize"));
+      expect(rail.style.paddingLeft).toBe("40px");
+      expect(rail.style.paddingRight).toBe("40px");
 
       adapter.restore();
       layout.width = 1700;

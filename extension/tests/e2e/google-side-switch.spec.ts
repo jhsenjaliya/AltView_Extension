@@ -69,3 +69,58 @@ for (const { fixture, layout, maximize } of cases) {
     await settings.close();
   });
 }
+
+test("keeps right-side placement anchored and adds extra gap only when maximized", async ({ page, context, extensionId }) => {
+  await page.setViewportSize({ width: 1657, height: 996 });
+  const settings = await context.newPage();
+  await settings.goto(`chrome-extension://${extensionId}/config.html`);
+  const configure = (siteRestructuringEnabled: boolean, googleSearchMaximizeContentSpace: boolean) => settings.evaluate(async (preferences) => {
+    await chrome.storage.sync.set({ myspace_user_preferences: {
+      enabled: true, preferencesVersion: 2, googleSearchAiOverviewSide: "right",
+      googleSearchExtraSections: "results", googleSearchResultDensity: "native", ...preferences,
+    } });
+  }, { siteRestructuringEnabled, googleSearchMaximizeContentSpace });
+  const gapPadding = () => page.locator("#native-ai-pane").evaluate((pane) => parseFloat(getComputedStyle(pane).paddingLeft));
+  const results = page.locator("#center_col");
+  const fixture = `${FIXTURE_ROOT}/google-search-live-structure.html`;
+
+  await configure(false, false);
+  await page.goto(fixture);
+  await page.evaluate(() => {
+    document.documentElement.style.overflowAnchor = "none";
+    const first = document.querySelector("#rso .g")!;
+    for (let i = 0; i < 35; i++) {
+      const result = first.cloneNode(true) as HTMLElement;
+      result.id = `result-${i}`;
+      first.parentElement!.append(result);
+    }
+    window.scrollTo(0, document.getElementById("result-10")!.offsetTop - 120);
+  });
+  const visibleResult = page.locator("#result-10");
+  const nativeResult = (await visibleResult.boundingBox())!;
+  const nativeColumn = (await results.boundingBox())!;
+  expect(nativeResult.y).toBeGreaterThan(0);
+  expect(nativeResult.y).toBeLessThan(400);
+
+  await configure(true, false);
+  await expect(page.locator("html")).toHaveAttribute("data-myspace-adapter-state", "transformed");
+  const uncheckedResult = (await visibleResult.boundingBox())!;
+  expect(uncheckedResult.x).toBeCloseTo(nativeResult.x, 0);
+  expect(uncheckedResult.width).toBeCloseTo(nativeResult.width, 0);
+  expect(uncheckedResult.y).toBeCloseTo(nativeResult.y, 0);
+  const uncheckedPadding = await gapPadding();
+
+  await configure(true, true);
+  await expect.poll(gapPadding).toBe(uncheckedPadding + 30);
+  expect((await results.boundingBox())!.x).toBeCloseTo(nativeColumn.x, 0);
+  await page.setViewportSize({ width: 1240, height: 996 });
+  await expect.poll(gapPadding).toBeGreaterThan(uncheckedPadding);
+  expect(await gapPadding()).toBeLessThan(uncheckedPadding + 30);
+
+  await configure(true, false);
+  await expect.poll(gapPadding).toBe(uncheckedPadding);
+  await page.setViewportSize({ width: 1100, height: 996 });
+  await expect(page.locator("#native-ai-pane")).not.toHaveAttribute("data-myspace-managed", "true");
+  expect((await page.locator("#native-ai-pane").boundingBox())!.y).toBeLessThan((await results.boundingBox())!.y);
+  await settings.close();
+});

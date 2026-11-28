@@ -76,11 +76,11 @@ const GOOGLE_HEADER_LOGO = "#logo";
 // Narrowest gap left between the viewport edge and the Google logo when the page shifts left.
 const MIN_EDGE_MARGIN_PX = 24;
 
-// Widest the rail's text grows when centering; past it, extra viewport width becomes equal side margins.
 const RAIL_MAX_TEXT_WIDTH_PX = 760;
-
-// Narrowest the rail's text may get to make room for the logo; below it the page stays uncentered.
 const RAIL_MIN_TEXT_WIDTH_PX = 320;
+const MAX_EXTRA_PANE_GAP_PX = 30;
+const EXTRA_PANE_GAP_START_PX = 1150;
+const EXTRA_PANE_GAP_END_PX = 1630;
 
 // Maximum width for the AI Overview pane on the left, increased to provide a spacious reading layout
 const AI_OVERVIEW_MAX_TEXT_WIDTH_PX = 720;
@@ -369,6 +369,14 @@ export class GoogleSearchAdapter implements SiteAdapter {
       return false;
     }
 
+    const win = doc.defaultView;
+    const anchor = !customAnswers && !this.maximizeContentSpace && this.aiOverviewSide === "right" && win && win.scrollY > 0
+      ? Array.from(doc.querySelectorAll<HTMLElement>("#rso .g")).find((result) => {
+        const box = result.getBoundingClientRect();
+        return box.bottom > 0 && box.top < win.innerHeight;
+      })
+      : undefined;
+    const anchorTop = anchor?.getBoundingClientRect().top;
     const base = this.captureBaseState(doc, target);
     this.lifecycle.beginApplying();
     // Google's AI Mode handoff depends on the native ancestors of its AI root: no layout write
@@ -400,6 +408,10 @@ export class GoogleSearchAdapter implements SiteAdapter {
     if (violation) {
       this.fail(violation);
       return false;
+    }
+    if (anchor?.isConnected && anchorTop !== undefined && doc.scrollingElement) {
+      const displacement = anchor.getBoundingClientRect().top - anchorTop;
+      if (Math.abs(displacement) > 1) doc.scrollingElement.scrollTop += displacement;
     }
     this.lifecycle.activate();
     writeDocumentMarker(doc, "transformed");
@@ -451,7 +463,9 @@ export class GoogleSearchAdapter implements SiteAdapter {
       target.closest("#rcnt") ??
       doc.body;
     // Read before any write, while the page's current layout is still valid (see placeOverviewOnLeft).
-    const leftFrameWidth = this.aiOverviewSide === "left" ? this.predictedFrameWidth(rcnt) : null;
+    const nativeResultsBox = this.maximizeContentSpace ? undefined : centerCol?.getBoundingClientRect();
+    const keepNativeResults = Boolean(nativeResultsBox?.width);
+    const leftFrameWidth = this.aiOverviewSide === "left" && !keepNativeResults ? this.predictedFrameWidth(rcnt) : null;
     this.moveRelatedSearches(doc);
 
     const win = doc.defaultView ?? (typeof window !== "undefined" ? window : null);
@@ -463,7 +477,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
     const isFlex = computedDisplay === "flex" || computedDisplay === "inline-flex";
 
     // Allow main results container to leverage available viewport width
-    if (rcnt && rcnt !== doc.body) {
+    if (!keepNativeResults && rcnt !== doc.body) {
       this.ledger.setAttribute(rcnt, "data-myspace-managed", "true");
       this.ledger.setStyle(rcnt, "width", "100%", "important");
       this.ledger.setStyle(rcnt, "max-width", "100%", "important");
@@ -562,7 +576,10 @@ export class GoogleSearchAdapter implements SiteAdapter {
       // Case A: Modern Google Search (aiUnit is a direct child of #rcnt, e.g. .bzXtMb holding SafeSearch + AI Overview)
       const paneRow = String(this.paneRow(rcnt, centerCol, aiUnit));
       // Left Column: #center_col (Organic Search Results remain in primary position)
-      if (centerCol) {
+      if (centerCol && keepNativeResults && isGrid) {
+        this.ledger.setStyle(centerCol, "grid-row", paneRow, "important");
+      }
+      if (centerCol && !keepNativeResults) {
         this.ledger.setAttribute(centerCol, "data-myspace-managed", "true");
         this.ledger.setStyle(centerCol, "display", "block", "important");
         this.ledger.setStyle(centerCol, "visibility", "visible", "important");
@@ -649,7 +666,10 @@ export class GoogleSearchAdapter implements SiteAdapter {
       const paneRow = String(this.paneRow(rcnt, centerCol, rhs));
 
       // Left Column: #center_col (organic search results)
-      if (centerCol) {
+      if (centerCol && keepNativeResults && isGrid) {
+        this.ledger.setStyle(centerCol, "grid-row", paneRow, "important");
+      }
+      if (centerCol && !keepNativeResults) {
         this.ledger.setAttribute(centerCol, "data-myspace-managed", "true");
         this.ledger.setStyle(centerCol, "display", "block", "important");
         this.ledger.setStyle(centerCol, "visibility", "visible", "important");
@@ -746,8 +766,8 @@ export class GoogleSearchAdapter implements SiteAdapter {
 
     this.mode = customAnswers ? "custom-answers" : "ai-overview";
 
-    // Center the two panes and shift Google's header left only when Maximize content space is enabled.
-    if (this.maximizeContentSpace && isGrid && centerCol && this.layoutParent(centerCol) === rcnt && this.layoutParent(railHost) === rcnt && win) {
+    // Recompute the extra spacing as the available width changes.
+    if (this.maximizeContentSpace && centerCol && this.layoutParent(centerCol) === rcnt && this.layoutParent(railHost) === rcnt && win) {
       this.stopCentering();
       // Reads the side when it runs: a side change re-places the panes without a new listener.
       const recenter = () => {
@@ -775,6 +795,15 @@ export class GoogleSearchAdapter implements SiteAdapter {
     }
     // The rail is laid out now: land the pin on its slot before the layout is verified.
     this.pin?.sync();
+    if (keepNativeResults && this.aiOverviewSide === "right" && nativeResultsBox && centerCol && win) {
+      const resultsBox = centerCol.getBoundingClientRect();
+      if (Math.abs(resultsBox.left - nativeResultsBox.left) > 1 ||
+        Math.abs(resultsBox.width - nativeResultsBox.width) > 1 ||
+        !this.hasReadableRightRail(railHost, win)) {
+        this.abortReason = "INSUFFICIENT_LAYOUT_SPACE";
+        return false;
+      }
+    }
     this.attachTimeFilter(doc);
     this.startResultModulesWatcher(doc, railHost, doc.getElementById("rso"));
     return true;
@@ -1576,10 +1605,8 @@ export class GoogleSearchAdapter implements SiteAdapter {
     return row;
   }
 
-  // Google's page grid keeps a left gutter of up to 260px while the rail runs to the right edge,
-  // which pushes the two panes right. Shifting every page-level grid (header, tab bar, results,
-  // footer) by the same amount centers the results column and the rail's text, and keeps the
-  // logo and search box aligned with the results.
+  // Keep the native grid alignment when results are on the left. When the overview is on the
+  // left, center both panes by shifting the page-level grids together.
   private centerLayout(doc: Document, rcnt: HTMLElement, centerCol: HTMLElement, rail: HTMLElement): void {
     const win = doc.defaultView;
     if (!win) {
@@ -1594,7 +1621,27 @@ export class GoogleSearchAdapter implements SiteAdapter {
 
     // Right-to-left pages mirror the grid, so the margins below would be measured from the wrong edge
     const rcntStyle = win.getComputedStyle(rcnt);
-    const tracks = rcntStyle.direction === "rtl" ? null : parsePxTracks(rcntStyle.gridTemplateColumns);
+    if (rcntStyle.direction === "rtl") return;
+    const isOverviewLeft = this.leftOverviewPane === centerCol;
+    if (this.mode === "ai-overview" && !isOverviewLeft) {
+      const basePadding = Number.parseFloat(PANE_WHITESPACE_PADDING);
+      const edgePadding = Number.parseFloat(RIGHT_EDGE_WHITESPACE_PADDING);
+      const width = rail.clientWidth;
+      const frameWidth = rcnt.clientWidth;
+      const progress = (frameWidth - EXTRA_PANE_GAP_START_PX) / (EXTRA_PANE_GAP_END_PX - EXTRA_PANE_GAP_START_PX);
+      const gap = Math.max(0, Math.min(
+        MAX_EXTRA_PANE_GAP_PX,
+        Math.round(progress * MAX_EXTRA_PANE_GAP_PX),
+        width - basePadding - edgePadding - RAIL_MIN_TEXT_WIDTH_PX,
+      ));
+      const leftPadding = basePadding + gap;
+      const rightPadding = Math.max(MIN_EDGE_MARGIN_PX, edgePadding - gap, width - leftPadding - RAIL_MAX_TEXT_WIDTH_PX);
+      this.ledger.setStyle(rail, "padding-left", `${leftPadding}px`, "important");
+      this.ledger.setStyle(rail, "padding-right", `${rightPadding}px`, "important");
+      this.ledger.setStyle(rail, "background-position", `${Math.floor(gap / 2)}px 16px`, "important");
+      return;
+    }
+    const tracks = parsePxTracks(rcntStyle.gridTemplateColumns);
     if (!tracks || tracks.length < 3) {
       return;
     }
@@ -1610,47 +1657,24 @@ export class GoogleSearchAdapter implements SiteAdapter {
       return;
     }
     const rightMargin = frame.width - railTextRight;
-    // Results column, pane gutter and divider padding: unchanged by the shift
-    const fixedSpan = railTextLeft - resultsLeft;
-
     const logoBox = doc.querySelector<HTMLElement>(GOOGLE_HEADER_LOGO)?.getBoundingClientRect();
     const logoHang =
       logoBox && logoBox.width > 0 ? Math.max(0, resultsLeft - (logoBox.left - frame.left)) : 0;
 
-    const isOverviewLeft = this.aiOverviewSide === "left" && this.mode === "ai-overview";
-
-    let shift: number;
-    let margin: number;
+    const keepWidthMargin = (resultsLeft + rightMargin) / 2;
+    let margin = Math.max(keepWidthMargin, logoHang + MIN_EDGE_MARGIN_PX);
     if (isOverviewLeft) {
-      // The right side links are leaving too much space on the right side as a margin.
-      // Out of all the white space available on the right side on the page, use 50% of it to widen the links panel.
-      const availableRightWhitespace = frame.width - railTextRight;
-      if (availableRightWhitespace > 0) {
-        const extraWidth = Math.round(availableRightWhitespace * 0.5);
-        const currentWidth = railTextRight - railTextLeft;
-        const targetWidth = Math.max(652, currentWidth) + extraWidth;
+      if (rightMargin > 0) {
+        const extraWidth = Math.round(rightMargin * 0.5);
+        const targetWidth = Math.max(652, railTextRight - railTextLeft) + extraWidth;
         this.ledger.setStyle(rail, "max-width", `${targetWidth}px`, "important");
       }
-      const keepWidthMargin = (resultsLeft + rightMargin) / 2;
-      margin = Math.max(
-        keepWidthMargin,
-        logoHang + MIN_EDGE_MARGIN_PX,
-      );
-      shift = resultsLeft - margin;
     } else {
-      // Equal margins outside the results column and the rail's text. Splitting the current margins
-      // keeps the rail's width; the logo and the rail's maximum width can only widen the margins.
-      const keepWidthMargin = (resultsLeft + rightMargin) / 2;
-      margin = Math.max(
-        keepWidthMargin,
-        logoHang + MIN_EDGE_MARGIN_PX,
-        (frame.width - fixedSpan - RAIL_MAX_TEXT_WIDTH_PX) / 2,
-      );
-      if (margin > keepWidthMargin && frame.width - 2 * margin - fixedSpan < RAIL_MIN_TEXT_WIDTH_PX) {
-        return;
-      }
-      shift = resultsLeft - margin;
+      const fixedSpan = railTextLeft - resultsLeft;
+      margin = Math.max(margin, (frame.width - fixedSpan - RAIL_MAX_TEXT_WIDTH_PX) / 2);
+      if (margin > keepWidthMargin && frame.width - 2 * margin - fixedSpan < RAIL_MIN_TEXT_WIDTH_PX) return;
     }
+    const shift = resultsLeft - margin;
 
     // The last track absorbs the shift, so the rail still ends at the viewport edge
     const shifted = (own: number[]): string =>
@@ -1690,8 +1714,6 @@ export class GoogleSearchAdapter implements SiteAdapter {
     }
     if (!isOverviewLeft) {
       this.ledger.setStyle(rail, "padding-right", `${railPaddingRight + margin - rightMargin}px`, "important");
-    } else {
-      this.ledger.setStyle(rail, "padding-right", RIGHT_EDGE_WHITESPACE_PADDING, "important");
     }
   }
 
@@ -2453,7 +2475,18 @@ export class GoogleSearchAdapter implements SiteAdapter {
     const width = doc.defaultView?.innerWidth ?? 0;
     if (width > 0 && width < TWO_COLUMN_MIN_VIEWPORT) return false;
     if (this.maximizeContentSpace) return true;
+    const rail = this.panes?.overview;
+    const win = doc.defaultView;
+    if (this.aiOverviewSide === "right" && rail?.isConnected && win && rail.clientWidth > 0) {
+      return this.hasReadableRightRail(rail, win);
+    }
     return this.hasSideColumnSpace(doc, GEOMETRY_THRESHOLDS.minPaneWidthPx);
+  }
+
+  private hasReadableRightRail(rail: HTMLElement, win: Window): boolean {
+    const style = win.getComputedStyle(rail);
+    const padding = (Number.parseFloat(style.paddingLeft) || 0) + (Number.parseFloat(style.paddingRight) || 0);
+    return rail.clientWidth - padding >= RAIL_MIN_TEXT_WIDTH_PX;
   }
 
   private canUseSideColumn(doc: Document): boolean {
