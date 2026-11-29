@@ -121,7 +121,56 @@ require a new extension version. No catalog endpoint is configured in store buil
 }
 ```
 
-## Chrome Web Store
+## Release to the Chrome Web Store
+
+### Prepare and verify the release
+
+1. Set the same release version in [`extension/manifest.json`](extension/manifest.json) and
+   [`extension/package.json`](extension/package.json). For an update, the manifest version must
+   be higher than the version already published. Commit the release changes before building so
+   you can identify the source of the ZIP.
+2. Run these commands from the repository root. Install Playwright Chromium once per Playwright
+   version. The packaging script requires `zip` on your `PATH`.
+
+   ```bash
+   pnpm install --frozen-lockfile
+   pnpm run typecheck
+   pnpm test
+   pnpm --dir extension exec playwright install chromium
+   pnpm run test:e2e
+   unset ALTVIEW_TEST_BUILD MYSPACE_ACCEPTANCE ALTVIEW_SITE_CATALOG_URL
+   pnpm run package
+   ```
+
+3. Verify the production archive and record its SHA-256 alongside the source commit.
+
+   ```bash
+   version=$(node -p 'require("./extension/manifest.json").version')
+   archive="extension/altview-v${version}.zip"
+   unzip -t "$archive"
+   shasum -a 256 "$archive"
+   git rev-parse HEAD
+   ```
+
+4. Extract that ZIP and load the extracted folder as an unpacked extension in a clean Chrome
+   profile. Check that the displayed version matches, AI Overview moves beside the results and
+   **Ask anything** still works, and extra sections stay in results when AI Overview is present.
+   Also check the configured fallback on a Google results page without AI Overview and confirm
+   that AltView leaves a non-Google page alone. If Google serves a CAPTCHA or omits a feature,
+   try another query or session before marking that check as passed.
+
+### Submit the verified ZIP
+
+1. Open the existing AltView item in the [Chrome Web Store Developer Dashboard](https://chrome.google.com/webstore/devconsole).
+   In **Package**, choose **Upload New Package** and upload the exact ZIP you verified above.
+2. Confirm the version, listing, privacy disclosures, reviewer instructions, and distribution
+   settings. Use the [listing checklist](CHROMEWEBSTORE.md) for the required assets and copy.
+3. Select **Submit for Review** and choose whether publishing happens automatically after
+   approval or manually later. Tag the source commit for the submitted version and retain
+   the ZIP and its SHA-256 with the release record. Once published, verify the version from
+   a fresh Chrome installation of the store listing. See [Google's update instructions](https://developer.chrome.com/docs/webstore/update).
+
+### Store references
 
 - Listing copy, permission justifications, privacy answers and asset checklist:
   [CHROMEWEBSTORE.md](CHROMEWEBSTORE.md)
