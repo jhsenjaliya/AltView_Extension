@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { VedapathVerseAdapter } from "../../src/sites/vedapath/verse-adapter";
+import { alignVerseWords, splitPadapatha, splitVerse } from "../../src/sites/vedapath/verse-words";
 
 const lines = [
   ["यश्छन्दसामृषभो विश्वरूपः ।", "यः छन्दसाम् ऋषभः विश्वरूपः"],
@@ -56,14 +57,44 @@ describe("VedaPath verse view", () => {
     expect(originalCard.hasAttribute("tabindex")).toBe(false);
   });
 
-  it("leaves the source layout in place when a gloss or a Sandhi Note disagrees with Padapatha", () => {
-    const gloss = document.querySelector(".word-sanskrit")!;
-    gloss.textContent = "असि";
+  it("keeps an unmatched glossary in place while showing matched Padapatha", () => {
+    for (const word of document.querySelectorAll(".word-sanskrit")) word.textContent = "असि";
+    const glossary = document.querySelector('[data-verse-section="word_by_word"]')!;
+    expect(adapter.apply(document, adapter.probe(document))).toBe(true);
+    expect(document.querySelectorAll('.altview-verse-line')).toHaveLength(9);
+    expect(glossary.querySelectorAll('.altview-verse-line')).toHaveLength(0);
+    expect(glossary.hasAttribute('data-altview-vedapath-source')).toBe(false);
+    adapter.restore();
+    document.querySelector('[data-verse-section="padapatha"]')!.remove();
     expect(adapter.probe(document).status).toBe("ineligible");
-    gloss.textContent = words[0];
-    document.querySelector("li")!.textContent = "यश्छन्दसाम् = यः + असि";
-    expect(adapter.probe(document).status).toBe("ineligible");
-    expect(document.querySelector(".altview-verse-line")).toBeNull();
+  });
+
+  it("uses native word cards when Padapatha and Sandhi Notes are absent", () => {
+    document.querySelector('[data-verse-section="padapatha"]')!.remove();
+    document.querySelector('[data-verse-section="sandhi_notes"]')!.remove();
+    expect(adapter.apply(document, adapter.probe(document))).toBe(true);
+    expect(document.querySelectorAll('[data-altview-vedapath] .word-card')).toHaveLength(words.length);
+  });
+
+  it("handles grouped Padapatha and IAST glossary terms with an arrow Sandhi Note", () => {
+    const verse = splitVerse("वर्णः स्वरः। इत्युक्तः शीक्षाध्यायः ॥१२॥");
+    const padapatha = splitPadapatha("वर्णः । स्वरः । इति उक्तः । शीक्षा-अध्यायः ॥१२॥");
+    const notes = ["इत्युक्तः → इति + उक्तः (i+u → yu)"];
+    expect(verse).toEqual(["वर्णः स्वरः।", "इत्युक्तः शीक्षाध्यायः ॥१२॥"]);
+    expect(alignVerseWords(verse, padapatha, notes)).toEqual([2, 5]);
+    expect(alignVerseWords(verse, ["varṇaḥ", "svaraḥ", "iti", "uktaḥ", "śīkṣādhyāyaḥ"], notes)).toEqual([2, 5]);
+  });
+
+  it("keeps the third valli’s IAST glossary in order when it contains an extra particle", () => {
+    const verse = splitVerse("भृगुर्वै वारुणिः वरुणं पितरमुपससार। अधीहि भगवो ब्रह्मेति। तस्मा एतत्प्रोवाच—अन्नं प्राणं चक्षुः श्रोत्रं मनो वाचमिति। तं होवाच—यतो वा इमानि भूतानि जायन्ते येन जातानि जीवन्ति यत्प्रयन्त्यभिसंविशन्ति तद्विजिज्ञासस्व तद्ब्रह्मेति। स तपोऽतप्यत। स तपस्तप्त्वा॥१॥");
+    const glosses = "bhṛguḥ vai vāruṇiḥ varuṇam pitaram upasasāra adhīhi bhagavaḥ brahma iti tasmai etat provāca annam prāṇam ca cakṣuḥ śrotram manaḥ vācam iti tam ha uvāca yataḥ vā imāni bhūtāni jāyante yena jātāni jīvanti yat prayanti abhisaṃviśanti tat vijijñāsasva tat brahma iti saḥ tapaḥ atapyata saḥ tapaḥ taptvā".split(" ");
+    const notes = ["bhṛgur vai → bhṛguḥ vai", "mano vācam → manaḥ vācam", "taṃ ho vāca → tam ha uvāca", "tapo 'tapyata → tapaḥ atapyata"];
+    expect(alignVerseWords(verse, glosses, notes)).toEqual([6, 10, 21, 40, 43, 46]);
+  });
+
+  it("rejects ambiguous boundaries and unrelated one-letter glosses", () => {
+    expect(alignVerseWords(["अहम् ।", "अहम् ॥२॥"], ["अहम्", "अ", "अहम्"], [])).toBeNull();
+    expect(alignVerseWords(["अ ॥"], ["इ"], [])).toBeNull();
   });
 
   it("waits until after load and an idle callback before reading the client page", () => {
@@ -90,10 +121,12 @@ describe("VedaPath verse view", () => {
     }
   });
 
-  it("limits the alternate view to the requested Hindi verse", () => {
-    const url = "https://vedapath.app/hi/upanishads/taittiriya/1/1.4/1.4.1";
-    expect(adapter.matches(new URL(url))).toBe(true);
-    expect(adapter.matches(new URL(`${url}0`))).toBe(false);
-    expect(adapter.matches(new URL(url.replace("/hi/", "/en/")))).toBe(false);
+  it("routes Taittiriya verses across vallis and locales", () => {
+    const root = "https://vedapath.app";
+    for (const path of ["/hi/upanishads/taittiriya/1/1.4/1.4.2", "/en/upanishads/taittiriya/2/2.1/2.1.1", "/sa/upanishads/taittiriya/3/3.1/3.1.1/"]) {
+      expect(adapter.matches(new URL(path, root))).toBe(true);
+    }
+    expect(adapter.matches(new URL("/hi/upanishads/adhwayataraka/1", root))).toBe(false);
+    expect(adapter.matches(new URL("/hi/upanishads/taittiriya/1/1.4/not-a-verse", root))).toBe(false);
   });
 });

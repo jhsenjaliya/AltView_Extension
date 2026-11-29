@@ -1,19 +1,6 @@
 import type { AdapterProbeResult, SiteAdapter } from "../../shared/types";
-import { VEDAPATH_ADAPTER_ID, VEDAPATH_ORIGIN, VEDAPATH_VERSE_PATH } from "./site";
-
-// Padapatha uses a danda after every word and the four Sandhi Notes cover only
-// selected joins. These boundaries were checked against this specific verse.
-const LINE_BOUNDARIES = [
-  ["यश्छन्दसा", "यः", "विश्वरूपः", 4],
-  ["छन्दोभ्यो", "छन्दोभ्यः", "सम्बभूव", 4],
-  ["स मेन्द्रो", "सः", "स्पृणोतु", 5],
-  ["अमृतस्य", "अमृतस्य", "भूयासम्", 4],
-  ["शरीरं", "शरीरम्", "विचर्षणम्", 3],
-  ["जिह्वा", "जिह्वा", "मधुमत्तमा", 3],
-  ["कर्णाभ्यां", "कर्णाभ्याम्", "भूरि-विश्रुवम्", 2],
-  ["ब्रह्मणः", "ब्रह्मणः", "पिहितः", 5],
-  ["श्रुतं", "श्रुतम्", "गोपाय", 3],
-] as const;
+import { TAITTIRIYA_BOOK_PATH, TAITTIRIYA_VERSE_PATH, VEDAPATH_ADAPTER_ID, VEDAPATH_ORIGIN } from "./site";
+import { alignVerseWords, splitPadapatha, splitVerse } from "./verse-words";
 
 const STYLE = `
 [data-altview-vedapath-source] { display: none !important; }
@@ -37,66 +24,51 @@ interface VerseLine {
 
 interface VerseLayout {
   sanskrit: HTMLElement;
-  padapatha: HTMLElement;
-  glossary: HTMLElement;
+  sanskritText: HTMLElement;
+  sourceVerse: string;
+  padapatha: HTMLElement | null;
+  glossary: HTMLElement | null;
   grid: HTMLElement;
-  translation: HTMLElement;
-  sandhi: HTMLElement;
+  translation: HTMLElement | null;
+  sandhi: HTMLElement | null;
+  host: HTMLElement;
   lines: VerseLine[];
 }
 
-function normalize(word: string): string {
-  return word.normalize("NFC").replace(/[\s\u200b-\u200d\u0951-\u0954\u1cd0-\u1cff-]/gu, "");
-}
-
 function readLayout(doc: Document): VerseLayout | null {
-  const section = (name: string) => {
-    const elements = doc.querySelectorAll<HTMLElement>(`[data-verse-section="${name}"]`);
-    return elements.length === 1 ? elements[0] : null;
-  };
-  const sanskrit = section("sanskrit");
+  if (doc.location?.origin === VEDAPATH_ORIGIN && !TAITTIRIYA_VERSE_PATH.test(doc.location.pathname)) return null;
+  const sections = doc.querySelectorAll<HTMLElement>('[data-verse-section="sanskrit"]');
+  const sanskrit = sections.length === 1 ? sections[0] : null;
+  const parent = sanskrit?.parentElement;
+  const sanskritText = sanskrit?.querySelector<HTMLElement>(".devanagari-text");
+  if (!sanskrit || !parent || !sanskritText) return null;
+  const section = (name: string) => parent.querySelector<HTMLElement>(`:scope > [data-verse-section="${name}"]`);
   const padapatha = section("padapatha");
   const glossary = section("word_by_word");
   const translation = section("translation");
   const sandhi = section("sandhi_notes");
-  const grid = glossary?.querySelector<HTMLElement>(".word-grid");
-  if (!sanskrit?.parentElement || !padapatha || !glossary || !grid || !translation || !sandhi ||
-      [padapatha, glossary, translation, sandhi].some((element) => element.parentElement !== sanskrit.parentElement)) return null;
+  const cardGrid = glossary?.querySelector<HTMLElement>(".word-grid");
+  const sourceVerse = sanskritText.textContent ?? "";
+  const originalLines = splitVerse(sourceVerse);
+  const notes = sandhi ? [...sandhi.querySelectorAll("li")].map((note) => note.textContent ?? "") : [];
+  const padWords = splitPadapatha(padapatha?.querySelector(".upanishad-padapatha")?.textContent ?? "");
+  const cards = cardGrid ? [...cardGrid.querySelectorAll<HTMLElement>(":scope > .word-card")] : [];
+  const terms = cards.map((card) => card.querySelector(".word-sanskrit")?.textContent?.trim() ?? "");
+  const wordBoundaries = alignVerseWords(originalLines, padWords, notes);
+  const cardBoundaries = alignVerseWords(originalLines, terms, notes);
+  const boundaries = wordBoundaries ?? cardBoundaries;
+  if (!boundaries) return null;
 
-  const verse = sanskrit.querySelector(".devanagari-text")?.textContent?.trim() ?? "";
-  const linePattern = /[^।॥]+(?:।|॥\s*[०-९]+\s*॥)/gu;
-  const originalLines = [...verse.matchAll(linePattern)].map(([line]) => line.trim());
-  const words = padapatha.querySelector(".upanishad-padapatha")?.textContent?.split("।").map((word) => word.trim()).filter(Boolean) ?? [];
-  const cards = [...grid.querySelectorAll<HTMLElement>(":scope > .word-card")];
-  if (originalLines.length !== LINE_BOUNDARIES.length || normalize(originalLines.join("")) !== normalize(verse) ||
-      !originalLines.at(-1)?.endsWith("॥१॥") || words.length !== cards.length || cards.some((card, index) => {
-        const term = card.querySelector(".word-sanskrit")?.textContent ?? "";
-        return normalize(term) !== normalize(words[index]) || !card.querySelector(".word-tooltip");
-      })) return null;
-
-  const lines: VerseLine[] = [];
-  let offset = 0;
-  for (const [index, [start, firstWord, lastWord, count]] of LINE_BOUNDARIES.entries()) {
-    const text = originalLines[index];
-    const lineWords = words.slice(offset, offset + count);
-    if (!text.startsWith(start) || normalize(lineWords[0] ?? "") !== normalize(firstWord) ||
-        normalize(lineWords.at(-1) ?? "") !== normalize(lastWord)) return null;
-    lines.push({ text, words: lineWords, cards: cards.slice(offset, offset + count) });
-    offset += count;
-  }
-  if (offset !== words.length) return null;
-
-  const notes = [...sandhi.querySelectorAll("li")];
-  if (notes.length === 0 || notes.some((note) => {
-    const [joined, split] = (note.textContent ?? "").split("=");
-    if (!split) return true;
-    const terms = split.split("(")[0].split("+").map(normalize);
-    const stem = normalize(joined).replace(/्$/u, "");
-    return !stem || !lines.some(({ text, words: lineWords }) => normalize(text).includes(stem) &&
-      lineWords.some((_, start) => terms.every((term, index) => term === normalize(lineWords[start + index] ?? ""))));
-  })) return null;
-
-  return { sanskrit, padapatha, glossary, grid, translation, sandhi, lines };
+  const words = wordBoundaries ? padWords : terms;
+  const lines = originalLines.map((text, index) => ({
+    text,
+    words: words.slice(boundaries[index - 1] ?? 0, boundaries[index]),
+    cards: cardBoundaries ? cards.slice(cardBoundaries[index - 1] ?? 0, cardBoundaries[index]) : [],
+  }));
+  const host = cardBoundaries && glossary ? glossary : sanskrit;
+  const grid = (cardBoundaries && cardGrid) || doc.createElement("div");
+  return { sanskrit, sanskritText, sourceVerse, padapatha: wordBoundaries ? padapatha : null,
+    glossary: cardBoundaries ? glossary : null, grid, translation, sandhi, host, lines };
 }
 
 export class VedapathVerseAdapter implements SiteAdapter {
@@ -137,44 +109,52 @@ export class VedapathVerseAdapter implements SiteAdapter {
   }
 
   matches(url: URL): boolean {
-    return url.origin === VEDAPATH_ORIGIN && url.pathname.replace(/\/$/u, "") === VEDAPATH_VERSE_PATH;
+    return url.origin === VEDAPATH_ORIGIN && TAITTIRIYA_BOOK_PATH.test(url.pathname);
   }
 
   probe(doc: Document): AdapterProbeResult {
     if (this.applied) {
-      const { glossary, grid, lines } = this.applied;
+      const { host, grid, lines, sanskritText, sourceVerse } = this.applied;
       const cards = [...grid.querySelectorAll(":scope > .word-card")];
       const originalCards = lines.flatMap((line) => line.cards);
-      if (!glossary.isConnected || !glossary.contains(grid) || cards.length !== originalCards.length ||
+      if (!host.isConnected || !host.contains(grid) || !sanskritText.isConnected || sanskritText.textContent !== sourceVerse ||
+          cards.length !== originalCards.length ||
           originalCards.some((card, index) => card !== cards[index])) {
         return { status: "ineligible", reason: "target-invalidated" };
       }
-      return { status: "eligible", reason: "transformed", target: glossary };
+      return { status: "eligible", reason: "transformed", target: host };
     }
     const layout = this.canReadPage(doc) ? readLayout(doc) : null;
-    return layout ? { status: "eligible", reason: "transformed", target: layout.glossary } :
+    return layout ? { status: "eligible", reason: "transformed", target: layout.host } :
       { status: "ineligible", reason: "target-missing" };
   }
 
   apply(doc: Document, probe: AdapterProbeResult): boolean {
     if (this.applied || probe.status !== "eligible") return false;
     const layout = readLayout(doc);
-    if (!layout || layout.glossary !== probe.target) return false;
-    const { sanskrit, padapatha, glossary, grid, translation, sandhi, lines } = layout;
+    if (!layout || layout.host !== probe.target) return false;
+    const { sanskrit, sanskritText, padapatha, glossary, grid, translation, sandhi, host, lines } = layout;
     try {
       const style = doc.createElement("style");
       style.textContent = STYLE;
       doc.head.append(style);
       this.undo.push(() => style.remove());
 
-      const label = glossary.querySelector(".section-label");
-      if (!label) throw new Error("VedaPath section label unavailable");
-      const originalLabel = label.textContent;
-      label.textContent = "Sanskrit (Devanagari)";
-      this.undo.push(() => { label.textContent = originalLabel; });
+      const label = glossary?.querySelector(".section-label");
+      if (label) {
+        const originalLabel = label.textContent;
+        label.textContent = sanskrit.querySelector(".section-label")?.textContent ?? "Sanskrit (Devanagari)";
+        this.undo.push(() => { label.textContent = originalLabel; });
+      }
+      if (!glossary) {
+        grid.className = "word-grid";
+        sanskrit.append(grid);
+        this.undo.push(() => grid.remove());
+      }
 
-      for (const block of [sanskrit, padapatha, glossary]) {
-        const attribute = block === glossary ? "data-altview-vedapath" : "data-altview-vedapath-source";
+      for (const block of [glossary ? sanskrit : sanskritText, padapatha, host]) {
+        if (!block) continue;
+        const attribute = block === host ? "data-altview-vedapath" : "data-altview-vedapath-source";
         block.setAttribute(attribute, "");
         this.undo.push(() => block.removeAttribute(attribute));
       }
@@ -193,7 +173,7 @@ export class VedapathVerseAdapter implements SiteAdapter {
         split.translate = false;
         split.textContent = `${line.words.join(" । ")} ।`;
         heading.append(original, split);
-        grid.insertBefore(heading, line.cards[0]);
+        grid.insertBefore(heading, line.cards[0] ?? null);
         this.undo.push(() => heading.remove());
 
         for (const card of line.cards) {
@@ -219,7 +199,8 @@ export class VedapathVerseAdapter implements SiteAdapter {
 
       // Reorder sections within their existing DOM parent. Glossary cards and
       // the translation picker retain their original nodes and event handlers.
-      for (const block of [glossary, translation, sandhi]) {
+      const reordered = [glossary, translation, sandhi].filter((block): block is HTMLElement => block !== null);
+      for (const block of reordered) {
         const marker = doc.createComment("AltView VedaPath section");
         block.before(marker);
         this.undo.push(() => {
@@ -227,7 +208,7 @@ export class VedapathVerseAdapter implements SiteAdapter {
           marker.remove();
         });
       }
-      sanskrit.after(glossary, translation, sandhi);
+      sanskrit.after(...reordered);
       this.applied = layout;
       return true;
     } catch {
