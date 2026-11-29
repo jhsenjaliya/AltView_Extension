@@ -1,7 +1,7 @@
 import type { SiteAdapter, UserPreferences } from "../../shared/types";
 import { isAlternateSiteViewEnabled } from "../../shared/domain-settings";
+import { VedapathVerseAdapter } from "../../sites/vedapath/verse-adapter";
 import { GoogleSearchAdapter } from "./google-search-adapter";
-import { VedapathVerseAdapter } from "./vedapath-verse-adapter";
 
 export class SiteAdapterRegistry {
   private readonly adapters: SiteAdapter[] = [new GoogleSearchAdapter(), new VedapathVerseAdapter()];

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { VedapathVerseAdapter } from "../../src/content/adapters/vedapath-verse-adapter";
+import { VedapathVerseAdapter } from "../../src/sites/vedapath/verse-adapter";
 
 const lines = [
   ["यश्छन्दसामृषभो विश्वरूपः ।", "यः छन्दसाम् ऋषभः विश्वरूपः"],

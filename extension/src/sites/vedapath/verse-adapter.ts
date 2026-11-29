@@ -1,7 +1,5 @@
 import type { AdapterProbeResult, SiteAdapter } from "../../shared/types";
-
-export const VEDAPATH_ADAPTER_ID = "vedapath-verse";
-const VERSE_PATH = "/hi/upanishads/taittiriya/1/1.4/1.4.1";
+import { VEDAPATH_ADAPTER_ID, VEDAPATH_ORIGIN, VEDAPATH_VERSE_PATH } from "./site";
 
 // Padapatha uses a danda after every word and the four Sandhi Notes cover only
 // selected joins. These boundaries were checked against this specific verse.
@@ -108,7 +106,7 @@ export class VedapathVerseAdapter implements SiteAdapter {
   private undo: Array<() => void> = [];
 
   matches(url: URL): boolean {
-    return url.origin === "https://vedapath.app" && url.pathname.replace(/\/$/u, "") === VERSE_PATH;
+    return url.origin === VEDAPATH_ORIGIN && url.pathname.replace(/\/$/u, "") === VEDAPATH_VERSE_PATH;
   }
 
   probe(doc: Document): AdapterProbeResult {

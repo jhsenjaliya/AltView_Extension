@@ -1,3 +1,4 @@
+import { vedapathSite } from "../sites/vedapath/site";
 import { matchesDomain, normalizeSiteDomain } from "./domain-settings";
 
 declare const __SITE_VIEW_CATALOG_URL__: string;
@@ -25,12 +26,7 @@ const GOOGLE_SITE_VIEW: SiteViewConfiguration = {
 };
 
 const VEDAPATH_SITE_VIEW: SiteViewConfiguration = {
-  domain: "vedapath.app",
-  alternateView: {
-    description: "Read Taittiriya Upanishad 1.4.1 with word splits and clickable meanings below each Sanskrit line.",
-    tags: ["Verse study"],
-    adapterIds: ["vedapath-verse"],
-  },
+  ...vedapathSite,
   contentBoxes: { description: BOX_DESCRIPTION },
 };
 
@@ -42,10 +38,9 @@ function isGoogleDomain(domain: string): boolean {
 
 export function supportsAlternateSiteView(configuration: SiteViewConfiguration): boolean {
   const ids = configuration.alternateView.adapterIds;
-  if (configuration.domain === VEDAPATH_SITE_VIEW.domain) {
-    return ids.length === 1 && ids[0] === VEDAPATH_SITE_VIEW.alternateView.adapterIds[0];
-  }
-  return isGoogleDomain(configuration.domain) && ids.length > 0 && ids.every((id) => id === GOOGLE_ADAPTER);
+  const bundled = isGoogleDomain(configuration.domain) ? GOOGLE_SITE_VIEW :
+    BUNDLED_SITE_VIEW_CATALOG.find((entry) => entry.domain === configuration.domain);
+  return Boolean(bundled && ids.length > 0 && ids.every((id) => bundled.alternateView.adapterIds.includes(id)));
 }
 
 export function getSiteViewConfiguration(hostname: string, catalog: SiteViewConfiguration[]): SiteViewConfiguration {
