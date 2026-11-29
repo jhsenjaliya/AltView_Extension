@@ -237,8 +237,8 @@ export interface UserPreferences {
   siteRestructuringEnabled: boolean;
   googleSearchAiOverviewSide: "left" | "right";
   /**
-   * Where Google's extra result sections (Videos, products, People also ask, …) go:
-   * "side" = the free column (below the AI Overview, or right of results without one),
+   * Where Google's extra result sections go when there is no AI Overview:
+   * "side" = the free column to the right of results,
    * "edge" = Tools row dropdowns, "results" = left where Google put them.
    */
   googleSearchExtraSections: "side" | "edge" | "results";

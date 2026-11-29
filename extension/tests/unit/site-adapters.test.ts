@@ -1102,13 +1102,14 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
     expect(document.querySelector("#myspace-google-related-panel #related-searches")).not.toBeNull();
   });
 
-  it("puts related searches in their dropdown when an AI Overview is present", () => {
+  it("keeps related searches in results when an AI Overview is present", () => {
     adapter.configure({ ...SIDE_PREFERENCES, googleSearchAiOverviewSide: "right" });
     document.getElementById("center_col")!.insertAdjacentHTML("beforeend", `<div id="bres">${relatedSearchesHtml}</div>`);
     const markup = document.body.innerHTML;
     expect(adapter.probe(document).targets).toBeUndefined();
     expect(adapter.apply(document, adapter.probe(document))).toBe(true);
-    expect(document.querySelector("#myspace-google-related-panel #related-searches")).not.toBeNull();
+    expect(document.querySelector("#bres #related-searches")).not.toBeNull();
+    expect(document.getElementById("myspace-google-related")).toBeNull();
     expect(document.querySelector("#rhs #related-searches")).toBeNull();
     expect(document.getElementById("myspace-google-side")).toBeNull();
     adapter.restore();
@@ -1142,7 +1143,7 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
     }
   });
 
-  it.each([false, true])("moves native People also ask into a popover (direct grid rail: %s) and restores it", (direct) => {
+  it.each([false, true])("keeps native People also ask in results with AI Overview (direct grid rail: %s)", (direct) => {
     if (direct) {
       document.body.innerHTML = `
         <div id="rcnt" style="display: grid">
@@ -1168,9 +1169,9 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
 
     expect(adapter.apply(document, adapter.probe(document))).toBe(true);
     const rail = document.getElementById(direct ? "overview-rail" : "rhs")!;
-    expect(document.querySelector("#myspace-google-paa-panel #paa")).toBe(paa);
+    expect(document.getElementById("myspace-google-paa")).toBeNull();
     expect(rail.contains(paa)).toBe(false);
-    expect(rso.contains(paa)).toBe(false);
+    expect(paa.parentElement).toBe(rso);
     expect(paa.style.marginTop).toBe("7px");
     expect(clicks).toBe(0);
     question.click();
@@ -1179,7 +1180,7 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
 
     adapter.probe(document);
     adapter.probe(document);
-    expect(document.querySelectorAll("#myspace-google-paa-panel #paa")).toHaveLength(1);
+    expect(paa.parentElement).toBe(rso);
     adapter.restore();
     expect(paa.parentElement).toBe(rso);
     expect(paa.nextSibling).toBe(nextSibling);
@@ -1187,7 +1188,7 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
     expect(document.getElementById("myspace-google-paa")).toBeNull();
   });
 
-  it("moves People also ask that arrives after the overview was placed", () => {
+  it("keeps People also ask inline when it arrives after the overview was placed", () => {
     adapter.apply(document, adapter.probe(document));
     document.getElementById("rso")!.insertAdjacentHTML("beforeend", `
       <div class="ULSxyf" id="late-paa"><h2>People also ask</h2><button>Why?</button></div>`);
@@ -1195,7 +1196,8 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
     expect(adapter.probe(document).status).toBe("eligible");
     expect(document.querySelector("#rso > #late-paa")).not.toBeNull();
     adapter.amend(document);
-    expect(document.querySelector("#myspace-google-paa-panel > #late-paa")).not.toBeNull();
+    expect(document.querySelector("#rso > #late-paa")).not.toBeNull();
+    expect(document.getElementById("myspace-google-paa")).toBeNull();
     adapter.restore();
     expect(document.querySelector("#rso > #late-paa")).not.toBeNull();
   });
@@ -1659,6 +1661,7 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
   });
 
   it("moves native videos into an edge panel while preserving handlers, metadata and exact restoration", () => {
+    document.getElementById("ai-overview-block")!.remove();
     const rso = document.getElementById("rso")!;
     rso.innerHTML = '<div class="g" id="web-one"><h3>First web result</h3><p>Useful snippet.</p></div>' +
       videoModuleHtml + '<div class="g" id="web-two"><h3>Second web result</h3></div>';
@@ -1677,8 +1680,6 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
     expect(button.textContent).toContain("Videos · 3");
     expect(block.innerHTML).toBe(moduleMarkup);
     expect(document.querySelector("details[data-myspace-google-videos]")).toBeNull();
-    expect(window.getComputedStyle(document.querySelector("#web-one h3")!).fontSize).toBe("18px");
-    expect(window.getComputedStyle(document.querySelector("#web-one p")!).fontSize).toBe("14px");
     button.click();
     link.click();
     expect(clicked).toHaveBeenCalledTimes(1);
@@ -1694,7 +1695,7 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
     adapter.restore();
   });
 
-  it("handles source cards and videos arriving after transformation and stops observing on restore", async () => {
+  it("handles late AI source cards, keeps late videos inline and stops observing on restore", async () => {
     expect(adapter.apply(document, adapter.probe(document))).toBe(true);
     const overview = document.getElementById("ai-overview-block")!;
     const rso = document.getElementById("rso")!;
@@ -1705,12 +1706,8 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
     document.getElementById("extra-sources")!.style.setProperty("display", "grid", "important");
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(document.getElementById("extra-sources")!.style.display).toBe("none");
-    const button = document.querySelector<HTMLButtonElement>('#myspace-google-videos > button')!;
-    button.click();
-    document.getElementById("videos-module")!.insertAdjacentHTML("beforeend", "<div><h3>Fourth video</h3></div>");
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(button.textContent).toBe("Videos · 4");
-    expect(button.getAttribute("aria-pressed")).toBe("true");
+    expect(rso.querySelector("#videos-module")).not.toBeNull();
+    expect(document.getElementById("myspace-google-videos")).toBeNull();
     adapter.restore();
     document.getElementById("extra-sources")!.remove();
     document.getElementById("videos-module")!.remove();
@@ -1743,8 +1740,10 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
   });
 
   it("waits for late video cards and extracts their complete section rather than only the heading bar", async () => {
-    expect(adapter.apply(document, adapter.probe(document))).toBe(true);
+    document.getElementById("ai-overview-block")!.remove();
     const rso = document.getElementById("rso")!;
+    rso.insertAdjacentHTML("beforeend", relatedSearchesHtml);
+    expect(adapter.apply(document, adapter.probe(document))).toBe(true);
     rso.insertAdjacentHTML("beforeend", '<section id="late-videos"><div><h2>Videos</h2></div></section>');
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(document.getElementById("myspace-google-videos")).toBeNull();
@@ -1780,6 +1779,7 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
   });
 
   it("restores both native modules exactly across repeated preference changes", () => {
+    document.getElementById("ai-overview-block")!.remove();
     const rso = document.getElementById("rso")!;
     rso.insertAdjacentHTML("beforeend", videoModuleHtml +
       '<div class="ULSxyf" id="paa-choice"><h2>People also ask</h2><button>Question?</button></div>');
@@ -1793,16 +1793,18 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
       adapter.configure({ ...EDGE_PREFERENCES, googleSearchExtraSections: "results" });
       expect(rso.innerHTML).toBe(markup);
       expect(document.getElementById("paa-choice")).toBe(nativePaa);
-      expect(adapter.apply(document, adapter.probe(document))).toBe(true);
+      expect(adapter.probe(document).status).toBe("ineligible");
       expect(document.getElementById("myspace-google-videos")).toBeNull();
       expect(document.getElementById("myspace-google-paa")).toBeNull();
     }
   });
 
   it("removes an empty Questions panel without resurrecting a deleted native module", async () => {
+    document.getElementById("ai-overview-block")!.remove();
     document.getElementById("rso")!.insertAdjacentHTML("beforeend",
       '<div class="ULSxyf" id="removed-paa"><h2>People also ask</h2><button>Question?</button></div>');
     expect(adapter.apply(document, adapter.probe(document))).toBe(true);
+    expect(document.getElementById("myspace-google-paa")).not.toBeNull();
     document.getElementById("removed-paa")!.remove();
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(document.getElementById("myspace-google-paa")).toBeNull();
@@ -2100,7 +2102,6 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
     try {
       document.body.innerHTML = `
         <div id="rcnt" style="display: grid">
-          <div id="overview-rail"><div id="Odp5De"><h2>AI Overview</h2><p>Answer</p></div></div>
           <div id="center_col">
             <div id="search">
               <div id="rso">
@@ -2187,7 +2188,6 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
     document.body.innerHTML = `
       <div id="top_nav"><nav><a id="all-tab" role="tab">All</a><button id="tools">Tools</button></nav></div>
       <div id="rcnt" style="display: grid">
-        <div id="overview-rail"><div id="Odp5De"><h2>AI Overview</h2><p>Answer</p></div></div>
         <div id="center_col">
           <div id="search">
             <div id="rso">

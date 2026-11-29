@@ -51,7 +51,8 @@ describe("Google's live AI component and transparent grid wrapper", () => {
     expect(pane.style.gridRow).toBe("1");
     expect(document.getElementById("center_col")!.style.gridRow).toBe("1");
     expect(document.getElementById("source-cards")!.style.display).toBe("none");
-    expect(document.querySelector("#myspace-google-paa-panel #native-questions")).not.toBeNull();
+    expect(document.querySelector("#rso > #native-questions")).not.toBeNull();
+    expect(document.getElementById("myspace-google-paa")).toBeNull();
     expect(document.getElementById("myspace-google-search-options")!.style.visibility).toBe("visible");
     adapter.restore();
     expect(document.body.innerHTML).toBe(original);

@@ -441,9 +441,11 @@ export class GoogleSearchAdapter implements SiteAdapter {
    */
   amend(doc: Document): void {
     if (!this.transformed || this.lifecycle.state !== "active") return;
-    this.movePeopleAlsoAsk(doc);
-    this.moveRelatedSearches(doc);
-    this.placeSideSections(doc);
+    if (this.mode === "custom-answers") {
+      this.movePeopleAlsoAsk(doc);
+      this.moveRelatedSearches(doc);
+      this.placeSideSections(doc);
+    }
     this.attachTimeFilter(doc);
     const railHost = this.panes?.overview ?? this.currentTarget;
     if (railHost) for (const root of this.overviewRoots(railHost)) this.formatFollowUpBars(root);
@@ -454,9 +456,6 @@ export class GoogleSearchAdapter implements SiteAdapter {
 
   private applyOverview(doc: Document, target: HTMLElement): boolean {
     const customAnswers = null as HTMLElement[] | null;
-    // Extra sections go below the overview, in the same column, instead of Tools row dropdowns.
-    this.sideActive = this.sectionsPlacement === "side";
-    this.sectionTarget = this.sectionsPlacement === "side" ? "side" : (this.sectionsPlacement === "edge" ? "edge" : null);
     // 1. Find main container (#rcnt) and center column (#center_col)
     const centerCol = doc.getElementById("center_col") ?? target.closest("#center_col");
     const rcnt =
@@ -468,7 +467,6 @@ export class GoogleSearchAdapter implements SiteAdapter {
     const nativeResultsBox = this.maximizeContentSpace ? undefined : centerCol?.getBoundingClientRect();
     const keepNativeResults = Boolean(nativeResultsBox?.width);
     const leftFrameWidth = this.aiOverviewSide === "left" && !keepNativeResults ? this.predictedFrameWidth(rcnt) : null;
-    this.moveRelatedSearches(doc);
 
     const win = doc.defaultView ?? (typeof window !== "undefined" ? window : null);
     const computedDisplay =
@@ -769,7 +767,6 @@ export class GoogleSearchAdapter implements SiteAdapter {
     if (!customAnswers && !isDirectRcntChild && railHost !== target) {
       this.pin = AiOverviewPin.create(this.ledger, doc, target, railHost);
     }
-    this.movePeopleAlsoAsk(doc);
     for (const root of this.overviewRoots(railHost)) {
       this.clampInternalGrids(root);
       this.formatFollowUpBars(root);
@@ -800,10 +797,6 @@ export class GoogleSearchAdapter implements SiteAdapter {
     this.transformed = true;
     this.currentTarget = target;
     this.panes = centerCol ? { results: centerCol as HTMLElement, overview: railHost } : null;
-    if (this.sideActive) {
-      this.sideHost = railHost;
-      this.placeSideSections(doc);
-    }
     // The rail is laid out now: land the pin on its slot before the layout is verified.
     this.pin?.sync();
     if (keepNativeResults && this.aiOverviewSide === "right" && nativeResultsBox && centerCol && win) {
@@ -1355,8 +1348,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
   }
 
   /**
-   * Moves recognized sections into the side host, ordered by priority below anything already
-   * there (the overview, or Google's own side panel). Each move is a ledger relocation.
+   * Moves recognized fallback sections into the side host in priority order.
    */
   private placeSideSections(doc: Document): void {
     if (this.mode === "custom-answers" && this.nativeSidePanel(doc)) return;
@@ -1371,11 +1363,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
         this.sideSections.has(block) ||
         Boolean(this.sideHost && (this.sideHost.contains(block) || block.contains(this.sideHost))),
     });
-    const eligible = sections.filter(({ block, rule }) => {
-      // Keep Videos inline with the organic links column when AI Overview is active.
-      if (this.mode === "ai-overview" && rule.kind === "videos") return false;
-      return !interactionBlocksMove(doc, [block]);
-    });
+    const eligible = sections.filter(({ block }) => !interactionBlocksMove(doc, [block]));
     if (!eligible.length) return;
     const host = this.sideHost?.isConnected ? this.sideHost : (canLazyAttach ? this.attachSideHost(doc) : null);
     if (!host?.isConnected) return;
@@ -1757,18 +1745,19 @@ export class GoogleSearchAdapter implements SiteAdapter {
       this.invalidate?.();
       return;
     }
-    this.moveRelatedSearches(doc);
-    this.placeSideSections(doc);
-    if (this.relatedEdgePanel && !Array.from(this.relatedModules).some((block) => doc.contains(block))) {
-      this.relatedEdgePanel.destroy();
-      this.relatedEdgePanel = null;
-    }
     if (overview) {
       for (const root of this.overviewRoots(overview)) {
         this.clampInternalGrids(root);
         this.formatFollowUpBars(root);
         if (this.hideSourceCards) this.hideOverviewSourceCards(root);
       }
+      return;
+    }
+    this.moveRelatedSearches(doc);
+    this.placeSideSections(doc);
+    if (this.relatedEdgePanel && !Array.from(this.relatedModules).some((block) => doc.contains(block))) {
+      this.relatedEdgePanel.destroy();
+      this.relatedEdgePanel = null;
     }
     if (this.questionEdgePanel && !Array.from(this.questionModules).some((block) => doc.contains(block))) {
       this.questionEdgePanel.destroy();

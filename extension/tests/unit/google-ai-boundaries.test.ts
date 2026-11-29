@@ -99,8 +99,8 @@ describe("tie query AI boundaries and native fallback", () => {
     expect(probe.target?.id).toBe("Odp5De");
     expect(adapter.apply(document, probe)).toBe(true);
     expect(document.getElementById("rhs")!.style.gridColumn).toBe("14 / -1");
-    // Sections go below the overview, which needs no room in the Tools row.
-    expect(document.querySelector("#rhs > #tie-images")).not.toBeNull();
+    expect(document.querySelector("#rso #tie-images")).not.toBeNull();
+    expect(document.querySelector("#rhs > #tie-images")).toBeNull();
     expect(document.getElementById("myspace-google-search-options")).toBeNull();
   });
 

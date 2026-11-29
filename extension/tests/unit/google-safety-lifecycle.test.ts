@@ -372,8 +372,10 @@ describe("Google transformation safety lifecycle", () => {
     });
   });
 
-  describe("amendments", () => {
+  describe("fallback amendments", () => {
     beforeEach(() => {
+      byId("native-pane").remove();
+      byId("rso").insertAdjacentHTML("beforeend", '<section><h2>Related searches</h2><a href="/search?q=one">One</a><a href="/search?q=two">Two</a></section>');
       document.body.insertAdjacentHTML("afterbegin", `<div id="hdtb" role="navigation"><a role="tab" aria-selected="true">All</a></div>`);
     });
 

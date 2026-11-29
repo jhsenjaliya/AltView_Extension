@@ -42,13 +42,11 @@ for (const side of ["left", "right"] as const) {
       await expect(pane).toHaveCSS("padding-left", "70px");
       expect(await leftGutter()).toBe(278);
     }
-    const trigger = page.locator("#myspace-google-paa > button");
-    await expect(trigger).toBeVisible();
+    await expect(page.locator("#myspace-google-paa")).toHaveCount(0);
     const tools = (await page.locator("#hdtb-tls").boundingBox())!;
     const toolbar = (await page.locator("#myspace-google-search-options").boundingBox())!;
     expect(toolbar.x).toBeGreaterThanOrEqual(tools.x + tools.width);
-    await trigger.click();
-    const question = page.locator("#myspace-google-paa-panel #native-questions button");
+    const question = page.locator("#rso > #native-questions button");
     await expect(question).toBeVisible();
     await question.click();
     await expect(question).toHaveAttribute("aria-expanded", "true");
@@ -63,7 +61,7 @@ for (const side of ["left", "right"] as const) {
 }
 
 for (const side of ["left", "right"] as const) {
-  test(`stacks Questions below Google's live AI component on the ${side}`, async ({ page, context, extensionId }) => {
+  test(`keeps Questions in results with Google's live AI component on the ${side}`, async ({ page, context, extensionId }) => {
     await page.setViewportSize({ width: 1657, height: 996 });
     const settings = await context.newPage();
     await settings.goto(`chrome-extension://${extensionId}/config.html`);
@@ -84,11 +82,9 @@ for (const side of ["left", "right"] as const) {
     await page.route(url, (route) => route.fulfill({ contentType: "text/html", body: readFileSync("tests/fixtures/google-search-live-structure.html", "utf8") }));
     await page.goto(url);
     await expect(page.locator("html")).toHaveAttribute("data-myspace-adapter-state", "transformed");
-    const questions = page.locator("#native-ai-pane > #native-questions");
+    const questions = page.locator("#rso > #native-questions");
     await expect(questions).toBeVisible();
-    const answer = (await page.locator("#eKIzJc").boundingBox())!;
-    const box = (await questions.boundingBox())!;
-    expect(box.y).toBeGreaterThanOrEqual(answer.y + answer.height);
+    await expect(page.locator("#native-ai-pane [data-myspace-side-section]")).toHaveCount(0);
     const pane = (await page.locator("#native-ai-pane").boundingBox())!;
     const results = (await page.locator("#rso .g").boundingBox())!;
     expect(side === "left" ? pane.x + pane.width : results.x + results.width).toBeLessThanOrEqual(side === "left" ? results.x : pane.x);

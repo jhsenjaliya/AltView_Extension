@@ -227,10 +227,13 @@ describe("Google side column for extra sections", () => {
     expect(document.body.innerHTML).toBe(markup);
   });
 
-  it.each(["left", "right"] as const)("stacks non-video sections below an AI Overview on the %s, keeps videos with results and related searches in their dropdown", (side) => {
-    adapter.configure({ ...SIDE, googleSearchAiOverviewSide: side });
+  it.each([
+    ["left", "side"], ["right", "side"], ["right", "edge"],
+  ] as const)("keeps result sections inline with AI Overview on the %s and extra sections set to %s", async (side, placement) => {
+    adapter.configure({ ...SIDE, googleSearchAiOverviewSide: side, googleSearchExtraSections: placement });
+    history.replaceState(null, "", "?q=XENNS+Mangird+Top+Pro");
     document.body.innerHTML = page(result("r1") + section("related", "People also search for", relatedBody) +
-      section("videos", "Videos") + section("paa", "People also ask") + result("r2"));
+      section("videos", "Videos") + section("paa", "People also ask") + section("forums", "Discussions and forums") + result("r2"));
     document.getElementById("center_col")!.insertAdjacentHTML("afterbegin", overview);
     const markup = document.body.innerHTML;
     const probe = adapter.probe(document);
@@ -238,16 +241,23 @@ describe("Google side column for extra sections", () => {
     expect(adapter.apply(document, probe)).toBe(true);
     const pane = document.getElementById("rhs")!;
     // A slot holds the AI Overview's place; the overview itself never leaves its native parent.
-    expect(ids(pane)).toEqual(["", "paa"]);
+    expect(ids(pane)).toEqual([""]);
     expect(pane.firstElementChild!.classList.contains("myspace-ai-slot")).toBe(true);
     expect(document.getElementById("Odp5De")!.closest("#center_col")).not.toBeNull();
     expect(document.getElementById("Odp5De")!.hasAttribute("data-myspace-ai-pinned")).toBe(true);
     expect(pane.style.gridColumn).toBe(side === "left" ? "2 / span 12" : "14 / -1");
-    expect(ids(document.getElementById("rso"))).toEqual(["r1", "videos", "r2"]);
-    expect(document.querySelector("#myspace-google-related-panel > #related")).not.toBeNull();
-    expect(document.getElementById("myspace-google-videos")).toBeNull();
+    const rso = document.getElementById("rso")!;
+    expect(ids(rso)).toEqual(["r1", "related", "videos", "paa", "forums", "r2"]);
+    expect(document.querySelector("#myspace-google-paa, #myspace-google-related, #myspace-google-videos")).toBeNull();
+
+    const lateSection = section("talk", "What people are saying");
+    rso.insertAdjacentHTML("beforeend", lateSection);
+    adapter.amend(document);
+    await Promise.resolve(); // Let the results watcher process the late section too.
+    expect(ids(rso)).toEqual(["r1", "related", "videos", "paa", "forums", "r2", "talk"]);
+    expect(ids(pane)).toEqual([""]);
     adapter.restore();
-    expect(document.body.innerHTML).toBe(markup);
+    expect(document.body.innerHTML).toBe(markup.replace(`${result("r2")}</div>`, `${result("r2")}${lateSection}</div>`));
   });
 
   it("keeps everything with the results when configured to", () => {

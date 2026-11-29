@@ -102,6 +102,8 @@ describe("conservative Google module placement", () => {
   it("restores native Questions before a genuinely late AI answer takes over", () => {
     document.body.innerHTML = page(questions);
     expect(adapter.apply(document, adapter.probe(document))).toBe(true);
+    const nativeQuestions = document.querySelector("#myspace-google-paa-panel > #questions");
+    expect(nativeQuestions).not.toBeNull();
     document.getElementById("center_col")!.insertAdjacentHTML("afterbegin", '<div id="Odp5De"><h2>AI Overview</h2><p>Usable answer</p></div>');
     const probe = (() => {
       expect(adapter.probe(document)).toMatchObject({ status: "ineligible", reason: "target-invalidated" });
@@ -112,7 +114,8 @@ describe("conservative Google module placement", () => {
     expect(probe.target?.id).toBe("Odp5De");
     expect(adapter.apply(document, probe)).toBe(true);
     expect(document.getElementById("rhs")!.style.gridColumn).toBe("14 / -1");
-    expect(document.querySelectorAll("#myspace-google-paa")).toHaveLength(1);
+    expect(document.querySelector("#rso > #questions")).toBe(nativeQuestions);
+    expect(document.getElementById("myspace-google-paa")).toBeNull();
   });
 
   it("recognizes the dedicated AI container inside results before considering related searches", () => {
@@ -148,9 +151,9 @@ describe("conservative Google module placement", () => {
     const markup = document.body.innerHTML;
     adapter.configure({ ...EDGE, googleSearchAiOverviewSide: side });
     expect(adapter.apply(document, adapter.probe(document))).toBe(true);
-    expect(document.querySelector("#myspace-google-related-panel > #related")).not.toBeNull();
+    expect(document.querySelector("#center_col > #related")).not.toBeNull();
     expect(document.querySelector("#shared-ai-pane #related")).toBeNull();
-    expect(document.getElementById("shared-ai-pane")!.style.gridColumn).toBe(side === "left" ? "2 / span 12" : "14 / -1");
+    expect(document.getElementById("rhs")!.style.gridColumn).toBe(side === "left" ? "2 / span 12" : "14 / -1");
     adapter.restore();
     expect(document.body.innerHTML).toBe(markup);
   });
@@ -174,10 +177,9 @@ describe("conservative Google module placement", () => {
     expect(document.body.innerHTML).toBe(markup);
   });
 
-  it("keeps a pinned Questions panel open when related searches arrive after AI", async () => {
+  it("keeps a pinned Questions panel open when related searches arrive on a page without AI", async () => {
     adapter.configure(EDGE);
     document.body.innerHTML = page(questions);
-    document.getElementById("center_col")!.insertAdjacentHTML("afterbegin", '<div id="Odp5De"><h2>AI Overview</h2><p>A solar explanation.</p></div>');
     expect(adapter.apply(document, adapter.probe(document))).toBe(true);
     const trigger = document.querySelector<HTMLButtonElement>("#myspace-google-paa > button")!;
     trigger.click();
@@ -186,7 +188,6 @@ describe("conservative Google module placement", () => {
     expect(document.querySelector("#myspace-google-related-panel > #related")).not.toBeNull();
     expect(trigger.getAttribute("aria-expanded")).toBe("true");
     expect(trigger.getAttribute("aria-pressed")).toBe("true");
-    expect(document.getElementById("rhs")!.style.gridColumn).toBe("14 / -1");
   });
 
   it("removes an empty Related widget without resurrecting Google's deleted content", async () => {
