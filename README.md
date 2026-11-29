@@ -159,6 +159,28 @@ require a new extension version. No catalog endpoint is configured in store buil
    that AltView leaves a non-Google page alone. If Google serves a CAPTCHA or omits a feature,
    try another query or session before marking that check as passed.
 
+### Rebuild the ZIP at the current version
+
+Paste this block from anywhere inside the repository to package the latest files in your
+checkout, including local edits to the extension. It replaces the existing ZIP for the
+version in `extension/manifest.json`. Keep that version for a draft rebuild and use a
+higher version when updating a published item.
+
+```bash
+(
+  set -e
+  repo_root=$(git rev-parse --show-toplevel)
+  cd "$repo_root"
+  pnpm install --frozen-lockfile
+  unset ALTVIEW_TEST_BUILD MYSPACE_ACCEPTANCE ALTVIEW_SITE_CATALOG_URL
+  pnpm run package
+  version=$(node -p 'require("./extension/manifest.json").version')
+  archive="extension/altview-v${version}.zip"
+  unzip -tq "$archive"
+  shasum -a 256 "$archive"
+)
+```
+
 ### Submit the verified ZIP
 
 1. Open the existing AltView item in the [Chrome Web Store Developer Dashboard](https://chrome.google.com/webstore/devconsole).
