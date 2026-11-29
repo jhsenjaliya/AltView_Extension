@@ -24,7 +24,17 @@ const GOOGLE_SITE_VIEW: SiteViewConfiguration = {
   contentBoxes: { description: BOX_DESCRIPTION },
 };
 
-export const BUNDLED_SITE_VIEW_CATALOG: SiteViewConfiguration[] = [GOOGLE_SITE_VIEW];
+const VEDAPATH_SITE_VIEW: SiteViewConfiguration = {
+  domain: "vedapath.app",
+  alternateView: {
+    description: "Read Taittiriya Upanishad 1.4.1 with word splits and clickable meanings below each Sanskrit line.",
+    tags: ["Verse study"],
+    adapterIds: ["vedapath-verse"],
+  },
+  contentBoxes: { description: BOX_DESCRIPTION },
+};
+
+export const BUNDLED_SITE_VIEW_CATALOG: SiteViewConfiguration[] = [GOOGLE_SITE_VIEW, VEDAPATH_SITE_VIEW];
 
 function isGoogleDomain(domain: string): boolean {
   return /(^|\.)google\.[a-z.]+$/.test(domain);
@@ -32,6 +42,9 @@ function isGoogleDomain(domain: string): boolean {
 
 export function supportsAlternateSiteView(configuration: SiteViewConfiguration): boolean {
   const ids = configuration.alternateView.adapterIds;
+  if (configuration.domain === VEDAPATH_SITE_VIEW.domain) {
+    return ids.length === 1 && ids[0] === VEDAPATH_SITE_VIEW.alternateView.adapterIds[0];
+  }
   return isGoogleDomain(configuration.domain) && ids.length > 0 && ids.every((id) => id === GOOGLE_ADAPTER);
 }
 

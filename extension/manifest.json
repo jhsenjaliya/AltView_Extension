@@ -409,7 +409,8 @@
         "https://www.google.to/*",
         "https://www.google.tt/*",
         "https://www.google.vu/*",
-        "https://www.google.ws/*"
+        "https://www.google.ws/*",
+        "https://vedapath.app/hi/upanishads/taittiriya/1/1.4/1.4.1*"
       ],
       "js": [
         "content.js"
