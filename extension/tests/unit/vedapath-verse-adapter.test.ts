@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { VedapathVerseAdapter } from "../../src/sites/vedapath/verse-adapter";
-import { alignVerseWords, splitPadapatha, splitVerse } from "../../src/sites/vedapath/verse-words";
+import { alignVerseWords, splitPadapatha, splitVerse, toDevanagari } from "../../src/sites/vedapath/verse-words";
 
 const lines = [
   ["यश्छन्दसामृषभो विश्वरूपः ।", "यः छन्दसाम् ऋषभः विश्वरूपः"],
@@ -90,6 +90,27 @@ describe("VedaPath verse view", () => {
     const glosses = "bhṛguḥ vai vāruṇiḥ varuṇam pitaram upasasāra adhīhi bhagavaḥ brahma iti tasmai etat provāca annam prāṇam ca cakṣuḥ śrotram manaḥ vācam iti tam ha uvāca yataḥ vā imāni bhūtāni jāyante yena jātāni jīvanti yat prayanti abhisaṃviśanti tat vijijñāsasva tat brahma iti saḥ tapaḥ atapyata saḥ tapaḥ taptvā".split(" ");
     const notes = ["bhṛgur vai → bhṛguḥ vai", "mano vācam → manaḥ vācam", "taṃ ho vāca → tam ha uvāca", "tapo 'tapyata → tapaḥ atapyata"];
     expect(alignVerseWords(verse, glosses, notes)).toEqual([6, 10, 21, 40, 43, 46]);
+  });
+
+  it("renders IAST headwords in Devanagari while retaining glossary meanings", () => {
+    expect(toDevanagari("advaya-tāraka-upaniṣadam")).toBe("अद्वय-तारक-उपनिषदम्");
+    expect(toDevanagari("bhṛguḥ — शान्तिः")).toBe("भृगुः — शान्तिः");
+    const card = document.querySelector(".word-card")!;
+    const term = card.querySelector<HTMLElement>(".word-sanskrit")!;
+    term.textContent = "yaḥ";
+    term.lang = "sa-Latn";
+    card.querySelector(".word-tooltip")!.innerHTML = '<span class="tooltip-sanskrit">yaḥ<!-- -->:</span><span>who</span>';
+    const title = card.querySelector(".tooltip-sanskrit")!;
+    const originalTextNode = title.firstChild;
+    expect(adapter.apply(document, adapter.probe(document))).toBe(true);
+    expect(term.textContent).toBe("यः");
+    expect(term.lang).toBe("sa");
+    expect(title.textContent).toBe("यः:");
+    expect(title.firstChild).toBe(originalTextNode);
+    expect(card.querySelector(".word-tooltip")!.textContent).toContain("who");
+    adapter.restore();
+    expect(term.textContent).toBe("yaḥ");
+    expect(term.lang).toBe("sa-Latn");
   });
 
   it("rejects ambiguous boundaries and unrelated one-letter glosses", () => {

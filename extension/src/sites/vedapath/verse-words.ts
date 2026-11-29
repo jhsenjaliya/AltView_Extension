@@ -7,6 +7,37 @@ const VOWEL_SIGNS = new Map([..."ािीुूृॄॢॣेैोौ्"].ma
   [letter, "ā i ī u ū ṛ ṝ ḷ ḹ e ai o au ".split(" ")[i]]));
 const SIGNS = new Map([["ं", "ṃ"], ["ँ", "ṃ"], ["ꣳ", "ṃ"], ["ः", "ḥ"], ["ॐ", "oṃ"]]);
 const DANDAS = /॥\s*[०-९0-9]+\s*॥|[।॥]/gu;
+const IAST_CONSONANTS = new Map([...CONSONANTS].map(([deva, iast]) => [iast, deva]));
+const IAST_VOWELS = new Map([...VOWELS].map(([deva, iast]) => [iast, deva]));
+const IAST_VOWEL_SIGNS = new Map([...VOWEL_SIGNS].map(([deva, iast]) => [iast, deva]));
+const IAST_SIGNS = new Map([["ṃ", "ं"], ["ṁ", "ं"], ["ḥ", "ः"]]);
+const VIRAMA = "्";
+
+function devanagariWord(word: string): string {
+  const tokens = word.toLowerCase().match(/kh|gh|ch|jh|ṭh|ḍh|th|dh|ph|bh|ai|au|./gu) ?? [];
+  let result = "";
+  let consonantPending = false;
+  for (const token of tokens) {
+    const consonant = IAST_CONSONANTS.get(token);
+    const vowel = IAST_VOWELS.get(token);
+    const sign = IAST_SIGNS.get(token);
+    if (vowel) {
+      result += consonantPending ? IAST_VOWEL_SIGNS.get(token) ?? "" : vowel;
+    } else if (consonant || sign) {
+      result += (consonantPending ? VIRAMA : "") + (consonant ?? sign);
+    } else {
+      return word;
+    }
+    consonantPending = Boolean(consonant);
+  }
+  return result + (consonantPending ? VIRAMA : "");
+}
+
+export function toDevanagari(term: string): string {
+  return term.normalize("NFC")
+    .replace(/\p{Script=Latin}[\p{Script=Latin}\p{Mark}]*/gu, devanagariWord)
+    .replace(/[’'](?=\p{Script=Devanagari})/gu, "ऽ");
+}
 
 function matchText(text: string): string {
   const letters = [...text.toLowerCase().normalize("NFC").replace(/[\u0300\u0301\u0951-\u0954\u1cd0-\u1cff\u200b-\u200d]/gu, "")];

@@ -1,6 +1,6 @@
 import type { AdapterProbeResult, SiteAdapter } from "../../shared/types";
 import { TAITTIRIYA_BOOK_PATH, TAITTIRIYA_VERSE_PATH, VEDAPATH_ADAPTER_ID, VEDAPATH_ORIGIN } from "./site";
-import { alignVerseWords, splitPadapatha, splitVerse } from "./verse-words";
+import { alignVerseWords, splitPadapatha, splitVerse, toDevanagari } from "./verse-words";
 
 const STYLE = `
 [data-altview-vedapath-source] { display: none !important; }
@@ -69,6 +69,27 @@ function readLayout(doc: Document): VerseLayout | null {
   const grid = (cardBoundaries && cardGrid) || doc.createElement("div");
   return { sanskrit, sanskritText, sourceVerse, padapatha: wordBoundaries ? padapatha : null,
     glossary: cardBoundaries ? glossary : null, grid, translation, sandhi, host, lines };
+}
+
+function useDevanagariTerm(element: HTMLElement): (() => void) | null {
+  const edits = [...element.childNodes].flatMap((node) => {
+    if (node.nodeType !== Node.TEXT_NODE) return [];
+    const text = node as Text;
+    const original = text.data;
+    const replacement = toDevanagari(original);
+    return original === replacement ? [] : [{ text, original, replacement }];
+  });
+  if (!edits.length) return null;
+  const lang = element.getAttribute("lang");
+  for (const { text, replacement } of edits) text.data = replacement;
+  element.lang = "sa";
+  return () => {
+    for (const { text, original, replacement } of edits) {
+      if (text.data === replacement) text.data = original;
+    }
+    if (lang === null) element.removeAttribute("lang");
+    else element.setAttribute("lang", lang);
+  };
 }
 
 export class VedapathVerseAdapter implements SiteAdapter {
@@ -171,12 +192,16 @@ export class VedapathVerseAdapter implements SiteAdapter {
         split.className = "altview-verse-split";
         split.lang = "sa";
         split.translate = false;
-        split.textContent = `${line.words.join(" । ")} ।`;
+        split.textContent = `${line.words.map(toDevanagari).join(" । ")} ।`;
         heading.append(original, split);
         grid.insertBefore(heading, line.cards[0] ?? null);
         this.undo.push(() => heading.remove());
 
         for (const card of line.cards) {
+          for (const term of card.querySelectorAll<HTMLElement>(".word-sanskrit, .tooltip-sanskrit")) {
+            const restore = useDevanagariTerm(term);
+            if (restore) this.undo.push(restore);
+          }
           const originalRole = card.getAttribute("role");
           const originalTabindex = card.getAttribute("tabindex");
           const onKeydown = (event: KeyboardEvent) => {

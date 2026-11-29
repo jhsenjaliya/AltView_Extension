@@ -51,7 +51,7 @@ it("loads full linked verses lazily and inserts the glossary before the original
   expect(fetchMock).not.toHaveBeenCalled();
   const translation = full.querySelector(".shloka-card-translation");
   makeVisible(full);
-  await vi.waitFor(() => expect(full.querySelector(".altview-verse-glossary-word")?.textContent).toBe("athanow"));
+  await vi.waitFor(() => expect(full.querySelector(".altview-verse-glossary-word")?.textContent).toBe("अथnow"));
   expect(fetchMock).toHaveBeenCalledExactlyOnceWith(full.href, expect.objectContaining({ redirect: "error" }));
   expect(translation?.previousElementSibling?.className).toBe("altview-verse-glossary");
   expect(translation?.textContent).toBe("Original translation");

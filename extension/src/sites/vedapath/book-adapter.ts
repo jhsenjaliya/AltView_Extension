@@ -1,5 +1,6 @@
 import type { AdapterProbeResult, SiteAdapter } from "../../shared/types";
 import { UPANISHAD_BOOK_PATH, VEDAPATH_ADAPTER_ID, VEDAPATH_ORIGIN } from "./site";
+import { toDevanagari } from "./verse-words";
 
 const GRID = "#shlokas .upanishad-shlokas-grid";
 const CARD = "a.upanishad-shloka-card[href]";
@@ -73,9 +74,10 @@ function renderGlosses(doc: Document, glosses: Gloss[]): HTMLElement {
     item.className = "altview-verse-glossary-word";
     item.setAttribute("role", "listitem");
     const term = doc.createElement("strong");
-    term.lang = gloss.lang;
+    const devanagari = toDevanagari(gloss.term);
+    term.lang = devanagari === gloss.term ? gloss.lang : "sa";
     term.translate = false;
-    term.textContent = gloss.term;
+    term.textContent = devanagari;
     const meaning = doc.createElement("span");
     meaning.className = "altview-verse-glossary-meaning";
     meaning.textContent = gloss.meaning;
