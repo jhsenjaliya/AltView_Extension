@@ -28,7 +28,11 @@ describe("VedaPath verse view", () => {
     </main>`;
   });
 
-  afterEach(() => adapter.restore());
+  afterEach(() => {
+    adapter.restore();
+    adapter.setInvalidationHandler(null);
+    vi.unstubAllGlobals();
+  });
 
   it("keeps word cards clickable in line order and restores the source sections", () => {
     const originalOrder = [...document.querySelectorAll("main > div")];
@@ -60,6 +64,30 @@ describe("VedaPath verse view", () => {
     document.querySelector("li")!.textContent = "यश्छन्दसाम् = यः + असि";
     expect(adapter.probe(document).status).toBe("ineligible");
     expect(document.querySelector(".altview-verse-line")).toBeNull();
+  });
+
+  it("waits until after load and an idle callback before reading the client page", () => {
+    let finishIdle: IdleRequestCallback | undefined;
+    const requestIdle = vi.fn((callback: IdleRequestCallback) => {
+      finishIdle = callback;
+      return 1;
+    });
+    vi.stubGlobal("requestIdleCallback", requestIdle);
+    const onInvalidate = vi.fn();
+    adapter.setInvalidationHandler(onInvalidate);
+    const readiness = vi.spyOn(document, "readyState", "get").mockReturnValue("loading");
+    try {
+      expect(adapter.probe(document).status).toBe("ineligible");
+      expect(requestIdle).not.toHaveBeenCalled();
+      window.dispatchEvent(new Event("load"));
+      expect(requestIdle).toHaveBeenCalledOnce();
+      expect(adapter.probe(document).status).toBe("ineligible");
+      finishIdle?.({ didTimeout: false, timeRemaining: () => 5 });
+      expect(onInvalidate).toHaveBeenCalledOnce();
+      expect(adapter.probe(document).status).toBe("eligible");
+    } finally {
+      readiness.mockRestore();
+    }
   });
 
   it("limits the alternate view to the requested Hindi verse", () => {

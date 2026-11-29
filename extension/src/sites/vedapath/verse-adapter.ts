@@ -104,6 +104,37 @@ export class VedapathVerseAdapter implements SiteAdapter {
   readonly version = 1;
   private applied: VerseLayout | null = null;
   private undo: Array<() => void> = [];
+  private invalidate: (() => void) | null = null;
+  private cancelReadinessWait: (() => void) | null = null;
+  private readyDocument: Document | null = null;
+
+  setInvalidationHandler(handler: (() => void) | null): void {
+    this.invalidate = handler;
+  }
+
+  private canReadPage(doc: Document): boolean {
+    const win = doc.defaultView;
+    if (!this.invalidate || !win || this.readyDocument === doc) return true;
+    if (this.cancelReadinessWait) return false;
+
+    // VedaPath renders these sections on the server. Give its client scripts a
+    // chance to hydrate the original nodes before inserting or reordering them.
+    let idle: number | undefined;
+    const afterLoad = () => {
+      idle = win.requestIdleCallback(() => {
+        this.readyDocument = doc;
+        this.cancelReadinessWait = null;
+        this.invalidate?.();
+      }, { timeout: 1000 });
+    };
+    this.cancelReadinessWait = () => {
+      win.removeEventListener("load", afterLoad);
+      if (idle !== undefined) win.cancelIdleCallback(idle);
+    };
+    if (doc.readyState === "complete") afterLoad();
+    else win.addEventListener("load", afterLoad, { once: true });
+    return false;
+  }
 
   matches(url: URL): boolean {
     return url.origin === VEDAPATH_ORIGIN && url.pathname.replace(/\/$/u, "") === VEDAPATH_VERSE_PATH;
@@ -120,7 +151,7 @@ export class VedapathVerseAdapter implements SiteAdapter {
       }
       return { status: "eligible", reason: "transformed", target: glossary };
     }
-    const layout = readLayout(doc);
+    const layout = this.canReadPage(doc) ? readLayout(doc) : null;
     return layout ? { status: "eligible", reason: "transformed", target: layout.glossary } :
       { status: "ineligible", reason: "target-missing" };
   }
@@ -206,6 +237,8 @@ export class VedapathVerseAdapter implements SiteAdapter {
   }
 
   restore(): void {
+    this.cancelReadinessWait?.();
+    this.cancelReadinessWait = null;
     for (const undo of this.undo.reverse()) undo();
     this.undo = [];
     this.applied = null;
