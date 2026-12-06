@@ -3,6 +3,7 @@ declare const __ALTVIEW_TEST_BUILD__: boolean;
 export const REDDIT_HOST_PERMISSION = "https://www.reddit.com/*";
 export const REDDIT_SCRIPT_ID = "altview-reddit-editor";
 export const MAX_LAYOUT_EDITS = 30;
+export const MAX_GEOMETRY_DELTA = 480;
 
 export interface LayoutAnchor {
   tag: string;
@@ -14,9 +15,17 @@ export type Enhancement =
   | { kind: "emphasis" }
   | { kind: "note"; text: string };
 
+export interface GeometryDelta {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
 export type LayoutEdit =
   | { kind: "move"; source: LayoutAnchor; peer: LayoutAnchor; side: "before" | "after" }
-  | { kind: "enhance"; target: LayoutAnchor | null; enhancement: Enhancement };
+  | { kind: "enhance"; target: LayoutAnchor | null; enhancement: Enhancement }
+  | { kind: "geometry"; target: LayoutAnchor; delta: GeometryDelta };
 
 export interface SavedLayout {
   version: 1;
@@ -78,6 +87,15 @@ export function readEnhancement(value: unknown): Enhancement | null {
   return null;
 }
 
+export function readGeometryDelta(value: unknown): GeometryDelta | null {
+  if (!value || typeof value !== "object") return null;
+  const { x, y, width, height } = value as GeometryDelta;
+  const numbers = [x, y, width, height];
+  if (!numbers.every((amount) => Number.isInteger(amount) && Math.abs(amount) <= MAX_GEOMETRY_DELTA) ||
+      !numbers.some((amount) => amount !== 0)) return null;
+  return { x, y, width, height };
+}
+
 export function readLayout(value: unknown): SavedLayout | null {
   if (!value || typeof value !== "object") return null;
   const { version, name, edits } = value as Partial<SavedLayout>;
@@ -92,6 +110,16 @@ export function readLayout(value: unknown): SavedLayout | null {
         source: { tag: edit.source.tag, signature: edit.source.signature },
         peer: { tag: edit.peer.tag, signature: edit.peer.signature },
         side: edit.side,
+      });
+      continue;
+    }
+    if (edit?.kind === "geometry" && anchor(edit.target)) {
+      const delta = readGeometryDelta(edit.delta);
+      if (!delta) return null;
+      clean.push({
+        kind: "geometry",
+        target: { tag: edit.target.tag, signature: edit.target.signature },
+        delta,
       });
       continue;
     }

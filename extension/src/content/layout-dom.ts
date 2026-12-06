@@ -1,5 +1,6 @@
 import type { Enhancement, LayoutAnchor, LayoutEdit } from "../shared/layout-authoring";
 import { TransactionLedger } from "./adapters/transaction-ledger";
+import { applyGeometry } from "./layout-geometry";
 
 export const EDITOR_HOST = "altview-layout-editor";
 const OWNED = "[data-altview-created], #" + EDITOR_HOST;
@@ -61,6 +62,11 @@ export function anchorFor(node: HTMLElement): LayoutAnchor | null {
   if (!signature || !/^[a-z][a-z0-9-]{0,39}$/.test(node.localName)) return null;
   const anchor = { tag: node.localName, signature };
   return resolveAnchor(anchor) === node ? anchor : null;
+}
+
+export function canAdjustGeometry(node: HTMLElement): boolean {
+  return isPageElement(node) && !node.matches("a, button, summary, header, footer, h1, h2, h3, h4, td, th, tr") &&
+    !node.querySelector("form, iframe, object, embed, dialog, [contenteditable=true]");
 }
 
 export function canMove(node: HTMLElement): boolean {
@@ -184,6 +190,10 @@ function enhance(ledger: TransactionLedger, target: HTMLElement, enhancement: En
 }
 
 export function applyEdit(ledger: TransactionLedger, edit: LayoutEdit): boolean {
+  if (edit.kind === "geometry") {
+    const target = resolveAnchor(edit.target);
+    return !!target && canAdjustGeometry(target) && applyGeometry(ledger, target, edit.delta);
+  }
   if (edit.kind === "enhance") {
     const target = edit.target ? resolveAnchor(edit.target) : pageTarget();
     return !!target && isPageElement(target) && enhance(ledger, target, edit.enhancement);

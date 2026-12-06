@@ -1,3 +1,4 @@
+import type { Locator, Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import { test, expect } from "./extension-fixture";
 
@@ -146,4 +147,97 @@ test("starts from Reddit home with manifest access, closes the panel and exits w
   await expect(editor.getByRole("region", { name: "Create AltView" })).toBeHidden();
   await expect(cards.first()).toHaveAttribute("id", "split");
   await expect(config.getByRole("button", { name: "Create AltView", exact: true })).toBeEnabled();
+});
+
+
+async function bounds(locator: Locator) {
+  const rect = await locator.boundingBox();
+  if (!rect) throw new Error("Element has no visible bounds");
+  return rect;
+}
+
+async function dragBy(page: Page, handle: Locator, dx: number, dy: number, beforeRelease?: () => Promise<void>) {
+  const start = await bounds(handle);
+  const x = start.x + start.width / 2;
+  const y = start.y + start.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + dx, y + dy);
+  await beforeRelease?.();
+  await page.mouse.up();
+}
+
+test("positions and resizes a sidebar card, then uses the released space for the feed", async ({ context, extensionId }) => {
+  const page = await context.newPage();
+  await page.setViewportSize({ width: 1520, height: 900 });
+  await page.goto(fixture);
+  const config = await context.newPage();
+  await config.addInitScript((url) => {
+    const query = chrome.tabs.query.bind(chrome.tabs);
+    Object.defineProperty(chrome.tabs, "query", {
+      value: async (info: chrome.tabs.QueryInfo) =>
+        info.active && info.currentWindow ? query({ url }) : query(info),
+    });
+  }, fixture);
+  await config.goto("chrome-extension://" + extensionId + "/config.html");
+  await config.getByRole("button", { name: "Create AltView", exact: true }).click();
+
+  const editor = page.locator("#altview-layout-editor");
+  const sidebar = page.locator("#recent-posts");
+  const center = page.locator("#split");
+  const startingBox = await bounds(sidebar);
+  const startingCenter = await bounds(center);
+  await sidebar.click({ position: { x: 6, y: 6 } });
+
+  const position = editor.getByRole("button", { name: "Move selected element into whitespace" });
+  const resize = editor.getByRole("button", { name: "Resize selected element" });
+  await expect(position).toBeVisible();
+  // Moving the card into occupied center content is rejected.
+  await dragBy(page, position, -150, 0);
+  expect(await bounds(sidebar)).toEqual(startingBox);
+
+  // Position preview is real, and Escape must restore it before the pointer is released.
+  await dragBy(page, position, 88, 0, async () => {
+    await expect.poll(async () => (await bounds(sidebar)).x).toBeCloseTo(startingBox.x + 88);
+    await page.keyboard.press("Escape");
+    expect(await bounds(sidebar)).toEqual(startingBox);
+  });
+  await dragBy(page, position, 88, 0);
+  await expect.poll(async () => (await bounds(sidebar)).x).toBeCloseTo(startingBox.x + 88);
+
+  await dragBy(page, resize, 56, 16, async () => {
+    await expect.poll(async () => (await bounds(sidebar)).width).toBeCloseTo(startingBox.width + 56);
+  });
+  await expect.poll(async () => (await bounds(sidebar)).height).toBeCloseTo(startingBox.height + 16);
+  await expect(sidebar.getByRole("link")).toBeVisible();
+
+  await editor.getByRole("button", { name: "Pick element" }).click();
+  await center.click({ position: { x: 6, y: 6 } });
+  await resize.press("Shift+ArrowRight");
+  await resize.press("Shift+ArrowRight");
+  const widened = await bounds(center);
+  expect(widened.width).toBeCloseTo(startingCenter.width + 48);
+  expect(widened.x + widened.width).toBeLessThan((await bounds(sidebar)).x);
+
+  await editor.getByRole("button", { name: "Undo" }).click();
+  expect((await bounds(center)).width).toBeCloseTo(startingCenter.width + 24);
+  await resize.press("Shift+ArrowRight");
+  await editor.getByRole("button", { name: "Show original" }).click();
+  expect(await bounds(sidebar)).toEqual(startingBox);
+  expect(await bounds(center)).toEqual(startingCenter);
+  await editor.getByRole("button", { name: "Show draft" }).click();
+
+  await editor.getByRole("button", { name: "Finish" }).click();
+  await editor.getByRole("button", { name: "Save and use" }).click();
+  await expect(editor.getByRole("region", { name: "Create AltView" })).toBeHidden();
+  await page.reload();
+  await expect.poll(async () => (await bounds(sidebar)).width).toBeCloseTo(startingBox.width + 56);
+  expect((await bounds(sidebar)).x).toBeCloseTo(startingBox.x + 88);
+  expect((await bounds(center)).width).toBeCloseTo(startingCenter.width + 48);
+
+  // Saved geometry must not cause overflow when less whitespace is available.
+  await page.setViewportSize({ width: 1000, height: 900 });
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(1000);
+  await page.setViewportSize({ width: 1520, height: 900 });
+  await expect.poll(async () => (await bounds(sidebar)).width).toBeCloseTo(startingBox.width + 56);
 });

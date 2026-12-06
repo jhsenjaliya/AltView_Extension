@@ -260,11 +260,12 @@ function indexBoxes(boxes: ContentBox[]): Map<number, number[]> {
 export function buildContentMap(
   doc: Document = document,
   nodeBudget = CONTENT_MAP_NODE_BUDGET,
+  options?: { exclude: Element; region: Rect },
 ): ContentMap {
   const view = doc.defaultView ?? window;
   const viewportWidth = view.innerWidth;
   const viewportHeight = view.innerHeight;
-  const region: Rect = {
+  const region: Rect = options?.region ?? {
     x: -REGION_MARGIN_PX,
     y: -REGION_MARGIN_PX,
     width: viewportWidth + REGION_MARGIN_PX * 2,
@@ -311,7 +312,8 @@ export function buildContentMap(
     }
 
     const tag = element.tagName.toUpperCase();
-    if (SKIP_TAGS.has(tag) || isInjectedHost(element)) {
+    if (SKIP_TAGS.has(tag) || isInjectedHost(element) || element === options?.exclude ||
+        element.id === "altview-layout-editor") {
       continue;
     }
 
@@ -346,7 +348,8 @@ export function buildContentMap(
         if (!hiddenByVisibility && (!faded || style.pointerEvents !== "none")) {
           record(rect, "control", clip);
         }
-      } else if (visible && hasDistinctPaint(style, frame.surface) && !isPageSurface(rect)) {
+      } else if (visible && hasDistinctPaint(style, frame.surface) && !isPageSurface(rect) &&
+          (!options || !element.contains(options.exclude))) {
         record(rect, "painted", clip);
         if (
           rect.width >= 96 &&

@@ -1,24 +1,29 @@
 import {
+  MAX_GEOMETRY_DELTA,
   MAX_LAYOUT_EDITS,
   REDDIT_HOST_PERMISSION,
   readEnhancement,
+  readGeometryDelta,
   readLayout,
   redditLayoutKey,
   type EditorStatus,
   type Enhancement,
+  type GeometryDelta,
   type LayoutEdit,
   type SavedLayout,
 } from "../shared/layout-authoring";
 import { getUserPreferences, STORAGE_KEYS } from "../shared/storage";
 import { TransactionLedger } from "./adapters/transaction-ledger";
 import {
-  anchorFor, applyEdit, EDITOR_HOST, elementDescription, isPageElement, movableBlock, movablePeers, pageParent, pageTarget,
+  anchorFor, applyEdit, canAdjustGeometry, EDITOR_HOST, elementDescription, isPageElement, movableBlock, movablePeers, pageParent, pageTarget,
 } from "./layout-dom";
+import type { ContentMap } from "./content-map";
+import { inspectGeometry, measureDragSpace, previewGeometry, type ElementGeometry } from "./layout-geometry";
 
 const MARKUP = `
 <style>
   :host { all:initial; color-scheme:light dark; }
-  .bar, .handle { position:fixed; z-index:2147483647; color:light-dark(#2a272e,#f7edf0);
+  .bar, .selection-controls, .resize-handle { position:fixed; z-index:2147483647; color:light-dark(#2a272e,#f7edf0);
     background:light-dark(#fffaf7,#2f2832); border:1px solid light-dark(#ddcfc8,#62545e);
     font:13px/1.4 system-ui,sans-serif; border-radius:12px; box-shadow:0 6px 25px #0003; }
   .bar { bottom:18px; left:50%; transform:translateX(-50%); width:max-content;
@@ -38,14 +43,24 @@ const MARKUP = `
   .hover { border:1px dashed #3a9a79; border-radius:4px; }
   .destination { background:#268767; border-radius:6px; height:4px; }
   .ghost { display:grid; place-items:center; font:600 13px system-ui,sans-serif; background:#256851da; color:#fff; border-radius:8px; }
-  .handle { touch-action:none; cursor:grab; padding:5px 8px; }
+  .selection-controls { display:flex; gap:3px; border:0; padding:2px; border-radius:8px; }
+  .handle, .position-handle { touch-action:none; cursor:grab; padding:5px 8px; }
+  .resize-handle { touch-action:none; cursor:nwse-resize; width:26px; height:26px; padding:0;
+    display:grid; place-items:center; border-color:#3a9a79; border-radius:6px; }
+  .resize-handle:hover { background:light-dark(#e3f2eb,#33564c); }
   .save { margin-top:6px; display:flex; align-items:center; gap:5px; flex-wrap:wrap; }
   input { font:inherit; color:inherit; width:12em; background:light-dark(#fff,#39313b); border:1px solid #8d7c87;
     border-radius:6px; padding:5px; }
   [hidden] { display:none !important; }
 </style>
 <div class="outline" hidden></div><div class="hover" hidden></div><div class="destination" hidden></div><div class="ghost" hidden></div>
-<button type="button" class="handle" hidden aria-label="Drag selected element">⠿ Drag</button>
+<div class="selection-controls" hidden role="group" aria-label="Adjust selected element">
+  <button type="button" class="handle" hidden aria-label="Drag selected element" title="Reorder among siblings">⠿ Reorder</button>
+  <button type="button" class="position-handle" hidden aria-label="Move selected element into whitespace"
+    title="Drag into free space, or use arrow keys">✥ Position</button>
+</div>
+<button type="button" class="resize-handle" hidden aria-label="Resize selected element"
+  title="Drag the corner, or use arrow keys to change width and height">↘</button>
 <section class="bar" aria-label="Create AltView" hidden>
   <div class="actions">
     <button type="button" class="exit" data-action="exit" aria-label="Exit Create AltView"
@@ -82,6 +97,20 @@ interface Drag {
   side: "before" | "after";
 }
 
+type GeometryHandle = "position" | "resize";
+
+interface GeometryDrag {
+  handle: HTMLElement;
+  mode: GeometryHandle;
+  pointer: number;
+  x: number;
+  y: number;
+  base: ElementGeometry;
+  obstacles: ContentMap;
+  preview: TransactionLedger;
+  delta: GeometryDelta | null;
+}
+
 class LayoutEditor {
   private readonly host = document.createElement("div");
   private readonly root = this.host.attachShadow({ mode: "open" });
@@ -97,6 +126,7 @@ class LayoutEditor {
   private revision = 0;
   private scopeLoad = 0;
   private replayTimer = 0;
+  private resizeTimer = 0;
   private enabled = false;
   private picking = false;
   private comparing = false;
@@ -106,6 +136,7 @@ class LayoutEditor {
   private proposal: TransactionLedger | null = null;
   private pendingEdit: LayoutEdit | null = null;
   private drag: Drag | null = null;
+  private geometryDrag: GeometryDrag | null = null;
   private frame = 0;
   private hover: HTMLElement | null = null;
   private message = "";
@@ -129,11 +160,28 @@ class LayoutEditor {
       this.endDrag(true);
     }, { signal });
     this.element(".handle").addEventListener("lostpointercapture", () => this.endDrag(false), { signal });
+    for (const mode of ["position", "resize"] as const) {
+      const handle = this.element("." + mode + "-handle");
+      handle.addEventListener("pointerdown", (event) => this.startGeometryDrag(handle, mode, event), { signal });
+      handle.addEventListener("pointermove", (event) => {
+        if (this.geometryDrag?.pointer !== event.pointerId) return;
+        cancelAnimationFrame(this.frame);
+        this.frame = requestAnimationFrame(() => this.updateGeometryDrag(event.clientX, event.clientY));
+      }, { signal });
+      handle.addEventListener("pointerup", (event) => {
+        if (this.geometryDrag?.pointer !== event.pointerId) return;
+        this.updateGeometryDrag(event.clientX, event.clientY);
+        this.endGeometryDrag(true);
+      }, { signal });
+      handle.addEventListener("lostpointercapture", () => this.endGeometryDrag(false), { signal });
+      handle.addEventListener("keydown", (event) => this.adjustFromKeyboard(mode, event), { signal });
+    }
     window.addEventListener("click", (event) => this.pick(event), { capture: true, signal });
     document.addEventListener("pointermove", (event) => this.hoverAt(event), { capture: true, signal });
     document.addEventListener("keydown", (event) => {
       if (!this.active || event.key !== "Escape") return;
-      if (this.drag) this.endDrag(false);
+      if (this.geometryDrag) this.endGeometryDrag(false);
+      else if (this.drag) this.endDrag(false);
       else if (this.picking) this.picking = false;
       else this.cancel();
       this.render();
@@ -141,17 +189,30 @@ class LayoutEditor {
     }, { capture: true, signal });
     window.addEventListener("scroll", () => {
       if (this.drag) this.endDrag(false);
+      if (this.geometryDrag) this.endGeometryDrag(false);
       this.drawSelection();
     }, { capture: true, passive: true, signal });
     window.addEventListener("resize", () => {
       if (this.drag) this.endDrag(false);
+      if (this.geometryDrag) this.endGeometryDrag(false);
       this.drawSelection();
+      window.clearTimeout(this.resizeTimer);
+      this.resizeTimer = window.setTimeout(() => {
+        const edits = this.active ? this.draft : this.saved?.edits;
+        if (!this.drag && !this.geometryDrag && edits?.some((edit) => edit.kind === "geometry")) {
+          this.applyView();
+          this.render();
+        }
+      }, 140);
     }, { signal });
     document.addEventListener("visibilitychange", () => {
-      if (document.hidden) this.endDrag(false);
+      if (!document.hidden) return;
+      this.endDrag(false);
+      this.endGeometryDrag(false);
     }, { signal });
     window.addEventListener("pagehide", () => {
       window.clearTimeout(this.replayTimer);
+      window.clearTimeout(this.resizeTimer);
       this.cancel();
     }, { signal });
     window.addEventListener("pageshow", () => void this.loadScope(), { signal });
@@ -170,6 +231,7 @@ class LayoutEditor {
     if (location.href === this.lastUrl) return;
     this.lastUrl = location.href;
     window.clearTimeout(this.replayTimer);
+    window.clearTimeout(this.resizeTimer);
     this.active = false;
     this.saved = null;
     this.original = false;
@@ -320,6 +382,7 @@ class LayoutEditor {
   private resetDraft(): void {
     this.clearProposal();
     this.endDrag(false);
+    this.endGeometryDrag(false);
     this.comparing = false;
     this.picking = false;
     this.selected = this.hover = null;
@@ -441,7 +504,7 @@ class LayoutEditor {
   }
 
   private hoverAt(event: PointerEvent): void {
-    if (!this.active || !this.picking || this.comparing || this.drag) return;
+    if (!this.active || !this.picking || this.comparing || this.drag || this.geometryDrag) return;
     const node = this.pointTarget(event);
     if (node === this.hover) return;
     this.hover = node;
@@ -463,13 +526,27 @@ class LayoutEditor {
     this.outline(".outline", node);
     this.outline(".hover", node && this.hover === node ? null : this.picking && this.active ? this.hover : null);
     if (this.drag) return;
-    const handle = this.element(".handle");
+    const handles = this.element(".selection-controls");
+    const reorder = this.element(".handle");
+    const position = this.element(".position-handle");
+    const resize = this.element(".resize-handle");
     const rect = node?.getBoundingClientRect();
-    handle.hidden = !rect || this.mode !== "rearrange" || rect.bottom < 0 ||
-      rect.top >= innerHeight || !node || movablePeers(node).length === 0;
-    if (rect && !handle.hidden) {
-      handle.style.top = Math.max(4, rect.top - 26) + "px";
-      handle.style.left = Math.max(4, Math.min(innerWidth - 74, rect.right - 65)) + "px";
+    const visible = !!rect && this.mode === "rearrange" && rect.bottom > 0 && rect.top < innerHeight;
+    const geometry = visible && !!node && (this.geometryDrag !== null ||
+      canAdjustGeometry(node) && !!inspectGeometry(node));
+    reorder.hidden = !visible || !node || movablePeers(node).length === 0;
+    position.hidden = !geometry;
+    resize.hidden = this.geometryDrag?.mode !== "resize" && !geometry;
+    handles.hidden = reorder.hidden && position.hidden;
+    if (rect && !handles.hidden) {
+      handles.style.top = Math.max(4, rect.top - handles.offsetHeight - 2) + "px";
+      handles.style.left = Math.max(4, Math.min(innerWidth - handles.offsetWidth - 4,
+        rect.right - handles.offsetWidth)) + "px";
+    }
+    if (rect && !resize.hidden) {
+      const edge = rect.bottom > innerHeight + 2 ? Math.max(4, rect.top) + 8 : rect.bottom - 13;
+      resize.style.top = Math.max(4, Math.min(innerHeight - 28, edge)) + "px";
+      resize.style.left = Math.max(4, Math.min(innerWidth - 28, rect.right - 13)) + "px";
     }
   }
 
@@ -480,7 +557,8 @@ class LayoutEditor {
       const peerCount = this.mode === "rearrange" && this.selected ? movablePeers(this.selected).length : 0;
       button("up").disabled = button("down").disabled = this.comparing || !peerCount || this.saving;
       button("parent").disabled = !this.selected || !pageParent(this.selected) || this.comparing || this.saving;
-      button("block").hidden = this.mode !== "rearrange" || !this.selected || !!peerCount;
+      button("block").hidden = this.mode !== "rearrange" || !this.selected || !!peerCount ||
+        canAdjustGeometry(this.selected) && !!inspectGeometry(this.selected);
       button("block").disabled = this.comparing || this.saving;
       button("undo").disabled = !this.draft.length || this.saving;
       button("finish").disabled = !this.draft.length || this.comparing || !!this.pendingEdit || this.saving;
@@ -493,7 +571,9 @@ class LayoutEditor {
       const selected = elementDescription(this.selected);
       this.element(".meta").textContent = this.message || (this.comparing ? "Showing Reddit’s original layout." :
         this.picking ? "Click an element on the page. Press Escape to stop picking." :
-          selected ? selected + (peerCount ? " selected. Drag the handle or use the move buttons." : " selected. Select the movable block to find its drag handle.") :
+          selected ? selected + (this.selected && canAdjustGeometry(this.selected) && inspectGeometry(this.selected)
+            ? " selected. Use Position for nearby whitespace or drag the resize corner."
+            : peerCount ? " selected. Use Reorder to move among siblings." : " selected. Select the movable block for more options.") :
             "Pick an element or open Enhance in the Configuration Center.");
     }
     this.drawSelection();
@@ -502,6 +582,7 @@ class LayoutEditor {
   private action(event: Event): void {
     if (this.saving) return;
     const action = (event.target as HTMLElement).closest<HTMLButtonElement>("button")?.dataset.action;
+    if (!action) return;
     this.message = "";
     switch (action) {
       case "rearrange": this.changeMode(action); break;
@@ -566,7 +647,7 @@ class LayoutEditor {
 
   private startDrag(event: PointerEvent): void {
     const source = this.selected;
-    if (!this.active || this.saving || this.comparing || !source || this.drag || event.button !== 0) return;
+    if (!this.active || this.saving || this.comparing || !source || this.drag || this.geometryDrag || event.button !== 0) return;
     const peers = movablePeers(source).filter((peer) => anchorFor(peer));
     if (!anchorFor(source) || !peers.length) {
       this.message = "Pick a section with identifiable siblings to drag.";
@@ -652,6 +733,113 @@ class LayoutEditor {
     if (handle.hasPointerCapture(drag.pointer)) handle.releasePointerCapture(drag.pointer);
     if (commit && drag.target) this.recordMove(drag.source, drag.target, drag.side);
     this.render();
+  }
+
+  private startGeometryDrag(handle: HTMLElement, mode: GeometryHandle, event: PointerEvent): void {
+    const node = this.selected;
+    if (!this.active || this.saving || this.comparing || this.mode !== "rearrange" ||
+        this.drag || this.geometryDrag || event.button !== 0 || !node || !canAdjustGeometry(node)) return;
+    const base = inspectGeometry(node);
+    if (!base || !anchorFor(node)) {
+      this.message = "Select a recognizable block to position or resize it.";
+      this.render();
+      return;
+    }
+    const obstacles = measureDragSpace(base);
+    if (!obstacles.complete) {
+      this.message = "AltView could not verify the free space around this element.";
+      this.render();
+      return;
+    }
+    this.geometryDrag = {
+      handle, mode, pointer: event.pointerId, x: event.clientX, y: event.clientY,
+      base, obstacles, preview: new TransactionLedger(), delta: null,
+    };
+    this.picking = false;
+    handle.setPointerCapture(event.pointerId);
+    event.preventDefault();
+  }
+
+  private geometryDelta(mode: GeometryHandle, x: number, y: number): GeometryDelta | null {
+    const clamp = (value: number) => Math.max(-MAX_GEOMETRY_DELTA, Math.min(MAX_GEOMETRY_DELTA, Math.round(value)));
+    x = clamp(x);
+    y = clamp(y);
+    return readGeometryDelta(mode === "position"
+      ? { x, y, width: 0, height: 0 }
+      : { x: 0, y: 0, width: x, height: y });
+  }
+
+  private updateGeometryDrag(x: number, y: number): void {
+    const drag = this.geometryDrag;
+    if (!drag) return;
+    const delta = this.geometryDelta(drag.mode, x - drag.x, y - drag.y);
+    drag.preview.restore();
+    if (!delta) {
+      drag.delta = null;
+    } else if (previewGeometry(drag.preview, drag.base, delta, drag.obstacles)) {
+      drag.delta = delta;
+      const rect = drag.base.node.getBoundingClientRect();
+      this.message = drag.mode === "position" ? `Offset from start: ${delta.x}, ${delta.y} px.` :
+        `Size: ${Math.round(rect.width)} × ${Math.round(rect.height)} px.`;
+    } else {
+      drag.preview.restore();
+      if (drag.delta) {
+        if (!previewGeometry(drag.preview, drag.base, drag.delta, drag.obstacles)) {
+          drag.preview.restore();
+          drag.delta = null;
+        }
+      }
+      this.message = "The edge of the available space. Release to keep the last clear position or size.";
+    }
+    this.element(".meta").textContent = this.message;
+    this.drawSelection();
+  }
+
+  private endGeometryDrag(commit: boolean): void {
+    const drag = this.geometryDrag;
+    if (!drag) return;
+    this.geometryDrag = null;
+    cancelAnimationFrame(this.frame);
+    drag.preview.restore();
+    if (drag.handle.hasPointerCapture(drag.pointer)) drag.handle.releasePointerCapture(drag.pointer);
+    if (commit && drag.delta) this.recordGeometry(drag.base.node, drag.delta);
+    else if (!commit) this.message = "Position or size preview canceled.";
+    this.render();
+  }
+
+  private adjustFromKeyboard(mode: GeometryHandle, event: KeyboardEvent): void {
+    const movement: Record<string, [number, number]> = {
+      ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1],
+    };
+    const direction = movement[event.key];
+    if (!direction || !this.selected || this.comparing || this.saving || this.drag || this.geometryDrag) return;
+    const step = event.shiftKey ? 24 : 8;
+    const delta = this.geometryDelta(mode, direction[0] * step, direction[1] * step);
+    if (delta) this.recordGeometry(this.selected, delta);
+    event.preventDefault();
+    this.render();
+  }
+
+  private recordGeometry(node: HTMLElement, delta: GeometryDelta): void {
+    if (this.draft.length >= MAX_LAYOUT_EDITS) {
+      this.message = "This layout already has the maximum number of edits.";
+      return;
+    }
+    const target = anchorFor(node);
+    if (!target) {
+      this.message = "AltView could not identify this element for future visits.";
+      return;
+    }
+    const edit: LayoutEdit = { kind: "geometry", target, delta };
+    const ledger = new TransactionLedger();
+    if (!this.tryEdit(ledger, edit)) {
+      this.message = "That position or size does not fit in the available space.";
+      return;
+    }
+    this.retained.push(ledger);
+    this.draft.push(edit);
+    this.revision++;
+    this.message = delta.width || delta.height ? "Size changed. The edit is in your draft." : "Position changed. The edit is in your draft.";
   }
 
   private async save(): Promise<void> {

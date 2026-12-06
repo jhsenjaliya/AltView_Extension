@@ -4,7 +4,7 @@
 <title>Example community feed</title>
 <style>
   body { margin: 28px auto; max-width: 980px; font: 16px system-ui, sans-serif; }
-  .columns { display: grid; grid-template-columns: 2fr 1fr; gap: 24px; }
+  .columns { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 24px; }
   article, aside section { padding: 16px; border: 1px solid #b9acb4; border-radius: 10px; margin: 0 0 12px; }
   h2 { margin: 0 0 6px; }
   a { color: #5944a3; }
@@ -19,6 +19,11 @@
     </shreddit-feed>
   </main>
   <aside>
+    <section id="recent-posts">
+      <h2>Recent posts</h2>
+      <a href="#notes">Notes from my keyboard build</a>
+      <p>A history card with room to expand on desktop.</p>
+    </section>
     <section><h2>About community</h2><p>Mechanical keyboards and builds.</p></section>
     <section><h2>Community bookmarks</h2><p>Wiki and buying guides.</p></section>
     <section><h2>Community rules</h2><p>Posting guidelines.</p></section>

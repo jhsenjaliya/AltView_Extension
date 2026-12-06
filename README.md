@@ -79,6 +79,8 @@ Chrome 120 or later.
 
 Open the home feed or a community feed on `www.reddit.com`, click the AltView toolbar icon, and choose **Create AltView** above **Site preferences**. The Configuration Center closes when editing starts. Pick an element, choose **Select movable block** if needed, then drag its handle or use the move buttons. The pilot moves compatible siblings within the same container. Click **× AltView** in the page toolbar to exit and discard unsaved edits.
 
+In **Rearrange**, use **Position** to slide a selected card into nearby unused space, or drag its lower-right corner to resize it. You can then select and widen the center content into the space you freed. AltView checks for overlap and clipping before keeping an adjustment, and it skips saved adjustments when the viewport can no longer fit them. On either control, use arrow keys for small changes or hold Shift for larger steps.
+
 Choose **Enhance** to reopen the Configuration Center to describe a change for the selected element or the whole page. Chrome runs suggestions on-device when available. The manual controls can add a heading index, emphasize headings, or add a note without a model. Keep or revert the preview before using **Finish** and **Save and use**. The layout is stored in this Chrome profile for that feed, and the Configuration Center can switch back to the original.
 
 ## Development and testing
