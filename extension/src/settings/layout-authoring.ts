@@ -1,7 +1,4 @@
 import {
-  REDDIT_ACCESS_KEY,
-  REDDIT_HOST_PERMISSION,
-  REDDIT_SCRIPT_ID,
   redditLayoutKey,
   type EditorStatus,
   type Enhancement,
@@ -20,7 +17,7 @@ function element<T extends HTMLElement>(id: string): T {
 
 export function initializeLayoutAuthoring(): void {
   const start = element<HTMLButtonElement>("createAltView");
-  if (!start || !chrome.tabs?.query || !chrome.permissions) return;
+  if (!start || !chrome.tabs?.query) return;
   const status = element<HTMLElement>("createAltViewStatus");
   const enhance = element<HTMLElement>("createAltViewEnhance");
   const selection = element<HTMLSelectElement>("createAltViewScope");
@@ -30,6 +27,7 @@ export function initializeLayoutAuthoring(): void {
   const keep = element<HTMLElement>("createAltViewReview");
   const original = element<HTMLButtonElement>("createAltViewOriginal");
   const mode = element<HTMLButtonElement>("createAltViewEnhanceMode");
+  const back = element<HTMLButtonElement>("createAltViewBackToPage");
   let tabId: number | null = null;
   let tabUrl: string | undefined;
   let state: EditorStatus | undefined;
@@ -52,7 +50,7 @@ export function initializeLayoutAuthoring(): void {
 
   function reflect(): void {
     manage.hidden = !state?.saved && !state?.active;
-    mode.hidden = !state?.active;
+    mode.hidden = back.hidden = !state?.active;
     original.hidden = !state?.saved || !!state.active;
     original.textContent = state?.original ? "Use saved layout" : "Use original Reddit";
     enhance.hidden = !state?.active || state.mode !== "enhance";
@@ -84,7 +82,7 @@ export function initializeLayoutAuthoring(): void {
         state = undefined;
         reflect();
         start.disabled = true;
-        show("Open a Reddit community feed to create a layout.");
+        show("Open a Reddit feed to create a layout.");
         return;
       }
       const next = (await send("status"))?.state;
@@ -96,55 +94,58 @@ export function initializeLayoutAuthoring(): void {
     }
   }
 
-  async function registerReddit(): Promise<void> {
-    const existing = await chrome.scripting.getRegisteredContentScripts({ ids: [REDDIT_SCRIPT_ID] });
-    if (!existing.length) {
-      try {
-        await chrome.scripting.registerContentScripts([{
-          id: REDDIT_SCRIPT_ID,
-          matches: [REDDIT_HOST_PERMISSION],
-          js: ["authoring.js"],
-          runAt: "document_idle",
-          persistAcrossSessions: true,
-        }]);
-      } catch (error) {
-        if (!(await chrome.scripting.getRegisteredContentScripts({ ids: [REDDIT_SCRIPT_ID] })).length) throw error;
+  async function closeConfiguration(windowId: number): Promise<void> {
+    try {
+      // getContexts reports windowId -1 for the global panel in current Chrome.
+      // The active Reddit tab gives us the actual browser window to close.
+      if (chrome.sidePanel?.close) {
+        await chrome.sidePanel.close({ windowId });
+      } else {
+        const contexts = await chrome.runtime.getContexts?.({
+          contextTypes: ["SIDE_PANEL"], documentUrls: [location.href],
+        });
+        if (contexts?.length) window.close();
       }
+    } catch {
+      show("Creation mode is on. Close the Configuration Center to see the full page.");
     }
-    await chrome.storage.local.set({ [REDDIT_ACCESS_KEY]: true });
   }
 
   start.addEventListener("click", async () => {
     starting = true;
     reflect();
     try {
-      const isFixture = tabUrl && new URL(tabUrl).hostname === "127.0.0.1" && redditLayoutKey(tabUrl);
-      // Request directly from this click. Before a host grant Chrome may omit the tab URL.
-      if (!isFixture && !await chrome.permissions.request({ origins: [REDDIT_HOST_PERMISSION] })) {
-        show("Allow access to www.reddit.com to create a layout.");
-        return;
-      }
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-      if (typeof tab?.id !== "number" || (tabId !== null && tab.id !== tabId) || !tab.url || !redditLayoutKey(tab.url)) {
-        show("Open a Reddit community feed, then click Create AltView.");
+      if (typeof tab?.id !== "number" || !tab.url || !redditLayoutKey(tab.url)) {
+        show("Open a Reddit feed. If it’s already open, check AltView’s site access in Chrome.");
         return;
       }
       tabId = tab.id;
       tabUrl = tab.url;
-      if (!isFixture) await registerReddit();
+      // An already open Reddit tab may predate the new static content script.
       if (!await send("status")) {
         await chrome.scripting.executeScript({ target: { tabId }, files: ["authoring.js"] });
       }
-      const opened = await send("start");
-      state = opened?.state;
-      show(opened?.ok ? "Pick an element on the Reddit page to start." :
-        opened?.reason ?? "The page editor could not open. Reload the Reddit feed and try again.");
+      const opened = await send("start", { url: tab.url });
+      if (!opened?.ok) {
+        show(opened?.reason ?? "Reload the Reddit feed and try again.");
+        return;
+      }
+      state = opened.state;
+      reflect();
+      show("Pick an element on the Reddit page to start.");
+      await closeConfiguration(tab.windowId);
     } catch {
-      show("The page editor could not open. Reload the Reddit feed and try again.");
+      show("Could not open the page editor. Reload the Reddit feed and check AltView’s site access if it still won’t open.");
     } finally {
       starting = false;
       reflect();
     }
+  });
+
+  back.addEventListener("click", async () => {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (tab?.id === tabId) await closeConfiguration(tab.windowId);
   });
 
   mode.addEventListener("click", async () => {

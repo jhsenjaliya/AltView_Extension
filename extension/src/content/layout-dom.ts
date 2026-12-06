@@ -4,7 +4,8 @@ import { TransactionLedger } from "./adapters/transaction-ledger";
 export const EDITOR_HOST = "altview-layout-editor";
 const OWNED = "[data-altview-created], #" + EDITOR_HOST;
 const PROTECTED = "script, style, link, template, iframe, object, embed, nav, form, input, textarea, select, dialog, [contenteditable=true]";
-const HEADINGS = "h1, h2, h3, h4, [role=heading]";
+const HEADINGS = "h1, h2, h3, h4, [role=heading], shreddit-post [slot=title]";
+const POSTS = "shreddit-post, article, [data-testid=post-container]";
 const STABLE_REGION = "main, [role=main], shreddit-feed, #right-sidebar-container, aside";
 const MAX_MATCHES = 1200;
 
@@ -25,7 +26,8 @@ function hash(text: string): string {
 function identity(node: HTMLElement): string {
   const semanticId = node.id && !/^(?:ember\d+|radix|:r)/i.test(node.id) ? node.id : "";
   const post = node.matches("shreddit-post") ? node : node.querySelector("shreddit-post");
-  if (post && /^t3_[a-z0-9]+$/i.test(post.id)) return post.id;
+  const postId = post?.getAttribute("post-id") || post?.id;
+  if (postId && /^t3_[a-z0-9]+$/i.test(postId)) return postId;
   if (semanticId) return semanticId;
   if (node.matches(STABLE_REGION)) return node.localName + ":" + (node.getAttribute("role") ?? "");
   const heading = node.matches(HEADINGS) ? node : node.querySelector(HEADINGS);
@@ -72,20 +74,41 @@ export function canMove(node: HTMLElement): boolean {
 
 export function movablePeers(node: HTMLElement): HTMLElement[] {
   const parent = node.parentElement;
-  if (!parent || !canMove(node) || parent.children.length > 100) return [];
-  const layout = getComputedStyle(parent);
-  // This pilot reorders in-flow siblings in ordinary stacks and flex rows/columns.
-  if (!["block", "flow-root", "flex", "inline-flex", "grid", "inline-grid"].includes(layout.display)) return [];
-  return Array.from(parent.children).filter((candidate): candidate is HTMLElement =>
-    candidate !== node && candidate instanceof HTMLElement && candidate.localName === node.localName &&
-    canMove(candidate));
+  if (!parent || !canMove(node)) return [];
+  const { display } = getComputedStyle(parent);
+  // display:contents wrappers participate in the ancestor layout while preserving DOM siblings.
+  if (!["block", "flow-root", "flex", "inline-flex", "grid", "inline-grid", "contents"].includes(display)) return [];
+  const peers: HTMLElement[] = [];
+  for (const direction of ["previousElementSibling", "nextElementSibling"] as const) {
+    const side: HTMLElement[] = [];
+    let candidate = node[direction];
+    for (let visited = 0; candidate && visited < 64 && side.length < 16; visited++, candidate = candidate[direction]) {
+      if (candidate instanceof HTMLElement && candidate.localName === node.localName &&
+          candidate.slot === node.slot && canMove(candidate)) side.push(candidate);
+    }
+    peers.push(...(direction === "previousElementSibling" ? side.reverse() : side));
+  }
+  return peers;
 }
 
 export function pageTarget(): HTMLElement | null {
   const feed = document.querySelector("shreddit-feed");
   if (isPageElement(feed)) return feed;
-  const main = document.querySelector("main:has(shreddit-feed, shreddit-post), [role=main]:has(shreddit-feed, shreddit-post)");
-  return isPageElement(main) ? main : null;
+  const main = document.querySelector("main, [role=main], #main-content");
+  return isPageElement(main) && main.querySelector(POSTS) ? main : null;
+}
+
+export function pageParent(node: HTMLElement): HTMLElement | null {
+  const root = node.getRootNode();
+  const parent = node.parentElement ?? (root instanceof ShadowRoot ? root.host : null);
+  return isPageElement(parent) ? parent : null;
+}
+
+export function movableBlock(node: HTMLElement): HTMLElement | null {
+  for (let candidate: HTMLElement | null = node; candidate; candidate = pageParent(candidate)) {
+    if (movablePeers(candidate).length && anchorFor(candidate)) return candidate;
+  }
+  return null;
 }
 
 export function elementDescription(node: HTMLElement | null): string | null {
@@ -132,7 +155,7 @@ function enhance(ledger: TransactionLedger, target: HTMLElement, enhancement: En
     note.textContent = enhancement.text;
     card.append(note);
   } else {
-    const headings = Array.from(target.querySelectorAll<HTMLElement>("h2, h3, [role=heading]"))
+    const headings = Array.from(target.querySelectorAll<HTMLElement>("h2, h3, [role=heading], shreddit-post [slot=title]"))
       .filter((node) => isPageElement(node) && node.textContent?.trim()).slice(0, 6);
     if (!headings.length) return false;
     const list = document.createElement("ul");

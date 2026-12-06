@@ -1,25 +1,32 @@
 import {
-  REDDIT_ACCESS_KEY, REDDIT_HOST_PERMISSION, REDDIT_SCRIPT_ID, readLayout, redditLayoutKey,
+  REDDIT_HOST_PERMISSION, REDDIT_SCRIPT_ID, readLayout, redditLayoutKey,
 } from "../shared/layout-authoring";
 import { getUserPreferences } from "../shared/storage";
 
 export function installLayoutAuthoring(): void {
   let writes: Promise<unknown> = Promise.resolve();
-  chrome.permissions?.onRemoved.addListener(({ origins }) => {
-    if (!origins?.includes(REDDIT_HOST_PERMISSION)) return;
-    void Promise.allSettled([
-      chrome.storage.local.set({ [REDDIT_ACCESS_KEY]: false }),
-      chrome.scripting.unregisterContentScripts({ ids: [REDDIT_SCRIPT_ID] }),
-    ]);
+  // Older builds registered the Reddit script after a runtime grant. The manifest
+  // now owns future injection; remove that registration when Chrome updates us.
+  chrome.runtime.onInstalled.addListener(() => {
+    void chrome.scripting?.unregisterContentScripts({ ids: [REDDIT_SCRIPT_ID] }).catch(() => {});
   });
 
   chrome.runtime.onMessage.addListener((message, sender, reply) => {
-    if (!["ALTVIEW_AUTHORING_SAVE", "ALTVIEW_AUTHORING_ORIGINAL"].includes(message?.type) ||
-        sender.frameId !== 0 || !sender.tab?.id || !sender.url) return false;
+    const type = message?.type;
+    if (type !== "ALTVIEW_AUTHORING_OPEN_PANEL" && type !== "ALTVIEW_AUTHORING_SAVE" &&
+        type !== "ALTVIEW_AUTHORING_ORIGINAL") return false;
+    if (sender.frameId !== 0 || !sender.tab?.id || !sender.url) return false;
     const senderUrl = sender.url;
     const tabId = sender.tab.id;
     const key = redditLayoutKey(senderUrl);
     if (!key) return false;
+
+    if (type === "ALTVIEW_AUTHORING_OPEN_PANEL") {
+      // Opening must be the first operation in the click's message handler.
+      void chrome.sidePanel.open({ windowId: sender.tab.windowId })
+        .then(() => reply({ ok: true }), () => reply({ ok: false }));
+      return true;
+    }
 
     const write = writes.then(async () => {
       const [tab, prefs] = await Promise.all([chrome.tabs.get(tabId), getUserPreferences()]);

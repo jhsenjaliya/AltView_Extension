@@ -17,10 +17,8 @@
     "sidePanel",
     "scripting"
   ],
-  "optional_host_permissions": [
-    "https://www.reddit.com/*"
-  ],
   "host_permissions": [
+    "https://www.reddit.com/*",
     "https://www.google.com/*",
     "https://www.google.ad/*",
     "https://www.google.ae/*",
@@ -420,6 +418,15 @@
         "content.js"
       ],
       "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "https://www.reddit.com/*"
+      ],
+      "js": [
+        "authoring.js"
+      ],
+      "run_at": "document_idle"
     }
   ]
 }

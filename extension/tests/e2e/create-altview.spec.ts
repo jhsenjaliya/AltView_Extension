@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { test, expect } from "./extension-fixture";
 
 const fixture = "http://127.0.0.1:4173/tests/fixtures/reddit-community-feed.html";
@@ -97,4 +98,52 @@ test("creates a Reddit layout from Configuration Center and replays both edit mo
   await config.getByRole("button", { name: "Use saved layout" }).click();
   await expect(articles.first()).toHaveAttribute("id", "switches");
   await expect(index).toHaveCount(1);
+});
+
+
+test("starts from Reddit home with manifest access, closes the panel and exits without saving", async ({ context, extensionId }) => {
+  const reddit = "https://www.reddit.com/";
+  const markup = await readFile("tests/fixtures/reddit-community-feed.html", "utf8");
+  const page = await context.newPage();
+  // Exercise the production host match and the alternative feed markup.
+  await page.route(reddit, route => route.fulfill({
+    contentType: "text/html",
+    body: markup.replace(/<\/?shreddit-feed[^>]*>/g, ""),
+  }));
+  await page.goto(reddit);
+  const config = await context.newPage();
+  await config.addInitScript((url) => {
+    const query = chrome.tabs.query.bind(chrome.tabs);
+    Object.defineProperty(chrome.tabs, "query", {
+      value: async (info: chrome.tabs.QueryInfo) =>
+        info.active && info.currentWindow ? query({ url }) : query(info),
+    });
+    Object.defineProperty(chrome.permissions, "request", {
+      value: async () => { throw new Error("Editor launch must not request permission"); },
+    });
+    Object.defineProperty(chrome.sidePanel, "close", {
+      value: async ({ windowId }: chrome.sidePanel.CloseOptions) => {
+        document.documentElement.dataset.testClosedWindow = String(windowId);
+      },
+    });
+  }, reddit);
+  await config.goto("chrome-extension://" + extensionId + "/config.html");
+
+  // The static, manifest-scoped script is present before creation begins.
+  const editor = page.locator("#altview-layout-editor");
+  await expect(editor).toHaveCount(1);
+  await config.getByRole("button", { name: "Create AltView", exact: true }).click();
+  await expect(config.locator("html")).toHaveAttribute("data-test-closed-window", /^\d+$/);
+  await expect(editor.getByRole("button", { name: "Exit Create AltView" })).toBeVisible();
+
+  const cards = page.locator("main > article");
+  await page.getByRole("heading", { name: "Compare tactile switches" }).click();
+  await editor.getByRole("button", { name: "Select movable block" }).click();
+  await editor.getByRole("button", { name: "Move earlier" }).click();
+  await expect(cards.first()).toHaveAttribute("id", "switches");
+
+  await editor.getByRole("button", { name: "Exit Create AltView" }).click();
+  await expect(editor.getByRole("region", { name: "Create AltView" })).toBeHidden();
+  await expect(cards.first()).toHaveAttribute("id", "split");
+  await expect(config.getByRole("button", { name: "Create AltView", exact: true })).toBeEnabled();
 });

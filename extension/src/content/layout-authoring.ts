@@ -1,6 +1,5 @@
 import {
   MAX_LAYOUT_EDITS,
-  REDDIT_ACCESS_KEY,
   REDDIT_HOST_PERMISSION,
   readEnhancement,
   readLayout,
@@ -12,7 +11,9 @@ import {
 } from "../shared/layout-authoring";
 import { getUserPreferences, STORAGE_KEYS } from "../shared/storage";
 import { TransactionLedger } from "./adapters/transaction-ledger";
-import { anchorFor, applyEdit, EDITOR_HOST, elementDescription, isPageElement, movablePeers, pageTarget } from "./layout-dom";
+import {
+  anchorFor, applyEdit, EDITOR_HOST, elementDescription, isPageElement, movableBlock, movablePeers, pageParent, pageTarget,
+} from "./layout-dom";
 
 const MARKUP = `
 <style>
@@ -23,7 +24,8 @@ const MARKUP = `
   .bar { bottom:18px; left:50%; transform:translateX(-50%); width:max-content;
     max-width:calc(100vw - 26px); padding:8px 10px; box-sizing:border-box; }
   .actions { display:flex; align-items:center; gap:5px; flex-wrap:wrap; }
-  strong { padding-inline:3px; }
+  .exit { font-weight:650; }
+  .exit span { font-size:16px; line-height:1; margin-right:3px; }
   button { background:light-dark(#fff,#39313b); color:inherit; border:1px solid light-dark(#d9cec9,#655761);
     border-radius:7px; padding:5px 8px; font:inherit; }
   button:hover:not(:disabled) { background:light-dark(#f6e8df,#51404c); }
@@ -46,17 +48,18 @@ const MARKUP = `
 <button type="button" class="handle" hidden aria-label="Drag selected element">⠿ Drag</button>
 <section class="bar" aria-label="Create AltView" hidden>
   <div class="actions">
-    <strong>Create AltView</strong>
+    <button type="button" class="exit" data-action="exit" aria-label="Exit Create AltView"
+      title="Exit and discard unsaved edits"><span aria-hidden="true">×</span> AltView</button>
     <button type="button" data-action="rearrange" aria-pressed="true">Rearrange</button>
     <button type="button" data-action="enhance" aria-pressed="false">Enhance</button>
     <button type="button" data-action="pick" aria-pressed="true">Pick element</button>
     <button type="button" data-action="parent">Select parent</button>
+    <button type="button" data-action="block" hidden>Select movable block</button>
     <button type="button" data-action="up">Move earlier</button>
     <button type="button" data-action="down">Move later</button>
     <button type="button" data-action="undo">Undo</button>
     <button type="button" data-action="original" aria-pressed="false">Show original</button>
     <button type="button" class="primary" data-action="finish">Finish</button>
-    <button type="button" data-action="cancel">Cancel</button>
   </div>
   <p class="meta" role="status"></p>
   <form class="save" hidden>
@@ -95,7 +98,6 @@ class LayoutEditor {
   private scopeLoad = 0;
   private replayTimer = 0;
   private enabled = false;
-  private granted = false;
   private picking = false;
   private comparing = false;
   private selected: HTMLElement | null = null;
@@ -127,7 +129,7 @@ class LayoutEditor {
       this.endDrag(true);
     }, { signal });
     this.element(".handle").addEventListener("lostpointercapture", () => this.endDrag(false), { signal });
-    document.addEventListener("click", (event) => this.pick(event), { capture: true, signal });
+    window.addEventListener("click", (event) => this.pick(event), { capture: true, signal });
     document.addEventListener("pointermove", (event) => this.hoverAt(event), { capture: true, signal });
     document.addEventListener("keydown", (event) => {
       if (!this.active || event.key !== "Escape") return;
@@ -180,7 +182,7 @@ class LayoutEditor {
 
   private onStorage = (changes: { [key: string]: chrome.storage.StorageChange }, area: string): void => {
     if ((area === "sync" && changes[STORAGE_KEYS.USER_PREFERENCES]) ||
-        (area === "local" && (changes[REDDIT_ACCESS_KEY] || this.key && (changes[this.key] || changes[this.key + ":original"])))) {
+        (area === "local" && this.key && (changes[this.key] || changes[this.key + ":original"]))) {
       void this.loadScope();
     }
   };
@@ -192,12 +194,11 @@ class LayoutEditor {
     if (!key) return;
     const [prefs, values] = await Promise.all([
       getUserPreferences(),
-      chrome.storage.local.get([key, key + ":original", REDDIT_ACCESS_KEY]),
+      chrome.storage.local.get([key, key + ":original"]),
     ]);
     if (generation !== this.scopeLoad || key !== this.key || location.href !== this.lastUrl) return;
     this.enabled = prefs.enabled;
-    this.granted = location.hostname === "127.0.0.1" || values[REDDIT_ACCESS_KEY] === true;
-    if (!this.enabled || !this.granted) {
+    if (!this.enabled) {
       this.active = false;
       this.resetDraft();
       this.clearApplied();
@@ -246,8 +247,12 @@ class LayoutEditor {
     }
     if (data.command === "start") {
       void this.loadScope().then(() => {
-        if (!this.key || !this.enabled || !this.granted) {
-          reply({ ok: false, reason: "Enable AltView and allow Reddit access to edit this page." });
+        if (data.url !== location.href || !this.key) {
+          reply({ ok: false, reason: "The page changed. Try Create AltView again on the new feed." });
+          return;
+        }
+        if (!this.enabled) {
+          reply({ ok: false, reason: "Turn on AltView to create a layout." });
           return;
         }
         if (!pageTarget()) {
@@ -340,7 +345,7 @@ class LayoutEditor {
 
   private applyView(): number {
     this.clearApplied();
-    if (!this.enabled || !this.granted || this.comparing || !pageTarget()) return 0;
+    if (!this.enabled || this.comparing || !pageTarget()) return 0;
     const edits = this.active ? this.draft : this.original ? [] : this.saved?.edits ?? [];
     for (const edit of edits) {
       const ledger = new TransactionLedger();
@@ -413,8 +418,7 @@ class LayoutEditor {
 
   private pointTarget(event: MouseEvent): HTMLElement | null {
     if (event.composedPath().includes(this.host)) return null;
-    const node = event.target;
-    return isPageElement(node) ? node : null;
+    return event.composedPath().find(isPageElement) ?? null;
   }
 
   private pick(event: MouseEvent): void {
@@ -475,10 +479,12 @@ class LayoutEditor {
       const button = (name: string) => this.element<HTMLButtonElement>('[data-action="' + name + '"]');
       const peerCount = this.mode === "rearrange" && this.selected ? movablePeers(this.selected).length : 0;
       button("up").disabled = button("down").disabled = this.comparing || !peerCount || this.saving;
-      button("parent").disabled = !isPageElement(this.selected?.parentElement) || this.comparing || this.saving;
+      button("parent").disabled = !this.selected || !pageParent(this.selected) || this.comparing || this.saving;
+      button("block").hidden = this.mode !== "rearrange" || !this.selected || !!peerCount;
+      button("block").disabled = this.comparing || this.saving;
       button("undo").disabled = !this.draft.length || this.saving;
       button("finish").disabled = !this.draft.length || this.comparing || !!this.pendingEdit || this.saving;
-      button("cancel").disabled = this.saving;
+      button("exit").disabled = this.saving;
       button("pick").disabled = this.comparing || this.saving;
       for (const name of ["rearrange", "enhance"]) button(name).setAttribute("aria-pressed", String(this.mode === name));
       button("pick").setAttribute("aria-pressed", String(this.picking));
@@ -487,7 +493,7 @@ class LayoutEditor {
       const selected = elementDescription(this.selected);
       this.element(".meta").textContent = this.message || (this.comparing ? "Showing Reddit’s original layout." :
         this.picking ? "Click an element on the page. Press Escape to stop picking." :
-          selected ? selected + (peerCount ? " selected. Drag the handle or use the move buttons." : " selected. Select its parent for more move options.") :
+          selected ? selected + (peerCount ? " selected. Drag the handle or use the move buttons." : " selected. Select the movable block to find its drag handle.") :
             "Pick an element or open Enhance in the Configuration Center.");
     }
     this.drawSelection();
@@ -498,16 +504,28 @@ class LayoutEditor {
     const action = (event.target as HTMLElement).closest<HTMLButtonElement>("button")?.dataset.action;
     this.message = "";
     switch (action) {
-      case "rearrange": case "enhance": this.changeMode(action); break;
-      case "pick": this.picking = !this.picking; this.hover = null; break;
-      case "parent":
-        if (isPageElement(this.selected?.parentElement)) this.select(this.selected.parentElement);
+      case "rearrange": this.changeMode(action); break;
+      case "enhance":
+        this.changeMode("enhance");
+        void chrome.runtime.sendMessage({ type: "ALTVIEW_AUTHORING_OPEN_PANEL" }).catch(() => {});
         break;
+      case "pick": this.picking = !this.picking; this.hover = null; break;
+      case "parent": {
+        const parent = this.selected && pageParent(this.selected);
+        if (parent) this.select(parent);
+        break;
+      }
+      case "block": {
+        const block = this.selected && movableBlock(this.selected);
+        if (block) this.select(block);
+        else this.message = "This part of the feed has no compatible sibling blocks to move.";
+        break;
+      }
       case "up": case "down": this.moveBy(action === "up" ? -1 : 1); break;
       case "undo": this.draft.pop(); this.revision++; this.applyView(); break;
       case "original": this.comparing = !this.comparing; this.revision++; this.applyView(); break;
       case "finish": this.element(".save").hidden = false; this.element("input").focus(); break;
-      case "cancel": this.cancel(); break;
+      case "exit": this.cancel(); break;
     }
     this.render();
   }

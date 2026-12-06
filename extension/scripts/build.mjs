@@ -13,8 +13,7 @@ const STATIC_FILES = ["manifest.json", "config.html", "assets"];
 // icon sets stay in the repo for the listing and design work.
 const SHIPPED_ASSETS = ["assets/icons/altview"];
 
-// The shipped manifest only matches Google Search domains. Test builds also match the
-// local fixture server, and only they recognise its Google-shaped fixture pages.
+// Test builds enable the local fixture pages for the production content scripts.
 const ACCEPTANCE_BUILD = process.env.MYSPACE_ACCEPTANCE === "1";
 const TEST_BUILD = ACCEPTANCE_BUILD || process.env.ALTVIEW_TEST_BUILD === "1";
 const TEST_HOST_PATTERNS = ["http://127.0.0.1/*", "http://localhost/*"];
@@ -24,13 +23,10 @@ async function writeManifest() {
   if (TEST_BUILD) {
     manifest.host_permissions = [...manifest.host_permissions, ...TEST_HOST_PATTERNS];
     for (const script of manifest.content_scripts) {
-      script.matches = [...script.matches, ...TEST_HOST_PATTERNS];
+      script.matches.push(...(script.js.includes("authoring.js")
+        ? ["http://127.0.0.1/tests/fixtures/reddit-community-feed.html"]
+        : TEST_HOST_PATTERNS));
     }
-    manifest.content_scripts.push({
-      matches: ["http://127.0.0.1/tests/fixtures/reddit-community-feed.html"],
-      js: ["authoring.js"],
-      run_at: "document_idle",
-    });
   }
   await writeFile(path.join(dist, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
 }

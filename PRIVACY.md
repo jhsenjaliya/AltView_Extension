@@ -7,7 +7,7 @@ This policy covers the AltView Chrome extension, version 0.1.0 and later. It is 
 
 ## Summary
 
-AltView rearranges Google Search results and lets you create a personal layout for a Reddit community feed. It works inside your browser. AltView has no servers, analytics, advertising or tracking and does not collect, sell or share your data.
+AltView rearranges Google Search results and lets you create a personal layout for a Reddit feed. It works inside your browser. AltView has no servers, analytics, advertising or tracking and does not collect, sell or share your data.
 
 ## What AltView reads
 
@@ -16,9 +16,9 @@ AltView rearranges Google Search results and lets you create a personal layout f
   which elements are the AI Overview, the results and the extra sections, and their sizes — so it
   can move them into columns. This happens entirely in your browser. AltView does not record,
   store or transmit your search terms, the results or the page content.
-- **Reddit community feeds.** Create AltView asks Chrome for access to `www.reddit.com`. On supported community feeds, AltView reads rendered element structure and visible headings to identify move targets, build optional heading indexes, and reapply saved changes.
+- **Reddit feeds.** The extension declares access to `www.reddit.com` in its manifest. On supported home and community feeds, AltView reads rendered element structure and visible headings to identify move targets, build optional heading indexes, and reapply saved changes.
 - **AI enhancement requests.** If you ask for an AI suggestion, the text you enter and the selected HTML tag are processed by Chrome’s on-device model. AltView does not send the request to a remote model or save the prompt. Any note you keep and save in a layout is included as local layout content.
-- **The address of your active tab.** The Configuration Center checks the current address to identify the supported site and page type. A saved Reddit layout is stored under its community name. Full visit URLs and URL query strings are not stored.
+- **The address of your active tab.** The Configuration Center checks the current address to identify the supported site and page type. A saved Reddit layout is stored by feed or community name. Full visit URLs and URL query strings are not stored.
 
 ## What AltView stores
 

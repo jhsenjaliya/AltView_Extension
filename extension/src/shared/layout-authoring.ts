@@ -2,7 +2,6 @@ declare const __ALTVIEW_TEST_BUILD__: boolean;
 
 export const REDDIT_HOST_PERMISSION = "https://www.reddit.com/*";
 export const REDDIT_SCRIPT_ID = "altview-reddit-editor";
-export const REDDIT_ACCESS_KEY = "altview_reddit_editor_access";
 export const MAX_LAYOUT_EDITS = 30;
 
 export interface LayoutAnchor {
@@ -48,6 +47,12 @@ export function redditLayoutKey(href: string): string | null {
     return "altview_reddit_layout:fixture";
   }
   if (url.origin !== "https://www.reddit.com") return null;
+  if (/^\/(?:best|hot|new|top|rising|controversial)?\/?$/i.test(url.pathname)) {
+    return "altview_reddit_layout:feed:home";
+  }
+  if (/^\/popular(?:\/(?:hot|new|top|rising|controversial))?\/?$/i.test(url.pathname)) {
+    return "altview_reddit_layout:feed:popular";
+  }
   const community = /^\/r\/([a-z0-9_]{2,32})(?:\/(?:hot|new|top|rising|controversial))?\/?$/i.exec(url.pathname);
   return community ? "altview_reddit_layout:" + community[1].toLowerCase() : null;
 }
