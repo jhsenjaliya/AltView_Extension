@@ -1,0 +1,189 @@
+import type { Enhancement, LayoutAnchor, LayoutEdit } from "../shared/layout-authoring";
+import { TransactionLedger } from "./adapters/transaction-ledger";
+
+export const EDITOR_HOST = "altview-layout-editor";
+const OWNED = "[data-altview-created], #" + EDITOR_HOST;
+const PROTECTED = "script, style, link, template, iframe, object, embed, nav, form, input, textarea, select, dialog, [contenteditable=true]";
+const HEADINGS = "h1, h2, h3, h4, [role=heading]";
+const STABLE_REGION = "main, [role=main], shreddit-feed, #right-sidebar-container, aside";
+const MAX_MATCHES = 1200;
+
+export function isPageElement(node: unknown): node is HTMLElement {
+  return node instanceof HTMLElement && node.isConnected && node !== document.body &&
+    node !== document.documentElement && !node.closest(OWNED + ", " + PROTECTED) &&
+    node.getClientRects().length > 0;
+}
+
+function hash(text: string): string {
+  let value = 2166136261;
+  for (let i = 0; i < text.length; i++) {
+    value = Math.imul(value ^ text.charCodeAt(i), 16777619);
+  }
+  return (value >>> 0).toString(16).padStart(8, "0");
+}
+
+function identity(node: HTMLElement): string {
+  const semanticId = node.id && !/^(?:ember\d+|radix|:r)/i.test(node.id) ? node.id : "";
+  const post = node.matches("shreddit-post") ? node : node.querySelector("shreddit-post");
+  if (post && /^t3_[a-z0-9]+$/i.test(post.id)) return post.id;
+  if (semanticId) return semanticId;
+  if (node.matches(STABLE_REGION)) return node.localName + ":" + (node.getAttribute("role") ?? "");
+  const heading = node.matches(HEADINGS) ? node : node.querySelector(HEADINGS);
+  return (heading?.textContent || node.getAttribute("aria-label") || node.textContent || "")
+    .slice(0, 180).replace(/\s+/g, " ").trim();
+}
+
+function fingerprint(node: HTMLElement): string | null {
+  const value = identity(node);
+  if (!value || !node.parentElement) return null;
+  const region = node.parentElement.closest(STABLE_REGION);
+  const structure = [node.parentElement.localName, node.getAttribute("role"), region?.localName, region?.id].join("/");
+  return hash(value) + "." + hash(structure);
+}
+
+export function resolveAnchor(anchor: LayoutAnchor): HTMLElement | null {
+  let result: HTMLElement | null = null;
+  const candidates = document.getElementsByTagName(anchor.tag);
+  if (candidates.length > MAX_MATCHES) return null;
+  for (const node of Array.from(candidates)) {
+    if (!isPageElement(node) || fingerprint(node) !== anchor.signature) continue;
+    if (result) return null;
+    result = node;
+  }
+  return result;
+}
+
+export function anchorFor(node: HTMLElement): LayoutAnchor | null {
+  if (!isPageElement(node)) return null;
+  const signature = fingerprint(node);
+  if (!signature || !/^[a-z][a-z0-9-]{0,39}$/.test(node.localName)) return null;
+  const anchor = { tag: node.localName, signature };
+  return resolveAnchor(anchor) === node ? anchor : null;
+}
+
+export function canMove(node: HTMLElement): boolean {
+  if (!isPageElement(node) || node.matches("a, button, summary, header, footer, main, [role=main]") ||
+      node.querySelector(PROTECTED) || !node.parentElement || node.parentElement === document.body) return false;
+  const style = getComputedStyle(node);
+  return !["fixed", "sticky", "absolute"].includes(style.position) &&
+    style.display !== "contents" && style.visibility === "visible" &&
+    node.getBoundingClientRect().height > 2;
+}
+
+export function movablePeers(node: HTMLElement): HTMLElement[] {
+  const parent = node.parentElement;
+  if (!parent || !canMove(node) || parent.children.length > 100) return [];
+  const layout = getComputedStyle(parent);
+  // This pilot reorders in-flow siblings in ordinary stacks and flex rows/columns.
+  if (!["block", "flow-root", "flex", "inline-flex", "grid", "inline-grid"].includes(layout.display)) return [];
+  return Array.from(parent.children).filter((candidate): candidate is HTMLElement =>
+    candidate !== node && candidate instanceof HTMLElement && candidate.localName === node.localName &&
+    canMove(candidate));
+}
+
+export function pageTarget(): HTMLElement | null {
+  const feed = document.querySelector("shreddit-feed");
+  if (isPageElement(feed)) return feed;
+  const main = document.querySelector("main:has(shreddit-feed, shreddit-post), [role=main]:has(shreddit-feed, shreddit-post)");
+  return isPageElement(main) ? main : null;
+}
+
+export function elementDescription(node: HTMLElement | null): string | null {
+  if (!node) return null;
+  // Do not send article content or page labels to the model or configuration UI.
+  return "<" + node.localName + ">";
+}
+
+function enhance(ledger: TransactionLedger, target: HTMLElement, enhancement: Enhancement): boolean {
+  if (enhancement.kind === "emphasis") {
+    const nodes = target.matches(HEADINGS) ? [target] : Array.from(target.querySelectorAll<HTMLElement>(HEADINGS)).slice(0, 16);
+    const visible = nodes.filter(isPageElement);
+    for (const heading of visible) {
+      const size = Number.parseFloat(getComputedStyle(heading).fontSize);
+      ledger.setStyle(heading, "font-weight", "700", "important");
+      ledger.setStyle(heading, "font-size", Math.min(size * 1.22, 64).toFixed(2) + "px", "important");
+      ledger.setStyle(heading, "line-height", "1.35", "important");
+    }
+    return visible.length > 0;
+  }
+
+  const host = document.createElement("div");
+  host.dataset.altviewCreated = "";
+  const shadow = host.attachShadow({ mode: "open" });
+  const style = document.createElement("style");
+  style.textContent = `
+    :host { display:block; margin:8px 0 12px; color-scheme:light dark; }
+    .content { background:light-dark(#fff4ed,#302831); color:light-dark(#382922,#f7eee8);
+      border:1px solid light-dark(#e4c8b9,#60515b); border-radius:9px; padding:9px 12px;
+      font:14px/1.5 system-ui,sans-serif; overflow-wrap:anywhere; }
+    strong { display:block; }
+    ul { display:flex; flex-wrap:wrap; gap:4px 12px; list-style:none; padding:0; margin:4px 0 0; }
+    button { text-align:left; font:inherit; color:inherit; background:transparent; border:0;
+      text-decoration:underline; padding:0; }
+    p { margin:4px 0 0; white-space:pre-wrap; }
+  `;
+  const card = document.createElement("div");
+  card.className = "content";
+  const title = document.createElement("strong");
+  title.textContent = enhancement.kind === "note" ? "My note" : "On this page";
+  card.append(title);
+  if (enhancement.kind === "note") {
+    const note = document.createElement("p");
+    note.textContent = enhancement.text;
+    card.append(note);
+  } else {
+    const headings = Array.from(target.querySelectorAll<HTMLElement>("h2, h3, [role=heading]"))
+      .filter((node) => isPageElement(node) && node.textContent?.trim()).slice(0, 6);
+    if (!headings.length) return false;
+    const list = document.createElement("ul");
+    for (const heading of headings) {
+      const item = document.createElement("li");
+      const link = document.createElement("button");
+      link.type = "button";
+      link.textContent = heading.textContent?.trim().slice(0, 100) ?? "";
+      link.onclick = () => heading.scrollIntoView({ block: "center" });
+      item.append(link);
+      list.append(item);
+    }
+    card.append(list);
+  }
+  shadow.append(style, card);
+  if (!target.parentElement || target.parentElement === document.body && target.matches("main, [role=main]")) {
+    target.prepend(host);
+  } else if (target.matches("li, td, th, tr")) {
+    // Keep the markup valid. Table row enhancement needs a dedicated renderer.
+    return false;
+  } else {
+    target.before(host);
+  }
+  ledger.recordCreatedElement(host);
+  return true;
+}
+
+export function applyEdit(ledger: TransactionLedger, edit: LayoutEdit): boolean {
+  if (edit.kind === "enhance") {
+    const target = edit.target ? resolveAnchor(edit.target) : pageTarget();
+    return !!target && isPageElement(target) && enhance(ledger, target, edit.enhancement);
+  }
+  const source = resolveAnchor(edit.source);
+  const peer = resolveAnchor(edit.peer);
+  if (!source || !peer || !source.parentElement || !movablePeers(source).includes(peer)) return false;
+  const base = source.getBoundingClientRect();
+  const reference = peer.getBoundingClientRect();
+  const parent = source.parentElement;
+  const next = edit.side === "before" ? peer : peer.nextSibling;
+  if (next === source) return true;
+  // Guard use outside of a valid layout context before retaining a move.
+  if (!ledger.relocate(source, parent, next) || source.parentElement !== parent) return false;
+  const rect = source.getBoundingClientRect();
+  const peerRect = peer.getBoundingClientRect();
+  const relation = source.compareDocumentPosition(peer);
+  const correctlyOrdered = edit.side === "before" ? relation & Node.DOCUMENT_POSITION_FOLLOWING :
+    relation & Node.DOCUMENT_POSITION_PRECEDING;
+  const overlaps = (a: DOMRect, b: DOMRect): boolean =>
+    Math.min(a.right, b.right) - Math.max(a.left, b.left) > 2 &&
+    Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 2;
+  return Boolean(correctlyOrdered) && rect.width > 0 && rect.height > 0 &&
+    rect.left >= Math.min(-2, base.left - 2) && rect.right <= Math.max(window.innerWidth, base.right) + 2 &&
+    (overlaps(base, reference) || !overlaps(rect, peerRect));
+}

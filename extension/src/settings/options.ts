@@ -1,4 +1,5 @@
 import { adapterSafetyKey, DEFAULT_PREFERENCES } from "../shared/constants";
+import { initializeLayoutAuthoring } from "./layout-authoring";
 import { SitePreferencesController } from "./site-preferences";
 import { SAFETY_REASON_TEXT, type SafetyReason } from "../content/adapters/google-search-safety";
 import {
@@ -688,6 +689,7 @@ function bootstrap(): void {
     },
   );
 
+  initializeLayoutAuthoring();
   attachPanelCornerDragHandle();
   attachWhitespaceCornerDragHandle();
 

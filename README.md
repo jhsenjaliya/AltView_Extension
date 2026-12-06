@@ -75,6 +75,12 @@ pnpm run build
 Requirements: Node.js 22.22.2 on the Node 22 release line, and pnpm 12 (the version is pinned in `package.json`).
 Chrome 120 or later.
 
+## Try Create AltView on Reddit
+
+Open a community feed on `www.reddit.com`, click the AltView icon, and choose **Create AltView** above **Site preferences**. Chrome asks for access on the first use. In the page toolbar, pick an element, use **Select parent** if you want the containing card or section, then drag its handle or use the move buttons. The pilot moves compatible siblings within the same container.
+
+Choose **Enhance** and use the Configuration Center to describe a change for the selected element or the whole page. Chrome runs suggestions on-device when available. The manual controls can add a heading index, emphasize headings, or add a note without a model. Keep or revert the preview before using **Finish** and **Save and use**. The layout is stored in this Chrome profile for that Reddit community, and the Configuration Center can switch back to the original.
+
 ## Development and testing
 
 ```bash
@@ -87,8 +93,7 @@ pnpm run package         # production build + extension/altview-v<version>.zip f
 
 Build modes:
 
-- `pnpm run build` and `pnpm run package` produce the shipped build. Its manifest matches only
-  Google Search domains.
+- `pnpm run build` and `pnpm run package` produce the shipped build. It injects on Google Search by default and asks for permission before enabling the Reddit editor.
 - `ALTVIEW_TEST_BUILD=1` (set by `test:e2e`) also matches `127.0.0.1` and `localhost` and lets
   the Google adapter run on the local fixture pages. `pnpm run package` refuses to zip a test
   build.

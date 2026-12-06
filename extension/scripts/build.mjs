@@ -26,6 +26,11 @@ async function writeManifest() {
     for (const script of manifest.content_scripts) {
       script.matches = [...script.matches, ...TEST_HOST_PATTERNS];
     }
+    manifest.content_scripts.push({
+      matches: ["http://127.0.0.1/tests/fixtures/reddit-community-feed.html"],
+      js: ["authoring.js"],
+      run_at: "document_idle",
+    });
   }
   await writeFile(path.join(dist, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
 }
@@ -41,6 +46,7 @@ async function buildAll() {
       content: path.join(root, "src/content/index.ts"),
       background: path.join(root, "src/background/service-worker.ts"),
       options: path.join(root, "src/settings/options.ts"),
+      authoring: path.join(root, "src/content/layout-authoring.ts"),
     },
     outdir: dist,
     bundle: true,
@@ -82,6 +88,8 @@ async function buildAll() {
     "background.js.map",
     "options.js",
     "options.js.map",
+    "authoring.js",
+    "authoring.js.map",
   ]) {
     await cp(path.join(dist, file), path.join(root, file));
   }

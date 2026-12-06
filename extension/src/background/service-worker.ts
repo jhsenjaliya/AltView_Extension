@@ -1,5 +1,8 @@
+import { installLayoutAuthoring } from "./layout-authoring";
 import { adapterSafetyKey } from "../shared/constants";
 import { getUserPreferences, STORAGE_KEYS } from "../shared/storage";
+
+installLayoutAuthoring();
 
 const ENABLED_BADGE_COLOR = "#2f855a";
 const DISABLED_BADGE_COLOR = "#6b7280";

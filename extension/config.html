@@ -264,6 +264,10 @@
       .site-picker { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 8px; margin: 12px 0; }
       .site-picker > label { font-size: 12px; color: var(--muted); }
       .site-picker .control { padding: 8px; font-size: 13px; }
+      .authoring-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+      .authoring-actions[hidden], .authoring-enhance[hidden] { display: none; }
+      .authoring-enhance { display: grid; gap: 7px; margin-top: 8px; }
+      .authoring-enhance textarea { min-height: 64px; }
       .site-picker .ghost-btn, .site-add .ghost-btn { padding: 8px 10px; white-space: nowrap; }
       .beta-badge {
         display: inline-block;
@@ -646,6 +650,39 @@
         <p class="hint" id="adapterSafetyStatus" role="status" hidden></p>
 
         <section class="form">
+          <section class="section" aria-labelledby="createAltViewHeading">
+            <h2 class="section-title" id="createAltViewHeading">Create a layout</h2>
+            <div class="authoring-actions">
+              <button class="ghost-btn" id="createAltView" type="button">Create AltView</button>
+            </div>
+            <p class="hint" id="createAltViewStatus" role="status">Edit elements directly on a Reddit community feed.</p>
+            <div class="authoring-actions" id="createAltViewManage" hidden>
+              <button class="ghost-btn" id="createAltViewEnhanceMode" type="button" hidden>Enhance</button>
+              <button class="ghost-btn" id="createAltViewOriginal" type="button" hidden>Use original Reddit</button>
+            </div>
+            <div class="authoring-enhance" id="createAltViewEnhance" hidden>
+              <label class="label" for="createAltViewScope">Apply to</label>
+              <select class="control" id="createAltViewScope">
+                <option value="selection" disabled>Pick an element on the page</option>
+                <option value="page" selected>Whole page</option>
+              </select>
+              <label class="label" for="createAltViewPrompt">What would you like to add or improve?</label>
+              <textarea id="createAltViewPrompt" maxlength="1000" rows="3" placeholder="Add a jump list of the post headings."></textarea>
+              <p class="hint" id="createAltViewAIStatus"></p>
+              <div class="authoring-actions">
+                <button class="ghost-btn" id="createAltViewSuggest" type="button" disabled>Preview with on-device AI</button>
+              </div>
+              <div class="authoring-actions" id="createAltViewReview" hidden>
+                <button class="ghost-btn" id="createAltViewKeep" type="button">Keep change</button>
+                <button class="ghost-btn" id="createAltViewRevert" type="button">Revert preview</button>
+              </div>
+              <div class="authoring-actions" aria-label="Manual enhancements">
+                <button class="ghost-btn" id="createAltViewIndex" type="button">Add heading index</button>
+                <button class="ghost-btn" id="createAltViewEmphasis" type="button">Emphasize headings</button>
+                <button class="ghost-btn" id="createAltViewNote" type="button">Add text as note</button>
+              </div>
+            </div>
+          </section>
           <section class="section site-preferences" aria-labelledby="sitePreferencesHeading">
             <h2 class="section-title" id="sitePreferencesHeading">Site preferences</h2>
             <div class="site-picker">
