@@ -1,4 +1,5 @@
 import { adapterSafetyKey, DEFAULT_PREFERENCES } from "../shared/constants";
+import { LayoutLibrary } from "./layout-library";
 import { initializeLayoutAuthoring } from "./layout-authoring";
 import { SitePreferencesController } from "./site-preferences";
 import { SAFETY_REASON_TEXT, type SafetyReason } from "../content/adapters/google-search-safety";
@@ -204,7 +205,12 @@ function latestHttpTab(tabs: chrome.tabs.Tab[]): chrome.tabs.Tab | undefined {
     .sort((a, b) => (b.lastAccessed ?? 0) - (a.lastAccessed ?? 0))[0];
 }
 
+let activeLayoutTab: { id: number; url: string } | null = null;
+let layoutLibrary: LayoutLibrary | undefined;
+let activeTabGeneration = 0;
+
 async function loadActiveTabContext(): Promise<void> {
+  const generation = ++activeTabGeneration;
   if (typeof chrome === "undefined" || !chrome.tabs?.query) {
     return;
   }
@@ -226,6 +232,8 @@ async function loadActiveTabContext(): Promise<void> {
     const timeout = new Promise<undefined>((resolve) => setTimeout(resolve, 400));
     const activeTab = await Promise.race([queryTab(), timeout]);
 
+    if (generation !== activeTabGeneration) return;
+    activeLayoutTab = typeof activeTab?.id === "number" && activeTab.url ? { id: activeTab.id, url: activeTab.url } : null;
     activeTabContext.tabId = typeof activeTab?.id === "number" ? activeTab.id : null;
 
     const url = activeTab?.url;
@@ -245,6 +253,8 @@ async function loadActiveTabContext(): Promise<void> {
       activeTabContext.hostname = "";
     }
   } catch {
+    if (generation !== activeTabGeneration) return;
+    activeLayoutTab = null;
     activeTabContext.tabId = null;
     activeTabContext.hostname = "";
   }
@@ -687,9 +697,14 @@ function bootstrap(): void {
     (visible) => {
       if (visible) renderSizePreview();
     },
+    () => layoutLibrary?.render(),
   );
 
-  initializeLayoutAuthoring();
+  if (document.getElementById("savedLayoutList")) {
+    layoutLibrary = new LayoutLibrary(sitePreferences, () => activeLayoutTab);
+    void layoutLibrary.refresh();
+  }
+  initializeLayoutAuthoring(() => activeLayoutTab);
   attachPanelCornerDragHandle();
   attachWhitespaceCornerDragHandle();
 
@@ -720,15 +735,16 @@ function bootstrap(): void {
     chrome.tabs.onActivated?.addListener(() => {
       void loadActiveTabContext().then(() => {
         void renderAdapterSafetyStatus();
-        sitePreferences.selectActiveDomain(activeTabContext.hostname, true);
+        sitePreferences.selectActiveDomain(activeTabContext.hostname);
+        void layoutLibrary?.refresh();
       });
     });
     chrome.tabs.onUpdated?.addListener((tabId, changeInfo) => {
       if (tabId === activeTabContext.tabId && (changeInfo.url || changeInfo.status === "complete")) {
-        const force = Boolean(changeInfo.url);
         void loadActiveTabContext().then(() => {
           void renderAdapterSafetyStatus();
-          sitePreferences.selectActiveDomain(activeTabContext.hostname, force);
+          sitePreferences.selectActiveDomain(activeTabContext.hostname);
+          void layoutLibrary?.refresh();
         });
       }
     });
@@ -741,6 +757,7 @@ function bootstrap(): void {
   void loadActiveTabContext().then(() => {
     void renderAdapterSafetyStatus();
     sitePreferences.selectActiveDomain(activeTabContext.hostname);
+    void layoutLibrary?.refresh();
   });
 }
 

@@ -90,10 +90,10 @@ test("creates a Reddit layout from Configuration Center and replays both edit mo
     await expect(editor.getByRole("region", { name: "Create AltView" })).toBeHidden();
   }
 
-  await config.getByRole("button", { name: "Use original page" }).click();
+  await config.getByRole("button", { name: "Original website" }).click();
   await expect(articles.first()).toHaveAttribute("id", "split");
   await expect(index).toHaveCount(0);
-  await config.getByRole("button", { name: "Use saved layout" }).click();
+  await config.getByRole("button", { name: "AltView", exact: true }).click();
   await expect(articles.first()).toHaveAttribute("id", "switches");
   await expect(index).toHaveCount(1);
 });
@@ -426,7 +426,7 @@ test("widens a clipped Recent Posts rail into the right gutter without shifting 
   expect((await bounds(feed)).width).toBe(originalFeed.width + 48);
 
   // Reopening a saved layout allows reset of one block without losing the other.
-  await config.getByRole("button", { name: "Create AltView", exact: true }).click();
+  await config.getByRole("button", { name: "Edit on page", exact: true }).click();
   await page.getByRole("heading", { name: "Recent Posts" }).click();
   await expect(reset).toBeVisible();
   await expect(position).toBeVisible();
@@ -568,6 +568,7 @@ for (const url of [
     await configureForUrl(config, extensionId, url);
     await config.getByRole("button", { name: "Create AltView", exact: true }).click();
     const editor = page.locator("#altview-layout-editor");
+    await expect(editor.getByRole("button", { name: "Exit Create AltView" })).toBeVisible();
     const articles = page.locator("main > article");
     await articles.nth(1).click({ position: { x: 6, y: 6 } });
     await editor.getByRole("button", { name: "Move earlier" }).click();

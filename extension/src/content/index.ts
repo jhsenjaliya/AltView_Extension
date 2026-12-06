@@ -1,3 +1,6 @@
+import { isLayoutEditorActive, watchLayoutEditor } from "./layout-editor-state";
+import { authoringUrl } from "../shared/layout-authoring";
+import { loadSavedPage, PAGE_VIEW_SUFFIX, readPageView, type PageView } from "../shared/saved-layouts";
 import { detectWhitespaceCandidates, panelRectIsClear } from "./detector";
 import { getContentMap, invalidateContentMap } from "./content-map";
 import { extractPageContext } from "./context-extractor";
@@ -352,10 +355,21 @@ function rankCandidatesForSide(
   });
 }
 
-type StartupState = [UserPreferences, PagePanelOverride | null];
+type PageSelection = { key: string; view: PageView | null } | null;
+type StartupState = [UserPreferences, PagePanelOverride | null, PageSelection];
+
+async function loadPageSelection(href: string): Promise<PageSelection> {
+  if (!authoringUrl(href) || !globalThis.crypto?.subtle || !globalThis.chrome?.storage?.local) return null;
+  try {
+    const { pageKey, view, layout } = await loadSavedPage(href);
+    return { key: pageKey, view: view?.choice === "custom" && !layout && !view.paused ? null : view };
+  } catch {
+    return null;
+  }
+}
 
 function loadStartupState(href: string): Promise<StartupState> {
-  return Promise.all([getUserPreferences(), getPagePanelOverride(href)]);
+  return Promise.all([getUserPreferences(), getPagePanelOverride(href), loadPageSelection(href)]);
 }
 
 /**
@@ -409,6 +423,9 @@ export class ContentRuntime {
   private lastRenderedPlacements: PanelPlacement[] = [];
   private pagePanelOverride: PagePanelOverride | null = null;
   private pageStyle: PageStyleProfile | null = null;
+  private layoutSelection: PageSelection = null;
+  private layoutRoutePending = false;
+  private layoutRouteGeneration = 0;
   private lastUrl = typeof window !== "undefined" ? window.location.href : "";
 
   get stablePrimaryPlacement(): PanelPlacement | null {
@@ -444,16 +461,33 @@ export class ContentRuntime {
       return;
     }
 
-    const [prefs, override] = await (startup ?? loadStartupState(window.location.href));
+    const [prefs, override, selection] = await (startup ?? loadStartupState(window.location.href));
     if (this.destroyed) {
       return;
     }
     this.prefs = prefs;
     this.pagePanelOverride = override;
+    this.layoutSelection = selection;
     this.started = true;
+    watchLayoutEditor(() => {
+      if (isLayoutEditorActive()) {
+        this.hideForDisabledPage();
+      } else {
+        this.requestRunCycle(true);
+      }
+    });
 
     if (typeof chrome !== "undefined" && chrome.storage?.onChanged) {
       this.storageListener = (changes, areaName) => {
+        const key = this.layoutSelection?.key;
+        if (areaName === "local" && key && changes[key + PAGE_VIEW_SUFFIX] && !this.layoutRoutePending &&
+            window.location.href === this.lastUrl) {
+          this.layoutRouteGeneration++;
+          this.layoutSelection = { key, view: readPageView(changes[key + PAGE_VIEW_SUFFIX].newValue) };
+          if (this.suppressesBundledLayout()) this.adapterRegistry.restoreActive();
+          this.requestRunCycle(true);
+          return;
+        }
         const change = changes[STORAGE_KEYS.USER_PREFERENCES];
         if (areaName !== "sync" || !change || isOwnPresetWrite(change, this.prefs)) {
           return;
@@ -523,8 +557,13 @@ export class ContentRuntime {
     this.runCycleNow();
   }
 
+  private suppressesBundledLayout(): boolean {
+    const view = this.layoutSelection?.view;
+    return isLayoutEditorActive() || Boolean(view && (view.paused || view.choice === "custom"));
+  }
+
   private hasActiveOrMatchingAdapter(): boolean {
-    if (!this.prefs || !this.prefs.enabled) {
+    if (!this.prefs || !this.prefs.enabled || this.suppressesBundledLayout()) {
       return false;
     }
     try {
@@ -547,7 +586,8 @@ export class ContentRuntime {
   }
 
   private shouldDisable(): boolean {
-    if (!this.prefs?.enabled) {
+    if (!this.prefs?.enabled || this.layoutRoutePending || isLayoutEditorActive() ||
+        this.layoutSelection?.view?.paused) {
       return true;
     }
     return (
@@ -588,12 +628,15 @@ export class ContentRuntime {
   private async refreshPreferences(stored?: { value: unknown }): Promise<void> {
     // Overlapping refreshes must not apply older preferences last, nor revive a destroyed runtime.
     const generation = ++this.preferencesGeneration;
+    const selectionGeneration = this.layoutRouteGeneration;
+    const href = window.location.href;
     let prefs: UserPreferences;
     let override = this.pagePanelOverride;
+    let selection: PageSelection | undefined;
     if (stored) {
       prefs = preferencesFromStoredValue(stored.value);
     } else {
-      [prefs, override] = await loadStartupState(window.location.href);
+      [prefs, override, selection] = await loadStartupState(href);
     }
     if (generation !== this.preferencesGeneration || this.destroyed) {
       return;
@@ -601,11 +644,15 @@ export class ContentRuntime {
     this.prefs = prefs;
     this.pagePanelOverride = override;
     this.contentRequestKey = "";
+    this.updateLayoutRoute();
+    if (selection !== undefined && selectionGeneration === this.layoutRouteGeneration && href === this.lastUrl) {
+      this.layoutSelection = selection;
+    }
 
     const activeAdapter = this.adapterRegistry.getActiveAdapter();
     if (
       activeAdapter &&
-      (!this.prefs.enabled ||
+      (!this.prefs.enabled || this.suppressesBundledLayout() ||
         !this.adapterRegistry.isAdapterEnabled(
           activeAdapter,
           this.prefs,
@@ -722,6 +769,30 @@ export class ContentRuntime {
     }
 
     return [resizedPrimary, ...placements.slice(1)];
+  }
+
+  private updateLayoutRoute(): void {
+    const href = window.location.href;
+    if (href === this.lastUrl) return;
+    this.lastUrl = href;
+    this.failureLogged = false;
+    this.reportedAdapterSafety = "";
+    this.adapterRegistry.restoreActive();
+    this.dismissedPlacementIds.clear();
+    this.stablePlacements = [];
+    this.contentCard = null;
+    this.contentRequestKey = "";
+    this.reloadPagePanelOverride();
+    if (!globalThis.crypto?.subtle || !globalThis.chrome?.storage?.local) return;
+    const generation = ++this.layoutRouteGeneration;
+    this.layoutSelection = null;
+    this.layoutRoutePending = true;
+    void loadPageSelection(href).then((selection) => {
+      if (this.destroyed || generation !== this.layoutRouteGeneration) return;
+      this.layoutSelection = selection;
+      this.layoutRoutePending = false;
+      this.requestRunCycle(true);
+    });
   }
 
   /** Loads the saved panel size for the current URL after a same-document navigation. */
@@ -983,6 +1054,7 @@ export class ContentRuntime {
       return;
     }
 
+    this.updateLayoutRoute();
     if (this.shouldDisable()) {
       this.hideForDisabledPage();
       return;
@@ -1113,6 +1185,7 @@ export class ContentRuntime {
       return;
     }
 
+    this.updateLayoutRoute();
     if (this.shouldDisable()) {
       this.hideForDisabledPage();
       return;
@@ -1128,19 +1201,6 @@ export class ContentRuntime {
     this.cycleQueued = false;
 
     try {
-      if (typeof window !== "undefined" && window.location.href !== this.lastUrl) {
-        this.lastUrl = window.location.href;
-        this.failureLogged = false;
-        // The background clears a tab's badge when it loads; report a surviving latch again.
-        this.reportedAdapterSafety = "";
-        this.adapterRegistry.restoreActive();
-        this.dismissedPlacementIds.clear();
-        this.stablePlacements = [];
-        this.contentCard = null;
-        this.contentRequestKey = "";
-        this.reloadPagePanelOverride();
-      }
-
       if (isUnsupportedPageSurface(document)) {
         this.stablePlacements = [];
         this.renderHidden("NO_SPACE");
@@ -1152,7 +1212,7 @@ export class ContentRuntime {
         new URL(window.location.href),
       );
       if (matchingAdapter) {
-        const isEnabled = this.adapterRegistry.isAdapterEnabled(
+        const isEnabled = !this.suppressesBundledLayout() && this.adapterRegistry.isAdapterEnabled(
           matchingAdapter,
           this.prefs,
           window.location.hostname,
@@ -1341,6 +1401,7 @@ export class ContentRuntime {
 
   destroy(): void {
     this.destroyed = true;
+    watchLayoutEditor(undefined);
     this.clearWarmupTimers();
     if (this.cycleTimer !== null) {
       window.clearTimeout(this.cycleTimer);

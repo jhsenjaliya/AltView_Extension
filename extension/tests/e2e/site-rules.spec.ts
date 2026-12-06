@@ -255,13 +255,13 @@ test("auto-selects google.com when active and toggles Google live without reload
   await expect(page.locator("#ai-overview-block[data-myspace-ai-pinned]")).toBeVisible();
 });
 
-test("leaves selector empty on an unlisted site and hides add-site and beta content controls by default", async ({ page, context, extensionId }) => {
+test("selects the current unlisted site and hides add-site and beta content controls by default", async ({ page, context, extensionId }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(`${FIXTURE_ROOT}/right-rail.html`);
 
   const settings = await context.newPage();
   await settings.goto(`chrome-extension://${extensionId}/config.html`);
-  await expect(settings.locator("#siteDomain")).toHaveValue("");
+  await expect(settings.locator("#siteDomain")).toHaveValue("127.0.0.1");
   await expect(settings.locator("#addSiteButton")).toBeHidden();
   await expect(settings.locator("#addSiteField")).toBeHidden();
   await expect(settings.locator("#siteContentBoxesRow")).toBeHidden();

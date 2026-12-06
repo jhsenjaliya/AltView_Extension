@@ -63,7 +63,7 @@ describe("Google layout configuration", () => {
     expect(lastStatus).toContain("AI Overview on left");
   });
 
-  it("leaves the site selector empty for unlisted sites, hides beta Show my content by default, and reveals Placement Engine only when Show my content is on", () => {
+  it("selects the active unlisted website, hides beta Show my content by default, and reveals Placement Engine only when Show my content is on", () => {
     const html = readFileSync(resolve(process.cwd(), "config.html"), "utf8");
     document.body.innerHTML = new DOMParser().parseFromString(html, "text/html").body.innerHTML;
     const visibilitySpy = vi.fn();
@@ -71,8 +71,8 @@ describe("Google layout configuration", () => {
     controller.load(DEFAULT_PREFERENCES, "unlisted.example.com");
 
     const selector = document.getElementById("siteDomain") as HTMLSelectElement;
-    expect(selector.value).toBe("");
-    expect(Array.from(selector.options).map((o) => o.value)).not.toContain("unlisted.example.com");
+    expect(selector.value).toBe("unlisted.example.com");
+    expect(selector.selectedOptions[0].textContent).toBe("Current page · unlisted.example.com");
     expect((document.getElementById("addSiteButton") as HTMLButtonElement).hidden).toBe(true);
     expect(document.getElementById("siteContentBoxesRow")!.hidden).toBe(true);
     expect(document.getElementById("siteContentBoxesRow")!.dataset.featureStage).toBe("beta");
@@ -81,7 +81,7 @@ describe("Google layout configuration", () => {
     expect(document.getElementById("myContentSourcesSection")!.hidden).toBe(true);
     expect(document.getElementById("myContentSourcesSection")!.dataset.featureStage).toBe("beta");
     expect((document.getElementById("siteAlternateViewEnabled") as HTMLInputElement).disabled).toBe(true);
-    expect((document.getElementById("siteContentBoxesEnabled") as HTMLInputElement).disabled).toBe(true);
+    expect((document.getElementById("siteContentBoxesEnabled") as HTMLInputElement).disabled).toBe(false);
     expect((document.getElementById("siteContentBoxesEnabled") as HTMLInputElement).checked).toBe(false);
     expect(document.getElementById("placementEngineSection")!.hidden).toBe(true);
 

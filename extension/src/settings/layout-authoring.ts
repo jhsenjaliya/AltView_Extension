@@ -15,7 +15,7 @@ function element<T extends HTMLElement>(id: string): T {
   return document.getElementById(id) as T;
 }
 
-export function initializeLayoutAuthoring(): void {
+export function initializeLayoutAuthoring(activeTab?: () => { id: number; url: string } | null): void {
   const start = element<HTMLButtonElement>("createAltView");
   if (!start || !chrome.tabs?.query) return;
   const status = element<HTMLElement>("createAltViewStatus");
@@ -25,7 +25,6 @@ export function initializeLayoutAuthoring(): void {
   const suggest = element<HTMLButtonElement>("createAltViewSuggest");
   const manage = element<HTMLElement>("createAltViewManage");
   const keep = element<HTMLElement>("createAltViewReview");
-  const original = element<HTMLButtonElement>("createAltViewOriginal");
   const mode = element<HTMLButtonElement>("createAltViewEnhanceMode");
   const back = element<HTMLButtonElement>("createAltViewBackToPage");
   let tabId: number | null = null;
@@ -35,6 +34,7 @@ export function initializeLayoutAuthoring(): void {
   let request: AbortController | null = null;
   let refreshing = false;
   let starting = false;
+  const notify = () => start.dispatchEvent(new Event("altview-editor-status", { bubbles: true }));
   let modelReady = false;
 
   const show = (text: string) => { status.textContent = text; };
@@ -49,10 +49,8 @@ export function initializeLayoutAuthoring(): void {
   }
 
   function reflect(): void {
-    manage.hidden = !state?.saved && !state?.active;
+    manage.hidden = !state?.active;
     mode.hidden = back.hidden = !state?.active;
-    original.hidden = !state?.saved || !!state.active;
-    original.textContent = state?.original ? "Use saved layout" : "Use original page";
     enhance.hidden = !state?.active || state.mode !== "enhance";
     const selected = selection.options[0];
     selected.disabled = !state?.selection;
@@ -63,13 +61,19 @@ export function initializeLayoutAuthoring(): void {
     suggest.disabled = !modelReady || !!request || !prompt.value.trim() || !!pickedPreview;
     start.disabled = starting || !!state?.active;
     start.textContent = state?.active ? "Creation mode is on" : "Create AltView";
+    const editing = String(starting || !!state?.active);
+    if (start.dataset.editing !== editing) {
+      start.dataset.editing = editing;
+      notify();
+    }
   }
 
   async function refresh(): Promise<void> {
     if (refreshing || starting || document.hidden) return;
     refreshing = true;
     try {
-      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      const selected = activeTab?.();
+      const tab = selected ? await chrome.tabs.get(selected.id) : (await chrome.tabs.query({ active: true, currentWindow: true }))[0];
       const id = tab?.id ?? null;
       if (id !== tabId || tabUrl !== tab?.url) {
         request?.abort();
@@ -115,7 +119,8 @@ export function initializeLayoutAuthoring(): void {
     starting = true;
     reflect();
     try {
-      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      const selected = activeTab?.();
+      const tab = selected ? await chrome.tabs.get(selected.id) : (await chrome.tabs.query({ active: true, currentWindow: true }))[0];
       if (typeof tab?.id !== "number" || !tab.url || !authoringUrl(tab.url)) {
         show("Open a website and check AltView’s site access in Chrome.");
         return;
@@ -144,7 +149,8 @@ export function initializeLayoutAuthoring(): void {
   });
 
   back.addEventListener("click", async () => {
-    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    const selected = activeTab?.();
+    const tab = selected ? await chrome.tabs.get(selected.id) : (await chrome.tabs.query({ active: true, currentWindow: true }))[0];
     if (tab?.id === tabId) await closeConfiguration(tab.windowId);
   });
 
@@ -153,12 +159,6 @@ export function initializeLayoutAuthoring(): void {
     if (result?.state) state = result.state;
     reflect();
     if (!enhance.hidden) prompt.focus();
-  });
-
-  original.addEventListener("click", async () => {
-    const result = await send("set-original", { original: !state?.original });
-    show(result?.ok ? "View updated." : "The view could not be changed.");
-    await refresh();
   });
 
   async function preview(edit: Enhancement, origin: EditorStatus, target: number | null, scope: string): Promise<void> {

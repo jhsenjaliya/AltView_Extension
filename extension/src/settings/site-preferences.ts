@@ -20,6 +20,7 @@ export class SitePreferencesController {
   private catalog: SiteViewConfiguration[] = BUNDLED_SITE_VIEW_CATALOG;
   private selected = "";
   private knownSites = new Set<string>(["google.com"]);
+  private layoutDomains = new Set<string>();
   private selectionTouched = false;
   private loaded = false;
   private lastActiveHostname = "";
@@ -29,11 +30,12 @@ export class SitePreferencesController {
   constructor(
     private readonly status: (message: string) => void,
     private readonly onContentBoxesVisibilityChange?: (visible: boolean) => void,
+    private readonly onSiteRendered?: () => void,
   ) {
     this.selector.addEventListener("change", () => {
       if (!this.validate()) { this.selector.value = this.selected; return; }
       this.selected = this.selector.value;
-      this.selectionTouched = true;
+      this.selectionTouched = this.selected !== this.currentDomain;
       this.render();
     });
     element<HTMLInputElement>("siteAlternateViewEnabled").addEventListener("change", (event) => {
@@ -51,7 +53,6 @@ export class SitePreferencesController {
 
     const sideContainer = element<HTMLElement>("googleSearchAiOverviewSide");
     const updateAiSide = async (nextSide: UserPreferences["googleSearchAiOverviewSide"]) => {
-      this.selectionTouched = true;
       this.aiOverviewSide = nextSide;
       this.prefs = { ...this.prefs, googleSearchAiOverviewSide: this.aiOverviewSide };
       this.render(false);
@@ -72,7 +73,6 @@ export class SitePreferencesController {
     element<HTMLDivElement>("googleSearchLayout").addEventListener("change", async (event) => {
       const id = (event.target as HTMLElement | null)?.id;
       if (!["googleSearchExtraSections", "googleSearchHideAiSourceCards", "googleSearchResultDensity", "googleSearchMaximizeContentSpace"].includes(id || "")) return;
-      this.selectionTouched = true;
       const sections = element<HTMLSelectElement>("googleSearchExtraSections").value;
       const updates: ReturnType<SitePreferencesController["getGoogleLayoutPreferences"]> = {
         googleSearchExtraSections: sections === "edge" || sections === "results" ? sections : "side",
@@ -130,15 +130,28 @@ export class SitePreferencesController {
   private resolveListedDomain(hostname: string): string {
     const domain = normalizeSiteDomain(hostname);
     if (!domain) return "";
-    if (this.knownSites.has(domain)) return domain;
-    const match = Array.from(this.knownSites)
+    if (this.knownSites.has(domain) || this.layoutDomains.has(domain)) return domain;
+    const match = Array.from(new Set([...this.knownSites, ...this.layoutDomains]))
       .filter((known) => matchesDomain(domain, known))
       .sort((a, b) => b.length - a.length)[0];
     if (match) return match;
     if (/(^|\.)google\.[a-z.]+$/.test(domain) && this.knownSites.has("google.com")) {
       return "google.com";
     }
-    return "";
+    return domain;
+  }
+
+  get currentDomain(): string { return this.resolveListedDomain(this.lastActiveHostname); }
+  get selectedDomain(): string { return this.selected; }
+  get enabled(): boolean { return this.prefs.enabled; }
+  get supportsBuiltIn(): boolean {
+    return Boolean(this.selected && supportsAlternateSiteView(getSiteViewConfiguration(this.selected, this.catalog)));
+  }
+
+  setLayoutDomains(domains: Set<string>): void {
+    this.layoutDomains = domains;
+    if (!this.selectionTouched) this.selected = this.currentDomain;
+    this.render(false);
   }
 
   load(prefs: UserPreferences, activeHostname: string): void {
@@ -175,10 +188,9 @@ export class SitePreferencesController {
     this.render(!editingInvalid);
   }
 
-  selectActiveDomain(hostname: string, force = false): void {
+  selectActiveDomain(hostname: string): void {
     this.lastActiveHostname = hostname;
-    const matched = this.resolveListedDomain(hostname);
-    if (!this.selectionTouched || force) this.selected = matched;
+    if (!this.selectionTouched) this.selected = this.currentDomain;
     if (this.loaded) this.render();
   }
 
@@ -214,7 +226,6 @@ export class SitePreferencesController {
 
   private update(settings: DomainSettings): void {
     if (!this.selected) return;
-    this.selectionTouched = true;
     this.draft[this.selected] = { ...this.draft[this.selected], ...settings };
   }
 
@@ -265,13 +276,20 @@ export class SitePreferencesController {
     const selectedBefore = this.selector.value;
     const emptyOption = document.createElement("option");
     emptyOption.value = "";
-    emptyOption.textContent = "";
-    this.selector.replaceChildren(
-      emptyOption,
-      ...Array.from(this.knownSites).sort().map((domain) => {
-        const option = document.createElement("option"); option.value = domain; option.textContent = domain; return option;
-      }),
-    );
+    emptyOption.textContent = "Select a website";
+    const current = this.currentDomain;
+    const domains = new Set([...this.knownSites, ...this.layoutDomains]);
+    if (current) domains.add(current);
+    if (this.selected) domains.add(this.selected);
+    const makeOption = (domain: string) => {
+      const option = document.createElement("option");
+      option.value = domain;
+      option.textContent = (domain === current ? "Current page · " : "") + domain +
+        (this.layoutDomains.has(domain) ? " · Yours" : "");
+      return option;
+    };
+    this.selector.replaceChildren(current ? makeOption(current) : emptyOption,
+      ...Array.from(domains).filter((domain) => domain !== current).sort().map(makeOption));
     this.selector.value = this.selected;
     this.selector.disabled = false;
     const addSiteBtn = document.getElementById("addSiteButton") as HTMLButtonElement | null;
@@ -282,6 +300,8 @@ export class SitePreferencesController {
 
     if (!this.selected) {
       alternate.disabled = true;
+      const name = document.getElementById("builtInLayoutName");
+      if (name) name.textContent = "Alternate site view";
       alternate.checked = false;
       this.boxes.disabled = true;
       this.boxes.checked = false;
@@ -295,12 +315,16 @@ export class SitePreferencesController {
       this.patterns.setCustomValidity("");
       if (placementSection) placementSection.hidden = true;
       this.onContentBoxesVisibilityChange?.(false);
+      this.onSiteRendered?.();
       return;
     }
 
     const configuration = getSiteViewConfiguration(this.selected, this.catalog);
     const preferences = getDomainPreferences(this.selected, { ...this.prefs, domainSettings: this.draft }, configuration.alternateView.adapterIds);
     const supported = supportsAlternateSiteView(configuration);
+    const google = configuration.alternateView.adapterIds.includes("google-search-ai-overview");
+    const name = document.getElementById("builtInLayoutName");
+    if (name) name.textContent = supported ? google ? "Search split view" : "Verse study" : "Alternate site view";
     this.boxes.disabled = false;
     element<HTMLDivElement>("siteViewDescription").textContent = supported
       ? configuration.alternateView.description
@@ -311,7 +335,7 @@ export class SitePreferencesController {
     element<HTMLDivElement>("contentBoxDescription").textContent = configuration.contentBoxes.description;
     alternate.disabled = !supported;
     alternate.checked = supported && preferences.alternateViewEnabled;
-    element<HTMLDivElement>("googleSearchLayout").hidden = !supported;
+    element<HTMLDivElement>("googleSearchLayout").hidden = !supported || !google;
 
     const sideContainer = element<HTMLElement>("googleSearchAiOverviewSide");
     sideContainer.dataset.value = this.aiOverviewSide;
@@ -347,5 +371,6 @@ export class SitePreferencesController {
     this.patterns.setCustomValidity(this.patternError() ?? "");
     if (placementSection) placementSection.hidden = !showContentControls;
     this.onContentBoxesVisibilityChange?.(showContentControls);
+    this.onSiteRendered?.();
   }
 }

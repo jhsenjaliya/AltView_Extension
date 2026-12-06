@@ -1,0 +1,19 @@
+import { readLayout, type SavedLayout } from "./layout-authoring";
+import { layoutSiteUrl } from "./saved-layouts";
+
+export const CONTRIBUTION_REPOSITORY = "jhsenjaliya/AltView_Extension";
+
+export function createLayoutContribution(address: string, name: string, saved: SavedLayout) {
+  const url = layoutSiteUrl(address);
+  if (!url) return null;
+  const edits = saved.edits.filter((edit) => edit.kind !== "enhance" || edit.enhancement.kind !== "note");
+  const layout = readLayout({ ...saved, edits, name });
+  if (!layout?.edits.length) return null;
+  return { url: url.href, layout, omittedNotes: saved.edits.length - edits.length };
+}
+
+export function githubContributionUrl(path: string): string {
+  const url = new URL(`https://github.com/${CONTRIBUTION_REPOSITORY}/new/main`);
+  url.searchParams.set("filename", path);
+  return url.href;
+}

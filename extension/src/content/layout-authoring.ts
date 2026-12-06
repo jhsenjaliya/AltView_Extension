@@ -1,3 +1,5 @@
+import { setLayoutEditorActive } from "./layout-editor-state";
+import { PAGE_VIEW_SUFFIX, pageLayoutStorageKeys, resolveSavedPage } from "../shared/saved-layouts";
 import {
   MAX_GEOMETRY_DELTA,
   MAX_LAYOUT_EDITS,
@@ -280,6 +282,7 @@ class LayoutEditor {
     this.original = false;
     this.resetDraft();
     this.clearApplied();
+    setLayoutEditorActive(false);
     this.key = this.legacyKey = null;
     this.render();
     void this.loadScope();
@@ -287,10 +290,10 @@ class LayoutEditor {
   }
 
   private onStorage = (changes: { [key: string]: chrome.storage.StorageChange }, area: string): void => {
-    if ((area === "sync" && changes[STORAGE_KEYS.USER_PREFERENCES]) ||
-        (area === "local" && [this.key, this.legacyKey].some((key) => key && (changes[key] || changes[key + ":original"])))) {
-      void this.loadScope();
-    }
+    const keys = this.key ? pageLayoutStorageKeys(this.key, this.legacyKey) : [];
+    const changed = area === "local" && keys.some((key) => changes[key] && !key.endsWith(":site"));
+    if (changed && !this.active && this.key && changes[this.key + PAGE_VIEW_SUFFIX]) this.clearApplied();
+    if (changed || (area === "sync" && changes[STORAGE_KEYS.USER_PREFERENCES])) void this.loadScope();
   };
 
   private async loadScope(): Promise<void> {
@@ -309,8 +312,7 @@ class LayoutEditor {
     }
     const key = this.key;
     const legacy = this.legacyKey;
-    const keys = [key, key + ":original"];
-    if (legacy) keys.push(legacy, legacy + ":original");
+    const keys = pageLayoutStorageKeys(key, legacy);
     const [prefs, values] = await Promise.all([getUserPreferences(), chrome.storage.local.get(keys)]);
     if (generation !== this.scopeLoad || location.href !== href) return;
     this.enabled = prefs.enabled;
@@ -318,11 +320,13 @@ class LayoutEditor {
       this.active = false;
       this.resetDraft();
       this.clearApplied();
+      setLayoutEditorActive(false);
       this.render();
       return;
     }
-    this.saved = readLayout(values[key] ?? (legacy ? values[legacy] : undefined));
-    this.original = (values[key + ":original"] ?? (legacy && !values[key] ? values[legacy + ":original"] : false)) === true;
+    const page = resolveSavedPage(values, key, legacy);
+    this.saved = page.layout;
+    this.original = !page.customEnabled;
     if (!this.active) this.replaySaved(generation, 0);
     this.render();
   }
@@ -384,13 +388,6 @@ class LayoutEditor {
       }).catch(() => reply({ ok: false, reason: "Could not open creation mode." }));
       return true;
     }
-    if (data.command === "set-original" && typeof data.original === "boolean") {
-      this.cancel();
-      void chrome.runtime.sendMessage({
-        type: "ALTVIEW_AUTHORING_ORIGINAL", url: this.lastUrl, original: data.original,
-      }).then(reply).catch(() => reply({ ok: false }));
-      return true;
-    }
     if (!this.active) {
       reply({ ok: false, reason: "Open Create AltView first." });
       return false;
@@ -429,7 +426,9 @@ class LayoutEditor {
     this.active = true;
     this.baseSaved = this.saved;
     this.mode = "rearrange";
-    this.draft = this.saved && !this.original ? this.saved.edits.slice() : [];
+    this.draft = this.saved?.edits.slice() ?? [];
+    this.clearApplied();
+    setLayoutEditorActive(true);
     this.picking = true;
     this.message = "";
     this.element<HTMLInputElement>(".save input").value = this.saved?.name ?? "My layout";
@@ -456,6 +455,7 @@ class LayoutEditor {
     this.active = false;
     this.resetDraft();
     this.applyView();
+    setLayoutEditorActive(false);
     this.render();
   }
 

@@ -752,7 +752,7 @@ describe("ContentRuntime URL rules across same-document navigation", () => {
       domainSettings: { [window.location.hostname]: { contentBoxesEnabled: true, contentBoxUrlPatterns: ["/allowed$"] } },
     };
     window.history.pushState({}, "", "/allowed");
-    expect(obsStart).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(obsStart).toHaveBeenCalledTimes(1));
     expect(runtime.observers.isRunning).toBe(true);
 
     renderHidden.mockClear();
