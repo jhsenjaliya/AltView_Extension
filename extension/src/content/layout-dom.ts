@@ -196,25 +196,25 @@ function enhance(ledger: TransactionLedger, target: HTMLElement, enhancement: En
   return true;
 }
 
-export function applyEdit(ledger: TransactionLedger, edit: LayoutEdit): boolean {
+export function applyEdit(ledger: TransactionLedger, edit: LayoutEdit): HTMLElement | null {
   if (edit.kind === "geometry") {
     const target = resolveAnchor(edit.target);
-    return !!target && canAdjustGeometry(target) && applyGeometry(ledger, target, edit.delta);
+    return target && canAdjustGeometry(target) && applyGeometry(ledger, target, edit.delta) ? target : null;
   }
   if (edit.kind === "enhance") {
     const target = edit.target ? resolveAnchor(edit.target) : pageTarget();
-    return !!target && (target === document.body || isPageElement(target)) && enhance(ledger, target, edit.enhancement);
+    return target && (target === document.body || isPageElement(target)) && enhance(ledger, target, edit.enhancement) ? target : null;
   }
   const source = resolveAnchor(edit.source);
   const peer = resolveAnchor(edit.peer);
-  if (!source || !peer || !source.parentElement || !movablePeers(source).includes(peer)) return false;
+  if (!source || !peer || !source.parentElement || !movablePeers(source).includes(peer)) return null;
   const base = source.getBoundingClientRect();
   const reference = peer.getBoundingClientRect();
   const parent = source.parentElement;
   const next = edit.side === "before" ? peer : peer.nextSibling;
-  if (next === source) return true;
+  if (next === source) return source;
   // Guard use outside of a valid layout context before retaining a move.
-  if (!ledger.relocate(source, parent, next) || source.parentElement !== parent) return false;
+  if (!ledger.relocate(source, parent, next) || source.parentElement !== parent) return null;
   const rect = source.getBoundingClientRect();
   const peerRect = peer.getBoundingClientRect();
   const relation = source.compareDocumentPosition(peer);
@@ -225,5 +225,5 @@ export function applyEdit(ledger: TransactionLedger, edit: LayoutEdit): boolean 
     Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 2;
   return Boolean(correctlyOrdered) && rect.width > 0 && rect.height > 0 &&
     rect.left >= Math.min(-2, base.left - 2) && rect.right <= Math.max(window.innerWidth, base.right) + 2 &&
-    (overlaps(base, reference) || !overlaps(rect, peerRect));
+    (overlaps(base, reference) || !overlaps(rect, peerRect)) ? source : null;
 }

@@ -260,7 +260,12 @@ function indexBoxes(boxes: ContentBox[]): Map<number, number[]> {
 export function buildContentMap(
   doc: Document = document,
   nodeBudget = CONTENT_MAP_NODE_BUDGET,
-  options?: { exclude: Element; region: Rect; ignorePaint?: (node: Element, style: CSSStyleDeclaration) => boolean },
+  options?: {
+    exclude: Element;
+    region: Rect;
+    ignorePaint?: (node: Element, style: CSSStyleDeclaration) => boolean;
+    includeScrollableContents?: boolean;
+  },
 ): ContentMap {
   const view = doc.defaultView ?? window;
   const viewportWidth = view.innerWidth;
@@ -319,8 +324,9 @@ export function buildContentMap(
 
     const rect = toRect(element.getBoundingClientRect());
     const sized = rect.width > 0 && rect.height > 0;
+    const onSelectedPath = options?.includeScrollableContents && element.contains(options.exclude);
     // Off-screen subtrees are skipped; grid hit testing backstops positioned descendants.
-    if (sized && !rectsIntersect(rect, region)) {
+    if (sized && !rectsIntersect(rect, region) && !onSelectedPath) {
       continue;
     }
 
@@ -411,7 +417,11 @@ export function buildContentMap(
 
     let childClip = clip;
     if (sized && clipsOverflow(style)) {
-      childClip = childClip ? intersectRects(childClip, rect) : rect;
+      const scrollable = onSelectedPath && ["auto", "scroll"].includes(style.overflowY);
+      // Layout editing also needs to see siblings farther down the same scrollable pane.
+      const bottom = Math.max(rect.y + rect.height, region.y + region.height);
+      const bounds = scrollable ? { ...rect, height: bottom - rect.y } : rect;
+      childClip = childClip ? intersectRects(childClip, bounds) : bounds;
       if (childClip.width <= 0 || childClip.height <= 0) {
         continue;
       }

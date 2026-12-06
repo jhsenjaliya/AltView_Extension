@@ -1,8 +1,8 @@
-import { MAX_GEOMETRY_DELTA, type GeometryDelta } from "../shared/layout-authoring";
+import type { GeometryDelta } from "../shared/layout-authoring";
 import type { Rect } from "../shared/types";
 import { TransactionLedger } from "./adapters/transaction-ledger";
-import { buildContentMap, type ContentMap } from "./content-map";
-import { isLayoutSpacer, reclaimAdjacentSpace } from "./layout-spacing";
+import { buildContentMap } from "./content-map";
+import { isLayoutSpacer, reclaimAdjacentSpace, type LayoutEdge } from "./layout-spacing";
 
 const EDGE_TOLERANCE = 2;
 const MIN_WIDTH = 64;
@@ -14,6 +14,7 @@ export interface ElementGeometry {
   translateX: number;
   translateY: number;
   clip: Rect;
+  visible: Rect;
   documentWidth: number;
   horizontalOverflow: number;
   verticalOverflow: number;
@@ -50,6 +51,8 @@ export function inspectGeometry(node: HTMLElement): ElementGeometry | null {
   let right = doc.documentElement.clientWidth;
   let top = -view.scrollY;
   let bottom = Infinity;
+  let visibleTop = 0;
+  let visibleBottom = view.innerHeight;
   for (let ancestor: HTMLElement | null = node.parentElement; ancestor && ancestor !== doc.body && ancestor !== doc.documentElement;
     ancestor = ancestor.parentElement) {
     const parentStyle = view.getComputedStyle(ancestor);
@@ -62,19 +65,32 @@ export function inspectGeometry(node: HTMLElement): ElementGeometry | null {
       right = Math.min(right, bounds.left + ancestor.clientLeft + ancestor.clientWidth);
     }
     if (parentStyle.overflowY !== "visible" || paintClip) {
-      top = Math.max(top, bounds.top + ancestor.clientTop);
-      bottom = Math.min(bottom, bounds.top + ancestor.clientTop + ancestor.clientHeight);
+      const edge = bounds.top + ancestor.clientTop;
+      const end = edge + ancestor.clientHeight;
+      visibleTop = Math.max(visibleTop, edge);
+      visibleBottom = Math.min(visibleBottom, end);
+      if (["auto", "scroll"].includes(parentStyle.overflowY)) {
+        // A scrollable rail can grow its contents beyond the currently visible bottom.
+        top = Math.max(top, edge - ancestor.scrollTop);
+      } else {
+        top = Math.max(top, edge);
+        bottom = Math.min(bottom, end);
+      }
     }
   }
+  const x = Math.max(rect.x, left);
+  const y = Math.max(rect.y, visibleTop);
   return {
     node, rect, translateX: offset[0], translateY: offset[1], clip: { x: left, y: top, width: right - left, height: bottom - top },
+    visible: { x, y, width: Math.max(0, Math.min(right, rect.x + rect.width) - x),
+      height: Math.max(0, Math.min(visibleBottom, rect.y + rect.height) - y) },
     documentWidth: doc.documentElement.scrollWidth,
     horizontalOverflow: node.scrollWidth - node.clientWidth,
     verticalOverflow: node.scrollHeight - node.clientHeight,
   };
 }
 
-export function adjustedRect(base: ElementGeometry, delta: GeometryDelta): Rect {
+function adjustedRect(base: ElementGeometry, delta: GeometryDelta): Rect {
   return {
     x: base.rect.x + delta.x,
     y: base.rect.y + delta.y,
@@ -83,7 +99,7 @@ export function adjustedRect(base: ElementGeometry, delta: GeometryDelta): Rect 
   };
 }
 
-export function fitsGeometry(base: ElementGeometry, rect: Rect): boolean {
+function fitsGeometry(base: ElementGeometry, rect: Rect): boolean {
   const { clip, rect: before } = base;
   return rect.width >= MIN_WIDTH && rect.height >= MIN_HEIGHT &&
     rect.x >= Math.min(clip.x, before.x) - EDGE_TOLERANCE &&
@@ -92,109 +108,109 @@ export function fitsGeometry(base: ElementGeometry, rect: Rect): boolean {
     rect.y + rect.height <= Math.max(clip.y + clip.height, before.y + before.height) + EDGE_TOLERANCE;
 }
 
-export function measureOccupiedSpace(base: ElementGeometry, region: Rect): ContentMap {
-  return buildContentMap(base.node.ownerDocument, undefined, {
-    exclude: base.node, region, ignorePaint: isLayoutSpacer,
+// Measure only newly covered strips. A large feed or a tall sidebar can be
+// expensive to scan as a whole even when a narrow strip beside it is empty.
+function hasClearSpace(node: HTMLElement, before: Rect, after: Rect): boolean {
+  const right = after.x + after.width;
+  const bottom = after.y + after.height;
+  const overlapLeft = Math.max(before.x, after.x);
+  const overlapRight = Math.min(before.x + before.width, right);
+  const strips: Rect[] = overlapRight <= overlapLeft ? [after] : [
+    { ...after, width: overlapLeft - after.x },
+    { ...after, x: overlapRight, width: right - overlapRight },
+    { x: overlapLeft, y: after.y, width: overlapRight - overlapLeft, height: Math.min(bottom, before.y) - after.y },
+    { x: overlapLeft, y: Math.max(after.y, before.y + before.height),
+      width: overlapRight - overlapLeft, height: bottom - Math.max(after.y, before.y + before.height) },
+  ];
+  return strips.every((region) => {
+    if (region.width <= EDGE_TOLERANCE || region.height <= EDGE_TOLERANCE) return true;
+    const map = buildContentMap(node.ownerDocument, undefined, {
+      exclude: node, region, ignorePaint: isLayoutSpacer, includeScrollableContents: true,
+    });
+    return map.complete && !map.boxes.some((box) =>
+      Math.min(box.x + box.width, region.x + region.width) - Math.max(box.x, region.x) > EDGE_TOLERANCE &&
+      Math.min(box.y + box.height, region.y + region.height) - Math.max(box.y, region.y) > EDGE_TOLERANCE);
   });
 }
 
-export function measureDragSpace(base: ElementGeometry): ContentMap {
-  const { rect } = base;
-  const pad = MAX_GEOMETRY_DELTA + EDGE_TOLERANCE;
-  return measureOccupiedSpace(base, {
-    x: rect.x - pad, y: rect.y - pad,
-    width: rect.width + 2 * pad, height: rect.height + 2 * pad,
-  });
-}
-
-export function hasClearSpace(base: ElementGeometry, after: Rect, map: ContentMap): boolean {
-  if (!map.complete) return false;
-  const before = base.rect;
-  return !map.boxes.some((box) => {
-    const left = Math.max(box.x, after.x);
-    const right = Math.min(box.x + box.width, after.x + after.width);
-    const top = Math.max(box.y, after.y);
-    const bottom = Math.min(box.y + box.height, after.y + after.height);
-    if (right - left <= EDGE_TOLERANCE || bottom - top <= EDGE_TOLERANCE) return false;
-    // Native content can already intersect the selected element. Only reject new coverage.
-    return left < before.x - EDGE_TOLERANCE || top < before.y - EDGE_TOLERANCE ||
-      right > before.x + before.width + EDGE_TOLERANCE || bottom > before.y + before.height + EDGE_TOLERANCE;
-  });
-}
-
-export function writeGeometry(ledger: TransactionLedger, base: ElementGeometry, delta: GeometryDelta): void {
-  const { node, rect } = base;
-  if (delta.x || delta.y) {
-    ledger.setStyle(node, "translate", `${base.translateX + delta.x}px ${base.translateY + delta.y}px`, "important");
+function edgePosition(rect: Rect, edge: LayoutEdge): number {
+  switch (edge) {
+    case "left": return rect.x;
+    case "right": return rect.x + rect.width;
+    case "top": return rect.y;
+    case "bottom": return rect.y + rect.height;
   }
-  if (!delta.width && !delta.height) return;
+}
+
+function makeRoom(ledger: TransactionLedger, base: ElementGeometry, wanted: Rect, delta: GeometryDelta): Rect | null {
+  const edges = ["left", "right", "top", "bottom"] as const;
+  for (const edge of edges) {
+    const direction = edge === "left" || edge === "top" ? -1 : 1;
+    const requested = edgePosition(wanted, edge);
+    const original = edgePosition(base.rect, edge);
+    if ((requested - original) * direction <= EDGE_TOLERANCE) continue;
+
+    const pastClip = (requested - edgePosition(base.clip, edge)) * direction > EDGE_TOLERANCE;
+    const growing = (edge === "left" || edge === "right" ? delta.width : delta.height) > 0;
+    if (growing || pastClip) reclaimAdjacentSpace(ledger, base.node, edge, requested, pastClip);
+  }
+  const geometry = inspectGeometry(base.node);
+  if (!geometry || !fitsGeometry({ ...base, clip: geometry.clip }, wanted)) return null;
+  return geometry.clip;
+}
+
+function writeSize(ledger: TransactionLedger, node: HTMLElement, dimension: "width" | "height", size: number): void {
   ledger.setStyle(node, "box-sizing", "border-box", "important");
-  if (delta.width) {
-    ledger.setStyle(node, "width", `${rect.width + delta.width}px`, "important");
-    ledger.setStyle(node, "max-width", "none", "important");
-    ledger.setStyle(node, "min-width", "0px", "important");
+  ledger.setStyle(node, dimension, `${size}px`, "important");
+  ledger.setStyle(node, "min-" + dimension, "0px", "important");
+  ledger.setStyle(node, "max-" + dimension, "none", "important");
+}
+
+function writeGeometry(ledger: TransactionLedger, base: ElementGeometry, wanted: Rect, delta: GeometryDelta): void {
+  const { node } = base;
+  const geometry = rectOf(node);
+  const preserveHeight = delta.height !== 0 || delta.width === 0;
+  if (delta.width || Math.abs(wanted.width - geometry.width) > EDGE_TOLERANCE) {
+    writeSize(ledger, node, "width", wanted.width);
   }
-  if (delta.height) {
-    ledger.setStyle(node, "height", `${rect.height + delta.height}px`, "important");
-    ledger.setStyle(node, "max-height", "none", "important");
-    ledger.setStyle(node, "min-height", "0px", "important");
+  if (delta.height || (preserveHeight && Math.abs(wanted.height - rectOf(node).height) > EDGE_TOLERANCE)) {
+    writeSize(ledger, node, "height", wanted.height);
+    if (delta.height < 0 && node.scrollHeight - node.clientHeight > base.verticalOverflow + EDGE_TOLERANCE &&
+        getComputedStyle(node).overflowY === "visible") {
+      ledger.setStyle(node, "overflow-y", "auto", "important");
+    }
+  }
+  // Borrowing from a leading track or resizing a centered box may move the
+  // element in normal flow. Apply only the offset still needed after reflow.
+  const actual = rectOf(node);
+  const x = wanted.x - actual.x;
+  const y = wanted.y - actual.y;
+  if (Math.abs(x) > 0.1 || Math.abs(y) > 0.1) {
+    ledger.setStyle(node, "translate", `${base.translateX + x}px ${base.translateY + y}px`, "important");
   }
 }
 
-export function matchesGeometry(base: ElementGeometry, wanted: Rect, actual: Rect, delta: GeometryDelta): boolean {
-  const node = base.node;
-  return Math.abs(actual.x - wanted.x) <= EDGE_TOLERANCE && Math.abs(actual.y - wanted.y) <= EDGE_TOLERANCE &&
+export function previewGeometry(ledger: TransactionLedger, base: ElementGeometry, delta: GeometryDelta): boolean {
+  if (!base.node.isConnected) return false;
+  const wanted = adjustedRect(base, delta);
+  if (wanted.width < MIN_WIDTH || wanted.height < MIN_HEIGHT) return false;
+  const clip = makeRoom(ledger, base, wanted, delta);
+  if (!clip) return false;
+  writeGeometry(ledger, base, wanted, delta);
+  const { node } = base;
+  const actual = rectOf(node);
+  const scrollY = ["auto", "scroll"].includes(getComputedStyle(node).overflowY);
+  return fitsGeometry({ ...base, clip }, actual) &&
+    Math.abs(actual.x - wanted.x) <= EDGE_TOLERANCE && Math.abs(actual.y - wanted.y) <= EDGE_TOLERANCE &&
     Math.abs(actual.width - wanted.width) <= EDGE_TOLERANCE &&
     ((delta.width && !delta.height) || Math.abs(actual.height - wanted.height) <= EDGE_TOLERANCE) &&
     node.ownerDocument.documentElement.scrollWidth <= base.documentWidth + EDGE_TOLERANCE &&
     node.scrollWidth - node.clientWidth <= Math.max(base.horizontalOverflow, 0) + EDGE_TOLERANCE &&
-    node.scrollHeight - node.clientHeight <= Math.max(base.verticalOverflow, 0) + EDGE_TOLERANCE;
-}
-
-function makeRoom(
-  ledger: TransactionLedger, base: ElementGeometry, wanted: Rect, delta: GeometryDelta,
-): ElementGeometry | null {
-  const beyondRightClip = wanted.x + wanted.width >
-    Math.max(base.clip.x + base.clip.width, base.rect.x + base.rect.width) + EDGE_TOLERANCE;
-  const horizontal = delta.width > 0 || delta.x > 0 && beyondRightClip;
-  const vertical = delta.height > 0;
-  if (!horizontal && !vertical) return fitsGeometry(base, wanted) ? base : null;
-  reclaimAdjacentSpace(ledger, base.node, wanted, { width: horizontal, height: vertical, outerGutter: beyondRightClip });
-  const newGeometry = inspectGeometry(base.node);
-  if (!newGeometry) return null;
-  if (!delta.width && Math.abs(newGeometry.rect.width - base.rect.width) > EDGE_TOLERANCE) {
-    // Stretching a parent can also stretch its child; a position edit keeps the child's width.
-    writeGeometry(ledger, newGeometry, { x: 0, y: 0, width: base.rect.width - newGeometry.rect.width, height: 0 });
-  }
-  const bounds = { ...base, clip: newGeometry.clip };
-  return fitsGeometry(bounds, wanted) ? bounds : null;
+    (scrollY || node.scrollHeight - node.clientHeight <= Math.max(base.verticalOverflow, 0) + EDGE_TOLERANCE) &&
+    hasClearSpace(node, base.rect, actual);
 }
 
 export function applyGeometry(ledger: TransactionLedger, node: HTMLElement, delta: GeometryDelta): boolean {
   const base = inspectGeometry(node);
-  if (!base) return false;
-  const wanted = adjustedRect(base, delta);
-  const bounds = makeRoom(ledger, base, wanted, delta);
-  if (!bounds) return false;
-  writeGeometry(ledger, base, delta);
-  const actual = rectOf(node);
-  return fitsGeometry(bounds, actual) && matchesGeometry(base, wanted, actual, delta) &&
-    hasClearSpace(base, actual, measureOccupiedSpace(base, actual));
-}
-
-export function previewGeometry(
-  ledger: TransactionLedger, base: ElementGeometry, delta: GeometryDelta, map: ContentMap,
-): boolean {
-  if (!base.node.isConnected) return false;
-  const wanted = adjustedRect(base, delta);
-  const isResize = Boolean(delta.width || delta.height);
-  if (!isResize && !hasClearSpace(base, wanted, map)) return false;
-  const bounds = makeRoom(ledger, base, wanted, delta);
-  if (!bounds) return false;
-  writeGeometry(ledger, base, delta);
-  const actual = rectOf(base.node);
-  if (!fitsGeometry(bounds, actual) || !matchesGeometry(base, wanted, actual, delta)) return false;
-  // Resizing can push following siblings away from their old positions.
-  return hasClearSpace(base, actual, map) ||
-    (isResize && hasClearSpace(base, actual, measureOccupiedSpace(base, actual)));
+  return !!base && previewGeometry(ledger, base, delta);
 }

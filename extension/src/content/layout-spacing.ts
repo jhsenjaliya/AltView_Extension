@@ -1,7 +1,7 @@
-import type { Rect } from "../shared/types";
 import { TransactionLedger } from "./adapters/transaction-ledger";
 
 type Axis = "width" | "height";
+export type LayoutEdge = "left" | "right" | "top" | "bottom";
 const TOLERANCE = 2;
 
 function isNeutralPaint(color: string): boolean {
@@ -36,7 +36,7 @@ function setSize(ledger: TransactionLedger, element: HTMLElement, axis: Axis, si
 
 function transferGridTrack(
   ledger: TransactionLedger, container: HTMLElement, style: CSSStyleDeclaration,
-  axis: Axis, owner: DOMRect, donor: DOMRect | null, amount: number,
+  axis: Axis, owner: DOMRect, donor: DOMRect | null, amount: number, direction: -1 | 1,
 ): boolean {
   const horizontal = axis === "width";
   const key = horizontal ? "grid-template-columns" : "grid-template-rows";
@@ -51,15 +51,17 @@ function transferGridTrack(
   const ownerStart = horizontal ? owner.left : owner.top;
   for (let i = 0; i < tracks.length; i++) {
     const next = position + tracks[i] + gap;
-    const last = i === tracks.length - 1;
+    const donorIndex = i + direction;
+    const donorTrack = tracks[donorIndex];
+    const donorPosition = direction === 1 ? next : position - gap - donorTrack;
     const hasSpace = donor
-      ? !last && Math.abs((horizontal ? donor.left : donor.top) - next) <= TOLERANCE &&
-        Math.abs(donor[axis] - tracks[i + 1]) <= TOLERANCE && tracks[i + 1] >= amount
-      : last;
+      ? donorTrack >= amount && Math.abs((horizontal ? donor.left : donor.top) - donorPosition) <= TOLERANCE &&
+        Math.abs(donor[axis] - donorTrack) <= TOLERANCE
+      : donorIndex === tracks.length;
     if (hasSpace && Math.abs(ownerStart - position) <= TOLERANCE &&
         Math.abs(owner[axis] - tracks[i]) <= TOLERANCE) {
       tracks[i] += amount;
-      if (donor) tracks[i + 1] -= amount;
+      if (donor) tracks[donorIndex] -= amount;
       ledger.setStyle(container, key, tracks.map((track) => `${track}px`).join(" "), "important");
       return true;
     }
@@ -68,48 +70,55 @@ function transferGridTrack(
   return false;
 }
 
-function transferAlongAxis(
-  ledger: TransactionLedger, target: HTMLElement, axis: Axis, requestedEdge: number,
-  useOuterGutter = false,
+export function reclaimAdjacentSpace(
+  ledger: TransactionLedger, target: HTMLElement, edge: LayoutEdge, requestedEdge: number, useOuterGutter: boolean,
 ): void {
-  const horizontal = axis === "width";
+  const horizontal = edge === "left" || edge === "right";
+  const axis = horizontal ? "width" : "height";
+  const leading = edge === "left" || edge === "top";
+  const direction = leading ? -1 : 1;
+  const opposite = horizontal ? (leading ? "right" : "left") : (leading ? "bottom" : "top");
   for (let owner: HTMLElement | null = target; owner && owner !== document.body; owner = owner.parentElement) {
     const parent = owner.parentElement;
     if (!parent || parent === document.body) continue;
     const ownerBox = owner.getBoundingClientRect();
-    const edge = horizontal ? ownerBox.right : ownerBox.bottom;
-    const amount = Math.ceil(requestedEdge - edge);
-    if (amount <= 0) continue;
+    const ownerStyle = getComputedStyle(owner);
+    const overflow = horizontal ? ownerStyle.overflowX : ownerStyle.overflowY;
+    const clips = owner !== target && overflow !== "visible";
+    const inset = horizontal ? owner.clientLeft : owner.clientTop;
+    const innerSize = horizontal ? owner.clientWidth : owner.clientHeight;
+    const innerStart = horizontal ? ownerBox.left + inset : ownerBox.top + inset;
+    const boundary = clips ? (leading ? innerStart : innerStart + innerSize) : ownerBox[edge];
+    const amount = Math.ceil((requestedEdge - boundary) * direction);
+    if (amount <= TOLERANCE) continue;
 
     const style = getComputedStyle(parent);
     const grid = style.display === "grid" || style.display === "inline-grid";
-    const donor = owner.nextElementSibling;
+    const donor = leading ? owner.previousElementSibling : owner.nextElementSibling;
     if (!(donor instanceof HTMLElement) || !isLayoutSpacer(donor, getComputedStyle(donor))) {
-      // A clipped right rail can use the page margin beyond a visible grid.
-      // Keep the grid's own width fixed so the other tracks stay in place.
-      if (useOuterGutter && grid && owner !== target && style.overflowX === "visible" &&
-          getComputedStyle(owner).overflowX !== "visible") {
-        const increase = Math.ceil(requestedEdge - ownerBox.left - owner.clientLeft - owner.clientWidth);
-        if (ownerBox.right + increase <= target.ownerDocument.documentElement.clientWidth &&
-            transferGridTrack(ledger, parent, style, axis, ownerBox, null, increase)) {
-          setSize(ledger, owner, axis, ownerBox[axis] + increase);
-          return;
-        }
+      // Extend a clipped final track into visible space without moving the grid.
+      const doc = target.ownerDocument.documentElement;
+      const limit = horizontal ? doc.clientWidth : Math.max(innerHeight, doc.scrollHeight - scrollY);
+      if (!leading && useOuterGutter && grid && clips &&
+          (horizontal ? style.overflowX : style.overflowY) === "visible" &&
+          ownerBox[edge] + amount <= limit &&
+          transferGridTrack(ledger, parent, style, axis, ownerBox, null, amount, direction)) {
+        setSize(ledger, owner, axis, ownerBox[axis] + amount);
+        return;
       }
       continue;
     }
 
     const donorBox = donor.getBoundingClientRect();
-    const donorStart = horizontal ? donorBox.left : donorBox.top;
     const crossOverlap = horizontal
       ? Math.min(ownerBox.bottom, donorBox.bottom) - Math.max(ownerBox.top, donorBox.top)
       : Math.min(ownerBox.right, donorBox.right) - Math.max(ownerBox.left, donorBox.left);
     const gap = Number.parseFloat(horizontal ? style.columnGap : style.rowGap) || 0;
     if (amount > donorBox[axis] || crossOverlap <= TOLERANCE ||
-        Math.abs(donorStart - edge - gap) > TOLERANCE) continue;
+        Math.abs((donorBox[opposite] - ownerBox[edge]) * direction - gap) > TOLERANCE) continue;
 
     if (grid) {
-      if (!transferGridTrack(ledger, parent, style, axis, ownerBox, donorBox, amount)) continue;
+      if (!transferGridTrack(ledger, parent, style, axis, ownerBox, donorBox, amount, direction)) continue;
       setSize(ledger, owner, axis, ownerBox[axis] + amount);
       setSize(ledger, donor, axis, donorBox[axis] - amount);
       return;
@@ -127,12 +136,4 @@ function transferAlongAxis(
     }
     return;
   }
-}
-
-export function reclaimAdjacentSpace(
-  ledger: TransactionLedger, target: HTMLElement, wanted: Rect,
-  options: { width: boolean; height: boolean; outerGutter: boolean },
-): void {
-  if (options.width) transferAlongAxis(ledger, target, "width", wanted.x + wanted.width, options.outerGutter);
-  if (options.height) transferAlongAxis(ledger, target, "height", wanted.y + wanted.height);
 }

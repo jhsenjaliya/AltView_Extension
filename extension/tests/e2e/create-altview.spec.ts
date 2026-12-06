@@ -60,7 +60,6 @@ test("creates a Reddit layout from Configuration Center and replays both edit mo
   await editor.getByRole("button", { name: "Show draft" }).click();
   await expect(articles.first()).toHaveAttribute("id", "switches");
 
-  await editor.getByRole("button", { name: "Pick element" }).click();
   await title.click();
   await editor.getByRole("button", { name: "Enhance", exact: true }).click();
   const scope = config.getByLabel("Apply to");
@@ -211,8 +210,11 @@ test("positions and resizes a sidebar card, then uses the released space for the
   await expect.poll(async () => (await bounds(sidebar)).height).toBeCloseTo(startingBox.height + 16);
   await expect(sidebar.getByRole("link")).toBeVisible();
 
-  await editor.getByRole("button", { name: "Pick element" }).click();
+  const changed = editor.locator(".changed");
+  await expect(changed).toHaveCount(1);
+  await expect(changed).toHaveCSS("border-style", "solid");
   await center.click({ position: { x: 6, y: 6 } });
+  expect(await bounds(changed)).toEqual(await bounds(sidebar));
   await resize.press("Shift+ArrowRight");
   await resize.press("Shift+ArrowRight");
   const widened = await bounds(center);
@@ -305,7 +307,6 @@ test("reclaims empty tracks on the Reddit home URL and scopes the saved layout t
   expect((await bounds(page.locator("#neighbor"))).x).toBe(neighborX);
   await expect(recent.getByRole("link")).toBeVisible();
 
-  await editor.getByRole("button", { name: "Pick element" }).click();
   await page.locator("#notes").click({ position: { x: 6, y: 6 } });
   await dragBy(page, resize, 0, 32);
   expect((await bounds(page.locator("#notes"))).height).toBe(132);
@@ -340,9 +341,9 @@ test("widens a clipped Recent Posts rail into the right gutter without shifting 
     <style>
       body { margin: 56px 0 0; font: 16px system-ui; }
       .grid { display:grid; grid-template-columns:732px 316px; gap:24px; margin-left:433px; width:1072px; }
-      #right-sidebar-container { display:flex; position:sticky; overflow-x:hidden; }
+      #right-sidebar-container { display:flex; position:sticky; height:420px; overflow-x:hidden; overflow-y:auto; }
       #right-sidebar-contents { flex:1; min-width:0; }
-      recent-posts { display:block; width:100%; background:#eee; }
+      recent-posts { display:block; width:calc(100% + 18px); min-height:800px; background:#eee; }
       main { background:#eee; padding:16px; }
     </style>
     <div class="grid">
@@ -369,6 +370,9 @@ test("widens a clipped Recent Posts rail into the right gutter without shifting 
 
   await page.getByRole("heading", { name: "Recent Posts" }).click();
   await editor.getByRole("button", { name: "Select movable block" }).click();
+  // Focusing the heading can scroll the clipped rail by a few pixels.
+  await rail.evaluate(node => node.scrollTo(0, 0));
+  expect(await bounds(recent)).toEqual(original);
   const position = editor.getByRole("button", { name: "Move selected element into whitespace" });
   await dragBy(page, position, 48, 0, async () => {
     await expect.poll(async () => (await bounds(recent)).x).toBe(original.x + 48);
@@ -379,8 +383,13 @@ test("widens a clipped Recent Posts rail into the right gutter without shifting 
     await expect.poll(async () => (await bounds(recent)).width).toBe(original.width + 56);
     expect((await bounds(rail)).width).toBe(original.width + 104);
   });
+  await dragBy(page, position, 0, 20);
+  expect((await bounds(recent)).y).toBe(original.y + 20);
+  const bottom = editor.getByRole("button", { name: "Resize from bottom", exact: true });
+  await dragBy(page, bottom, 0, 44);
+  expect((await bounds(recent)).height).toBe(original.height + 44);
+  expect(await rail.evaluate(node => node.scrollHeight)).toBe(original.height + 64);
   expect(await bounds(feed)).toEqual(originalFeed);
-  await editor.getByRole("button", { name: "Pick element" }).click();
   await feed.click({ position: { x: 6, y: 6 } });
   await dragBy(page, resize, 48, 0);
   expect((await bounds(feed)).width).toBe(originalFeed.width + 48);
@@ -395,7 +404,100 @@ test("widens a clipped Recent Posts rail into the right gutter without shifting 
   await page.reload();
   await expect.poll(async () => (await bounds(recent)).x).toBe(original.x + 48);
   expect((await bounds(recent)).width).toBe(original.width + 56);
+  expect((await bounds(recent)).y).toBe(original.y + 20);
+  expect((await bounds(recent)).height).toBe(original.height + 44);
   expect((await bounds(feed)).width).toBe(originalFeed.width + 48);
+});
+
+test("moves in both axes, resizes on every edge, and tracks changed elements while selecting the next one", async ({ context, extensionId }) => {
+  const url = "https://www.reddit.com/?feed=home";
+  const page = await context.newPage();
+  await page.setViewportSize({ width: 1520, height: 900 });
+  await page.route(url, route => route.fulfill({ contentType: "text/html", body: `<!doctype html>
+    <title>Page layout edges</title>
+    <style>
+      body { margin: 40px 120px; font: 16px system-ui; }
+      .columns { display:grid; grid-template-columns:100px 220px 100px 200px; gap:12px; }
+      .rows { display:grid; grid-template-rows:80px 160px 80px 55px; gap:12px; width:220px; margin-top:44px; }
+      .clip { overflow:hidden; }
+      article { box-sizing:border-box; width:100%; height:100%; padding:12px; border:1px solid #333; }
+      h2 { margin:0 0 8px; }
+      .spacer { background:#fff; }
+    </style>
+    <main>
+      <div class="columns">
+        <div class="spacer" id="left-gap"></div>
+        <div class="clip"><article id="wide" style="height:144px"><h2>Width</h2></article></div>
+        <div class="spacer" id="right-gap"></div>
+        <aside id="adjacent">Adjacent content</aside>
+      </div>
+      <div class="rows">
+        <div class="spacer" id="top-gap"></div>
+        <div class="clip"><article id="tall"><h2>Height</h2></article></div>
+        <div class="spacer" id="bottom-gap"></div>
+        <aside id="following">Following content</aside>
+      </div>
+    </main>` }));
+  await page.goto(url);
+  const config = await context.newPage();
+  await configureForUrl(config, extensionId, url);
+  await config.getByRole("button", { name: "Create AltView", exact: true }).click();
+  const editor = page.locator("#altview-layout-editor");
+  const changed = editor.locator(".changed:visible");
+  const position = editor.getByRole("button", { name: "Move selected element into whitespace" });
+  const edge = (name: string) => editor.getByRole("button", { name: "Resize from " + name, exact: true });
+  const wide = page.locator("#wide");
+  const tall = page.locator("#tall");
+  const start = await bounds(wide);
+  const startTall = await bounds(tall);
+  const adjacent = await bounds(page.locator("#adjacent"));
+  const following = await bounds(page.locator("#following"));
+
+  await wide.click({ position: { x: 6, y: 6 } });
+  await expect(editor.locator(".resize-handle:visible")).toHaveCount(8);
+  await dragBy(page, position, -32, 0, async () => {
+    await expect.poll(() => bounds(wide)).toEqual({ ...start, x: start.x - 32 });
+  });
+  await expect(changed).toHaveCount(1);
+  await expect(changed).toHaveCSS("border-style", "solid");
+  await dragBy(page, edge("left"), -24, 0);
+  expect(await bounds(wide)).toEqual({ ...start, x: start.x - 56, width: start.width + 24 });
+  await dragBy(page, edge("right"), 52, 0);
+  expect(await bounds(wide)).toEqual({ ...start, x: start.x - 56, width: start.width + 76 });
+  expect((await bounds(page.locator("#right-gap"))).width).toBe(80);
+  await dragBy(page, edge("left"), 8, 0);
+  await dragBy(page, edge("right"), -12, 0);
+  expect(await bounds(wide)).toEqual({ ...start, x: start.x - 48, width: start.width + 56 });
+  expect(await bounds(page.locator("#adjacent"))).toEqual(adjacent);
+
+  await tall.click({ position: { x: 6, y: 6 } });
+  await expect(changed).toHaveCount(1);
+  expect(await bounds(changed)).toEqual(await bounds(wide));
+  await dragBy(page, position, 0, 36);
+  expect(await bounds(tall)).toEqual({ ...startTall, y: startTall.y + 36 });
+  await dragBy(page, edge("top"), 0, -58);
+  expect(await bounds(tall)).toEqual({ ...startTall, y: startTall.y - 22, height: startTall.height + 58 });
+  await dragBy(page, edge("bottom"), 0, 28);
+  expect(await bounds(tall)).toEqual({ ...startTall, y: startTall.y - 22, height: startTall.height + 86 });
+  await dragBy(page, edge("top"), 0, 10);
+  await dragBy(page, edge("bottom"), 0, -8);
+  expect(await bounds(tall)).toEqual({ ...startTall, y: startTall.y - 12, height: startTall.height + 68 });
+  expect(await bounds(page.locator("#following"))).toEqual(following);
+  await expect(changed).toHaveCount(2);
+
+  await editor.getByRole("button", { name: "Show original" }).click();
+  await expect(changed).toHaveCount(0);
+  expect(await bounds(wide)).toEqual(start);
+  expect(await bounds(tall)).toEqual(startTall);
+  await editor.getByRole("button", { name: "Show draft" }).click();
+  await expect(changed).toHaveCount(2);
+  await editor.getByRole("button", { name: "Finish" }).click();
+  await editor.getByRole("button", { name: "Save and use" }).click();
+  await expect(changed).toHaveCount(0);
+  await page.reload();
+  await expect.poll(() => bounds(wide)).toEqual({ ...start, x: start.x - 48, width: start.width + 56 });
+  expect(await bounds(tall)).toEqual({ ...startTall, y: startTall.y - 12, height: startTall.height + 68 });
+  await expect(changed).toHaveCount(0);
 });
 
 for (const url of [
