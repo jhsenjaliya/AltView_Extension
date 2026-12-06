@@ -6,6 +6,7 @@ export const EDITOR_HOST = "altview-layout-editor";
 const OWNED = "[data-altview-created], #" + EDITOR_HOST;
 const PROTECTED = "script, style, link, template, iframe, object, embed, nav, form, input, textarea, select, dialog, [contenteditable=true]";
 const HEADINGS = "h1, h2, h3, h4, [role=heading], shreddit-post [slot=title]";
+const MAIN_REGION = "main, [role=main], shreddit-feed, #main-content";
 const STABLE_REGION = "main, [role=main], shreddit-feed, #right-sidebar-container, aside";
 const MAX_MATCHES = 1200;
 
@@ -25,6 +26,8 @@ function hash(text: string): string {
 
 function identity(node: HTMLElement, legacy = false): string {
   const semanticId = node.id && !/^(?:ember\d+|radix|:r)/i.test(node.id) ? node.id : "";
+  if (!legacy && semanticId) return semanticId;
+  if (!legacy && node.matches(MAIN_REGION)) return node.localName + ":" + (node.getAttribute("role") ?? "");
   const post = node.matches("shreddit-post") ? node : node.querySelector("shreddit-post");
   const postId = post?.getAttribute("post-id") || post?.id;
   if (postId && /^t3_[a-z0-9]+$/i.test(postId)) return postId;
@@ -36,21 +39,23 @@ function identity(node: HTMLElement, legacy = false): string {
     .slice(0, 180).replace(/\s+/g, " ").trim();
 }
 
-function fingerprint(node: HTMLElement, legacy = false): string | null {
-  const value = identity(node, legacy);
-  if (!value || !node.parentElement) return null;
+function structureKey(node: HTMLElement): string | null {
+  if (!node.parentElement) return null;
   const region = node.parentElement.closest(STABLE_REGION);
   const structure = [node.parentElement.localName, node.getAttribute("role"), region?.localName, region?.id].join("/");
-  return hash(value) + "." + hash(structure);
+  return hash(structure);
 }
 
 export function resolveAnchor(anchor: LayoutAnchor): HTMLElement | null {
   let result: HTMLElement | null = null;
-  const candidates = document.getElementsByTagName(anchor.tag);
+  const [identityKey, structure] = anchor.signature.split(".");
+  const all = document.getElementsByTagName(anchor.tag);
+  const candidates = all.length <= MAX_MATCHES ? all : document.querySelectorAll(anchor.tag + "[id]");
   if (candidates.length > MAX_MATCHES) return null;
   for (const node of Array.from(candidates)) {
-    if (!isPageElement(node) || (fingerprint(node) !== anchor.signature &&
-        (anchor.tag !== "recent-posts" || fingerprint(node, true) !== anchor.signature))) continue;
+    if (!(node instanceof HTMLElement) || structureKey(node) !== structure ||
+        (hash(identity(node)) !== identityKey && hash(identity(node, true)) !== identityKey) ||
+        !isPageElement(node)) continue;
     if (result) return null;
     result = node;
   }
@@ -59,16 +64,17 @@ export function resolveAnchor(anchor: LayoutAnchor): HTMLElement | null {
 
 export function anchorFor(node: HTMLElement): LayoutAnchor | null {
   if (!isPageElement(node)) return null;
-  const signature = fingerprint(node);
-  if (!signature || !/^[a-z][a-z0-9-]{0,39}$/.test(node.localName)) return null;
-  const anchor = { tag: node.localName, signature };
+  const value = identity(node);
+  const structure = structureKey(node);
+  if (!value || !structure || !/^[a-z][a-z0-9-]{0,39}$/.test(node.localName)) return null;
+  const anchor = { tag: node.localName, signature: hash(value) + "." + structure };
   return resolveAnchor(anchor) === node ? anchor : null;
 }
 
 export function canAdjustGeometry(node: HTMLElement): boolean {
   return isPageElement(node) && node.getRootNode() === document &&
     !node.matches("a, button, summary, header, footer, h1, h2, h3, h4, td, th, tr") &&
-    !node.querySelector("form, iframe, object, embed, dialog, [contenteditable=true]");
+    (node.matches(MAIN_REGION) || !node.querySelector("form, iframe, object, embed, dialog, [contenteditable=true]"));
 }
 
 export function canMove(node: HTMLElement): boolean {
@@ -110,15 +116,20 @@ export function pageTarget(): HTMLElement | null {
 }
 
 export function pageParent(node: HTMLElement): HTMLElement | null {
-  const root = node.getRootNode();
-  const parent = node.parentElement ?? (root instanceof ShadowRoot ? root.host : null);
-  return isPageElement(parent) ? parent : null;
+  let current: Element = node;
+  while (true) {
+    const root = current.getRootNode();
+    const parent = current.parentElement ?? (root instanceof ShadowRoot ? root.host : null);
+    if (!parent || parent === document.body || parent === document.documentElement) return null;
+    if (isPageElement(parent)) return parent;
+    current = parent;
+  }
 }
 
-export function movableBlock(node: HTMLElement): HTMLElement | null {
+export function adjustableBlock(node: HTMLElement): HTMLElement | null {
   for (let candidate: HTMLElement | null = node; candidate; candidate = pageParent(candidate)) {
-    if ((movablePeers(candidate).length || canAdjustGeometry(candidate) && inspectGeometry(candidate)) &&
-        anchorFor(candidate)) return candidate;
+    const visible = canAdjustGeometry(candidate) && inspectGeometry(candidate)?.visible;
+    if (visible && visible.width > 0 && visible.height > 0 && anchorFor(candidate)) return candidate;
   }
   return null;
 }

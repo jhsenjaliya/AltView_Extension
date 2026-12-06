@@ -39,8 +39,6 @@ test("creates a Reddit layout from Configuration Center and replays both edit mo
   const title = page.getByRole("heading", { name: "Compare tactile switches" });
   const articles = page.locator("shreddit-feed > article");
   await title.click();
-  await expect(editor.getByRole("status")).toContainText("<h2>");
-  await editor.getByRole("button", { name: "Select parent" }).click();
   await expect(editor.getByRole("status")).toContainText("<article>");
 
   const handle = await editor.getByRole("button", { name: "Drag selected element" }).boundingBox();
@@ -138,7 +136,6 @@ test("starts from Reddit home with manifest access, closes the panel and exits w
 
   const cards = page.locator("main > article");
   await page.getByRole("heading", { name: "Compare tactile switches" }).click();
-  await editor.getByRole("button", { name: "Select movable block" }).click();
   await editor.getByRole("button", { name: "Move earlier" }).click();
   await expect(cards.first()).toHaveAttribute("id", "switches");
 
@@ -347,7 +344,11 @@ test("widens a clipped Recent Posts rail into the right gutter without shifting 
       main { background:#eee; padding:16px; }
     </style>
     <div class="grid">
-      <main id="main-content"><h2>Home feed</h2></main>
+      <main id="main-content">
+        <div style="display:contents"><h2>Home feed</h2></div>
+        <form><button type="button">Feed filters</button></form>
+        <shreddit-post style="display:block;padding:12px"><h3>First post</h3></shreddit-post>
+      </main>
       <div id="right-sidebar-container"><div id="right-sidebar-contents"><recent-posts></recent-posts></div></div>
       <aside style="display:contents"></aside>
     </div>
@@ -356,6 +357,7 @@ test("widens a clipped Recent Posts rail into the right gutter without shifting 
       recent.attachShadow({mode:"open"}).innerHTML =
         '<div style="padding:16px"><h3>Recent Posts</h3><p>Latest discussion</p></div>';
       recent.append(document.createTextNode(performance.timeOrigin));
+      document.querySelector("shreddit-post").setAttribute("post-id", "t3_" + Math.floor(performance.timeOrigin).toString(36));
     </script>` }));
   await page.goto(url);
   const config = await context.newPage();
@@ -369,7 +371,6 @@ test("widens a clipped Recent Posts rail into the right gutter without shifting 
   const originalFeed = await bounds(feed);
 
   await page.getByRole("heading", { name: "Recent Posts" }).click();
-  await editor.getByRole("button", { name: "Select movable block" }).click();
   // Focusing the heading can scroll the clipped rail by a few pixels.
   await rail.evaluate(node => node.scrollTo(0, 0));
   expect(await bounds(recent)).toEqual(original);
@@ -390,7 +391,23 @@ test("widens a clipped Recent Posts rail into the right gutter without shifting 
   expect((await bounds(recent)).height).toBe(original.height + 44);
   expect(await rail.evaluate(node => node.scrollHeight)).toBe(original.height + 64);
   expect(await bounds(feed)).toEqual(originalFeed);
-  await feed.click({ position: { x: 6, y: 6 } });
+  const reset = editor.getByRole("button", { name: "Reset selected block" });
+  const pick = editor.getByRole("button", { name: "Pick element" });
+  const handles = editor.locator(".resize-handle:visible");
+  await expect(reset).toBeVisible();
+  await page.mouse.click(85, 90);
+  await expect(pick).toHaveAttribute("aria-pressed", "true");
+  await expect(handles).toHaveCount(0);
+  await expect(reset).toBeHidden();
+  await expect(editor.locator(".changed:visible")).toHaveCount(1);
+
+  const feedHeading = page.getByRole("heading", { name: "Home feed" });
+  await page.getByRole("heading", { name: "First post" }).click();
+  await expect(handles).toHaveCount(8);
+  await editor.getByRole("button", { name: "Select main section" }).click();
+  await expect(editor.getByRole("status")).toContainText("<main> selected");
+  await expect(position).toBeVisible();
+  await expect(handles).toHaveCount(8);
   await dragBy(page, resize, 48, 0);
   expect((await bounds(feed)).width).toBe(originalFeed.width + 48);
 
@@ -407,6 +424,43 @@ test("widens a clipped Recent Posts rail into the right gutter without shifting 
   expect((await bounds(recent)).y).toBe(original.y + 20);
   expect((await bounds(recent)).height).toBe(original.height + 44);
   expect((await bounds(feed)).width).toBe(originalFeed.width + 48);
+
+  // Reopening a saved layout allows reset of one block without losing the other.
+  await config.getByRole("button", { name: "Create AltView", exact: true }).click();
+  await page.getByRole("heading", { name: "Recent Posts" }).click();
+  await expect(reset).toBeVisible();
+  await expect(position).toBeVisible();
+  await expect(handles).toHaveCount(8);
+  await reset.click();
+  await expect(editor.getByRole("status")).toContainText("Reset that block first");
+  expect((await bounds(recent)).x).toBe(original.x + 48);
+
+  // Clicking outside an unarmed selection returns to picking and keeps both edits.
+  await page.mouse.click(85, 90);
+  await expect(pick).toHaveAttribute("aria-pressed", "true");
+  await expect(handles).toHaveCount(0);
+  await expect(editor.locator(".changed:visible")).toHaveCount(2);
+  await feedHeading.click();
+  await reset.click();
+  expect(await bounds(feed)).toEqual(originalFeed);
+  expect((await bounds(recent)).x).toBe(original.x + 48);
+  await expect(reset).toBeHidden();
+  await expect(handles).toHaveCount(8);
+  await editor.getByRole("button", { name: "Undo" }).click();
+  expect((await bounds(feed)).width).toBe(originalFeed.width + 48);
+  await reset.click();
+  await page.mouse.click(85, 90);
+  await page.getByRole("heading", { name: "Recent Posts" }).click();
+  await reset.click();
+  await expect(editor.locator(".changed:visible")).toHaveCount(0);
+  expect(await bounds(feed)).toEqual(originalFeed);
+  expect(await bounds(recent)).toEqual(original);
+  await editor.getByRole("button", { name: "Finish" }).click();
+  await editor.getByRole("button", { name: "Save and use" }).click();
+  await expect(editor.getByRole("region", { name: "Create AltView" })).toBeHidden();
+  await page.reload();
+  await expect.poll(() => bounds(recent)).toEqual(original);
+  expect(await bounds(feed)).toEqual(originalFeed);
 });
 
 test("moves in both axes, resizes on every edge, and tracks changed elements while selecting the next one", async ({ context, extensionId }) => {

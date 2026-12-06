@@ -15,7 +15,7 @@ import { getUserPreferences, STORAGE_KEYS } from "../shared/storage";
 import type { Rect } from "../shared/types";
 import { TransactionLedger } from "./adapters/transaction-ledger";
 import {
-  anchorFor, applyEdit, canAdjustGeometry, EDITOR_HOST, elementDescription, isPageElement, movableBlock, movablePeers, pageParent, pageTarget,
+  adjustableBlock, anchorFor, applyEdit, canAdjustGeometry, EDITOR_HOST, elementDescription, isPageElement, movablePeers, pageParent, pageTarget,
 } from "./layout-dom";
 import { inspectGeometry, previewGeometry, type ElementGeometry } from "./layout-geometry";
 
@@ -79,6 +79,8 @@ const MARKUP = `
   <button type="button" class="handle" hidden aria-label="Drag selected element" title="Reorder among siblings">⠿ Reorder</button>
   <button type="button" class="position-handle" hidden aria-label="Move selected element into whitespace"
     title="Drag into free space, or use arrow keys">✥ Position</button>
+  <button type="button" class="reset-block" data-action="reset-block" hidden aria-label="Reset selected block"
+    title="Reset this block’s edits">Reset</button>
 </div>
 ${RESIZE_HANDLES.map(({ edge }) => `<button type="button" class="resize-handle" data-edge="${edge}" hidden
   aria-label="${edge === "bottom-right" ? "Resize selected element" : "Resize from " + edge.replace("-", " ")}"
@@ -91,7 +93,7 @@ ${RESIZE_HANDLES.map(({ edge }) => `<button type="button" class="resize-handle" 
     <button type="button" data-action="enhance" aria-pressed="false">Enhance</button>
     <button type="button" data-action="pick" aria-pressed="true">Pick element</button>
     <button type="button" data-action="parent">Select parent</button>
-    <button type="button" data-action="block" hidden>Select movable block</button>
+    <button type="button" data-action="main" hidden>Select main section</button>
     <button type="button" data-action="up">Move earlier</button>
     <button type="button" data-action="down">Move later</button>
     <button type="button" data-action="undo">Undo</button>
@@ -132,6 +134,12 @@ interface GeometryDrag {
   delta: GeometryDelta | null;
 }
 
+interface AppliedEdit {
+  edit: LayoutEdit;
+  node: HTMLElement;
+  ledger: TransactionLedger;
+}
+
 class LayoutEditor {
   private readonly host = document.createElement("div");
   private readonly root = this.host.attachShadow({ mode: "open" });
@@ -153,15 +161,18 @@ class LayoutEditor {
   private picking = false;
   private comparing = false;
   private selected: HTMLElement | null = null;
+  private pickedElement: HTMLElement | null = null;
   private draft: LayoutEdit[] = [];
-  private retained: TransactionLedger[] = [];
+  private readonly undoHistory: LayoutEdit[][] = [];
+  private retained: AppliedEdit[] = [];
   private readonly changed = new Map<HTMLElement, HTMLElement>();
-  private proposal: TransactionLedger | null = null;
-  private pendingEdit: LayoutEdit | null = null;
+  private proposal: AppliedEdit | null = null;
   private drag: Drag | null = null;
   private geometryDrag: GeometryDrag | null = null;
+  private suppressDragClick = false;
   private frame = 0;
   private hover: HTMLElement | null = null;
+  private hoverSource: HTMLElement | null = null;
   private message = "";
   private saving = false;
 
@@ -204,12 +215,14 @@ class LayoutEditor {
       }, { signal });
       handle.addEventListener("keydown", (event) => this.adjustFromKeyboard(mode, event), { signal });
     }
+    window.addEventListener("pointerdown", () => { this.suppressDragClick = false; }, { capture: true, signal });
     window.addEventListener("click", (event) => this.pick(event), { capture: true, signal });
     document.addEventListener("pointermove", (event) => this.hoverAt(event), { capture: true, signal });
     document.addEventListener("keydown", (event) => {
       if (!this.active || event.key !== "Escape") return;
       if (this.geometryDrag) this.endGeometryDrag(false);
       else if (this.drag) this.endDrag(false);
+      else if (this.selected) this.startPicking();
       else if (this.picking) this.picking = false;
       else this.cancel();
       this.render();
@@ -332,7 +345,7 @@ class LayoutEditor {
       revision: this.revision,
       saved: this.saved?.name ?? null,
       original: this.original,
-      preview: this.pendingEdit !== null,
+      preview: this.proposal !== null,
       session: this.session,
     };
   }
@@ -397,7 +410,7 @@ class LayoutEditor {
       }
     }
     if (data.command === "keep" || data.command === "revert") {
-      if (data.session !== this.session || data.revision !== this.revision || !this.pendingEdit) {
+      if (data.session !== this.session || data.revision !== this.revision || !this.proposal) {
         reply({ ok: false, reason: "This preview is no longer active." });
         return false;
       }
@@ -430,8 +443,9 @@ class LayoutEditor {
     this.endGeometryDrag(false);
     this.comparing = false;
     this.picking = false;
-    this.selected = this.hover = null;
+    this.selected = this.pickedElement = this.hover = this.hoverSource = null;
     this.draft = [];
+    this.undoHistory.length = 0;
     this.message = "";
     this.revision++;
     this.element(".save").hidden = true;
@@ -447,7 +461,7 @@ class LayoutEditor {
 
   private clearApplied(): void {
     this.clearProposal();
-    for (const ledger of this.retained.reverse()) ledger.restore();
+    for (const { ledger } of this.retained.reverse()) ledger.restore();
     this.retained = [];
     for (const outline of this.changed.values()) outline.remove();
     this.changed.clear();
@@ -458,42 +472,86 @@ class LayoutEditor {
     if (!this.enabled || this.comparing || !pageTarget()) return 0;
     const edits = this.active ? this.draft : this.original ? [] : this.saved?.edits ?? [];
     for (const edit of edits) {
-      const ledger = new TransactionLedger();
-      if (this.tryEdit(ledger, edit)) this.retained.push(ledger);
+      const applied = this.tryEdit(edit);
+      if (applied) this.retain(applied);
     }
     return this.retained.length;
   }
 
-  private tryEdit(ledger: TransactionLedger, edit: LayoutEdit): boolean {
+  private tryEdit(edit: LayoutEdit): AppliedEdit | null {
+    const ledger = new TransactionLedger();
     try {
       const node = applyEdit(ledger, edit);
-      if (node) {
-        if (this.active && edit.kind !== "enhance" && !this.changed.has(node)) {
-          const outline = document.createElement("div");
-          outline.className = "changed";
-          outline.setAttribute("aria-hidden", "true");
-          this.root.prepend(outline);
-          this.changed.set(node, outline);
-        }
-        return true;
-      }
+      if (node) return { edit, node, ledger };
     } catch {
       // The site can replace a destination while an edit is being applied.
     }
     ledger.restore();
-    return false;
+    return null;
+  }
+
+  private retain(applied: AppliedEdit): void {
+    this.retained.push(applied);
+    const { node, edit } = applied;
+    if (!this.active || edit.kind === "enhance" || this.changed.has(node)) return;
+    const outline = document.createElement("div");
+    outline.className = "changed";
+    outline.setAttribute("aria-hidden", "true");
+    this.root.prepend(outline);
+    this.changed.set(node, outline);
+  }
+
+  private rememberDraft(draft = this.draft): void {
+    this.undoHistory.push(draft);
+    if (this.undoHistory.length > MAX_LAYOUT_EDITS) this.undoHistory.shift();
+  }
+
+  private recordEdit(applied: AppliedEdit): void {
+    this.rememberDraft();
+    this.draft = [...this.draft, applied.edit];
+    this.retain(applied);
+  }
+
+  private resetSelected(): void {
+    if (!this.selected || !this.changed.has(this.selected) || this.comparing || this.drag || this.geometryDrag) return;
+    const previous = this.draft;
+    const blockEdits = new Set(this.retained
+      .filter(({ node, edit }) => node === this.selected && (edit.kind !== "enhance" || edit.target))
+      .map(({ edit }) => edit));
+    const kept = this.retained.map(({ edit }) => edit).filter(edit => !blockEdits.has(edit));
+    this.draft = previous.filter(edit => !blockEdits.has(edit));
+    this.applyView();
+    const applied = new Set(this.retained.map(({ edit }) => edit));
+    if (kept.some(edit => !applied.has(edit))) {
+      this.draft = previous;
+      this.applyView();
+      this.message = "Another block uses the space freed by this edit. Reset that block first.";
+      return;
+    }
+    this.rememberDraft(previous);
+    this.revision++;
+    this.message = "Block reset. Use Undo to restore its edits.";
+  }
+
+  private canFinish(): boolean {
+    return !!this.draft.length || !!this.baseSaved?.edits.length && !!this.undoHistory.length;
   }
 
   private clearProposal(): void {
-    this.proposal?.restore();
+    this.proposal?.ledger.restore();
     this.proposal = null;
-    this.pendingEdit = null;
   }
 
   private changeMode(mode: EditorStatus["mode"]): void {
     if (this.mode !== mode) {
       this.clearProposal();
       this.mode = mode;
+      if (this.selected) {
+        const picked = this.pickedElement ?? this.selected;
+        this.selected = mode === "rearrange" ? adjustableBlock(picked) : picked;
+        this.picking = !this.selected || this.picking;
+      }
+      this.hover = this.hoverSource = null;
       this.revision++;
       this.message = mode === "enhance" ? "Describe an enhancement in the Configuration Center." : "";
     }
@@ -515,12 +573,8 @@ class LayoutEditor {
       return false;
     }
     const edit: LayoutEdit = { kind: "enhance", target, enhancement };
-    const ledger = new TransactionLedger();
-    const ok = this.tryEdit(ledger, edit);
-    if (ok) {
-      this.proposal = ledger;
-      this.pendingEdit = edit;
-    }
+    this.proposal = this.tryEdit(edit);
+    const ok = this.proposal !== null;
     this.message = ok ? "Enhancement preview. Keep it or revert it in the Configuration Center."
       : "That enhancement does not fit this selection.";
     this.render();
@@ -528,11 +582,9 @@ class LayoutEditor {
   }
 
   private keepEnhancement(): void {
-    if (!this.pendingEdit || !this.proposal) return;
-    this.draft.push(this.pendingEdit);
-    this.retained.push(this.proposal);
+    if (!this.proposal) return;
+    this.recordEdit(this.proposal);
     this.proposal = null;
-    this.pendingEdit = null;
     this.message = "Enhancement kept in the draft.";
   }
 
@@ -542,30 +594,58 @@ class LayoutEditor {
   }
 
   private pick(event: MouseEvent): void {
-    if (!this.active || !this.picking || this.comparing) return;
-    const node = this.pointTarget(event);
-    if (!node) return;
+    if (this.suppressDragClick && event.detail > 0) {
+      // A canceled gesture can release capture before the browser dispatches click.
+      this.suppressDragClick = false;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      return;
+    }
+    if (!this.active || this.comparing || this.saving || (!this.picking && !this.selected)) return;
+    const path = event.composedPath();
+    if (path.includes(this.host)) return;
     event.preventDefault();
     event.stopImmediatePropagation();
-    this.select(node);
-    this.picking = false;
+    if (this.picking) {
+      const node = path.find(isPageElement);
+      if (node) this.select(node);
+      else this.startPicking();
+    } else if (this.selected && !path.includes(this.selected)) {
+      this.startPicking();
+    }
     this.render();
   }
 
   private select(node: HTMLElement): void {
     this.clearProposal();
-    this.selected = node;
-    this.hover = null;
+    this.pickedElement = node;
+    this.selected = this.mode === "rearrange" ? adjustableBlock(node) : node;
+    this.picking = !this.selected;
+    this.hover = this.hoverSource = null;
+    this.revision++;
+    this.message = this.selected ? "" : "Pick a block with visible space to resize.";
+  }
+
+  private startPicking(): void {
+    this.clearProposal();
+    this.selected = this.pickedElement = this.hover = this.hoverSource = null;
+    this.picking = true;
     this.revision++;
     this.message = "";
+  }
+
+  private mainSectionForSelection(): HTMLElement | null {
+    const main = this.selected?.closest<HTMLElement>("main, [role=main], #main-content");
+    return main && main !== this.selected && adjustableBlock(main) === main ? main : null;
   }
 
   private hoverAt(event: PointerEvent): void {
     if (!this.active || !this.picking || this.comparing || this.drag || this.geometryDrag) return;
     const node = this.pointTarget(event);
-    if (node === this.hover) return;
-    this.hover = node;
-    this.outline(this.element(".hover"), node?.getBoundingClientRect());
+    if (node === this.hoverSource) return;
+    this.hoverSource = node;
+    this.hover = this.mode === "rearrange" && node ? adjustableBlock(node) : node;
+    this.outline(this.element(".hover"), this.hover?.getBoundingClientRect());
   }
 
   private outline(element: HTMLElement, rect: Rect | undefined): void {
@@ -592,13 +672,16 @@ class LayoutEditor {
     const handles = this.element(".selection-controls");
     const reorder = this.element(".handle");
     const position = this.element(".position-handle");
+    const reset = this.element<HTMLButtonElement>(".reset-block");
     const visible = !!rect && rect.width > 0 && rect.height > 0 &&
       this.mode === "rearrange" && rect.y + rect.height > 0 && rect.y < innerHeight;
     const geometry = visible && !!node && (this.geometryDrag !== null ||
       !!measured && canAdjustGeometry(node) && !!anchorFor(node));
     reorder.hidden = !visible || !node || movablePeers(node).length === 0;
     position.hidden = !geometry;
-    handles.hidden = reorder.hidden && position.hidden;
+    reset.hidden = !visible || !node || !this.changed.has(node);
+    reset.disabled = this.saving || this.geometryDrag !== null;
+    handles.hidden = reorder.hidden && position.hidden && reset.hidden;
     if (rect && !handles.hidden) {
       handles.style.top = Math.max(4, rect.y - handles.offsetHeight - 2) + "px";
       handles.style.left = Math.max(4, Math.min(innerWidth - handles.offsetWidth - 4,
@@ -618,10 +701,6 @@ class LayoutEditor {
     }
   }
 
-  private canResize(node: HTMLElement): boolean {
-    return canAdjustGeometry(node) && !!inspectGeometry(node) && !!anchorFor(node);
-  }
-
   private render(): void {
     this.element(".bar").hidden = !this.active;
     if (this.active) {
@@ -629,11 +708,10 @@ class LayoutEditor {
       const peerCount = this.mode === "rearrange" && this.selected ? movablePeers(this.selected).length : 0;
       button("up").disabled = button("down").disabled = this.comparing || !peerCount || this.saving;
       button("parent").disabled = !this.selected || !pageParent(this.selected) || this.comparing || this.saving;
-      button("block").hidden = this.mode !== "rearrange" || !this.selected || !!peerCount ||
-        this.canResize(this.selected);
-      button("block").disabled = this.comparing || this.saving;
-      button("undo").disabled = !this.draft.length || this.saving;
-      button("finish").disabled = !this.draft.length || this.comparing || !!this.pendingEdit || this.saving;
+      button("main").hidden = this.mode !== "rearrange" || this.comparing || !this.mainSectionForSelection();
+      button("main").disabled = this.saving;
+      button("undo").disabled = (!this.draft.length && !this.undoHistory.length) || this.saving;
+      button("finish").disabled = !this.canFinish() || this.comparing || !!this.proposal || this.saving;
       button("exit").disabled = this.saving;
       button("pick").disabled = this.comparing || this.saving;
       for (const name of ["rearrange", "enhance"]) button(name).setAttribute("aria-pressed", String(this.mode === name));
@@ -643,9 +721,9 @@ class LayoutEditor {
       const selected = elementDescription(this.selected);
       this.element(".meta").textContent = this.message || (this.comparing ? "Showing the original page." :
         this.picking && !selected ? "Click an element on the page. Press Escape to stop picking." :
-          selected ? selected + (this.selected && this.canResize(this.selected)
+          selected ? selected + (this.mode === "rearrange"
             ? " selected. Use Position to move it, or drag any edge or corner."
-            : peerCount ? " selected. Use Reorder to move among siblings." : " selected. Select the movable block for more options.") :
+            : " selected.") :
             "Pick an element or open Enhance in the Configuration Center.");
     }
     this.drawSelection();
@@ -662,20 +740,29 @@ class LayoutEditor {
         this.changeMode("enhance");
         void chrome.runtime.sendMessage({ type: "ALTVIEW_AUTHORING_OPEN_PANEL" }).catch(() => {});
         break;
-      case "pick": this.picking = !this.picking; this.hover = null; break;
+      case "pick":
+        if (this.picking && !this.selected) {
+          this.picking = false;
+          this.hover = this.hoverSource = null;
+        } else this.startPicking();
+        break;
       case "parent": {
         const parent = this.selected && pageParent(this.selected);
         if (parent) this.select(parent);
         break;
       }
-      case "block": {
-        const block = this.selected && movableBlock(this.selected);
-        if (block) this.select(block);
-        else this.message = "No recognizable block nearby can be rearranged.";
+      case "main": {
+        const main = this.mainSectionForSelection();
+        if (main) this.select(main);
         break;
       }
+      case "reset-block": this.resetSelected(); break;
       case "up": case "down": this.moveBy(action === "up" ? -1 : 1); break;
-      case "undo": this.draft.pop(); this.revision++; this.applyView(); break;
+      case "undo":
+        this.draft = this.undoHistory.pop() ?? this.draft.slice(0, -1);
+        this.revision++;
+        this.applyView();
+        break;
       case "original": this.comparing = !this.comparing; this.revision++; this.applyView(); break;
       case "finish": this.element(".save").hidden = false; this.element("input").focus(); break;
       case "exit": this.cancel(); break;
@@ -706,13 +793,12 @@ class LayoutEditor {
     if (source.parentElement === peer.parentElement &&
         (side === "before" ? source.nextElementSibling === peer : peer.nextElementSibling === source)) return;
     const edit: LayoutEdit = { kind: "move", source: sourceAnchor, peer: peerAnchor, side };
-    const ledger = new TransactionLedger();
-    if (!this.tryEdit(ledger, edit)) {
+    const applied = this.tryEdit(edit);
+    if (!applied) {
       this.message = "The surrounding page could not safely fit this move.";
       return;
     }
-    this.retained.push(ledger);
-    this.draft.push(edit);
+    this.recordEdit(applied);
     this.revision++;
     this.picking = true;
     this.message = elementDescription(source) + " moved. Click another element to continue.";
@@ -737,6 +823,7 @@ class LayoutEditor {
       offsetX: event.clientX - sourceRect.left, offsetY: event.clientY - sourceRect.top,
       preview: new TransactionLedger(), target: null, side: "before",
     };
+    this.suppressDragClick = true;
     this.element(".handle").setPointerCapture(event.pointerId);
     this.drag.preview.setStyle(source, "opacity", "0.24", "important");
     const ghost = this.element(".ghost");
@@ -822,6 +909,7 @@ class LayoutEditor {
       handle, mode, pointer: event.pointerId, x: event.clientX, y: event.clientY,
       base, preview: new TransactionLedger(), delta: null,
     };
+    this.suppressDragClick = true;
     this.picking = false;
     handle.setPointerCapture(event.pointerId);
     event.preventDefault();
@@ -898,13 +986,12 @@ class LayoutEditor {
       return;
     }
     const edit: LayoutEdit = { kind: "geometry", target, delta };
-    const ledger = new TransactionLedger();
-    if (!this.tryEdit(ledger, edit)) {
+    const applied = this.tryEdit(edit);
+    if (!applied) {
       this.message = "That position or size does not fit in the available space.";
       return;
     }
-    this.retained.push(ledger);
-    this.draft.push(edit);
+    this.recordEdit(applied);
     this.revision++;
     this.picking = true;
     const change = delta.width || delta.height ? "Size changed." : "Position changed.";
@@ -912,7 +999,7 @@ class LayoutEditor {
   }
 
   private async save(): Promise<void> {
-    if (this.saving || !this.active || this.comparing || !this.draft.length || this.pendingEdit) return;
+    if (this.saving || !this.active || this.comparing || !this.canFinish() || this.proposal) return;
     const layout = readLayout({ version: 1, name: this.element<HTMLInputElement>(".save input").value, edits: this.draft });
     if (!layout) return;
     if (this.applyView() !== this.draft.length) {
