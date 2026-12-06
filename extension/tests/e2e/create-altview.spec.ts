@@ -93,7 +93,7 @@ test("creates a Reddit layout from Configuration Center and replays both edit mo
     await expect(editor.getByRole("region", { name: "Create AltView" })).toBeHidden();
   }
 
-  await config.getByRole("button", { name: "Use original Reddit" }).click();
+  await config.getByRole("button", { name: "Use original page" }).click();
   await expect(articles.first()).toHaveAttribute("id", "split");
   await expect(index).toHaveCount(0);
   await config.getByRole("button", { name: "Use saved layout" }).click();
@@ -241,3 +241,188 @@ test("positions and resizes a sidebar card, then uses the released space for the
   await page.setViewportSize({ width: 1520, height: 900 });
   await expect.poll(async () => (await bounds(sidebar)).width).toBeCloseTo(startingBox.width + 56);
 });
+
+
+async function configureForUrl(config: Page, extensionId: string, initialUrl: string) {
+  await config.addInitScript((url) => {
+    const query = chrome.tabs.query.bind(chrome.tabs);
+    Object.defineProperty(chrome.tabs, "query", {
+      value: async (info: chrome.tabs.QueryInfo) => {
+        if (!info.active || !info.currentWindow) return query(info);
+        const tabs = await query({});
+        const target = tabs.find((tab) => tab.url === url);
+        return target ? [target] : [];
+      },
+    });
+  }, initialUrl);
+  await config.goto("chrome-extension://" + extensionId + "/config.html");
+}
+
+test("reclaims empty tracks on the Reddit home URL and scopes the saved layout to that URL", async ({ context, extensionId }) => {
+  const home = "https://www.reddit.com/?feed=home";
+  const alternate = "https://www.reddit.com/?feed=latest";
+  const markup = `<!doctype html><meta charset="utf-8"><title>Reddit home</title>
+    <style>
+      body { margin: 35px; font: 16px system-ui; }
+      .rail { display:grid; grid-template-columns:220px 100px 180px; }
+      .clip { overflow:hidden; }
+      .empty { background:#fff; }
+      #recent { box-sizing:border-box; width:100%; height:100px; padding:10px; border:1px solid #222; }
+      .stack { display:grid; grid-template-rows:100px 70px 90px; width:220px; margin-top:28px; }
+      #notes { box-sizing:border-box; height:100px; padding:10px; border:1px solid #222; }
+    </style>
+    <main>
+      <div class="rail">
+        <div class="clip"><article id="recent"><h2>Recent posts</h2><a href="#notes">Read notes</a></article></div>
+        <div class="empty" id="gutter"></div>
+        <aside id="neighbor">Leave this panel in place</aside>
+      </div>
+      <div class="stack">
+        <div class="clip"><section id="notes"><h2>Notes</h2><p>Leave text readable</p></section></div>
+        <div class="empty" id="vertical-gap"></div>
+        <section id="below">Leave this section in place</section>
+      </div>
+    </main>`;
+  const page = await context.newPage();
+  await page.setViewportSize({ width: 1400, height: 900 });
+  await page.route("https://www.reddit.com/**", route => route.fulfill({ contentType: "text/html", body: markup }));
+  await page.goto(home);
+  const config = await context.newPage();
+  await configureForUrl(config, extensionId, home);
+  await config.getByRole("button", { name: "Create AltView", exact: true }).click();
+  const editor = page.locator("#altview-layout-editor");
+  const recent = page.locator("#recent");
+  const gutter = page.locator("#gutter");
+  const neighborX = (await bounds(page.locator("#neighbor"))).x;
+  const belowY = (await bounds(page.locator("#below"))).y;
+  const resize = editor.getByRole("button", { name: "Resize selected element" });
+
+  await recent.click({ position: { x: 6, y: 6 } });
+  await dragBy(page, resize, 64, 0, async () => {
+    await expect.poll(async () => (await bounds(recent)).width).toBe(284);
+    expect((await bounds(gutter)).width).toBe(36);
+  });
+  expect((await bounds(page.locator("#neighbor"))).x).toBe(neighborX);
+  await expect(recent.getByRole("link")).toBeVisible();
+
+  await editor.getByRole("button", { name: "Pick element" }).click();
+  await page.locator("#notes").click({ position: { x: 6, y: 6 } });
+  await dragBy(page, resize, 0, 32);
+  expect((await bounds(page.locator("#notes"))).height).toBe(132);
+  expect((await bounds(page.locator("#vertical-gap"))).height).toBe(38);
+  expect((await bounds(page.locator("#below"))).y).toBe(belowY);
+
+  await editor.getByRole("button", { name: "Show original" }).click();
+  expect((await bounds(gutter)).width).toBe(100);
+  expect((await bounds(page.locator("#vertical-gap"))).height).toBe(70);
+  await editor.getByRole("button", { name: "Show draft" }).click();
+  await editor.getByRole("button", { name: "Finish" }).click();
+  await editor.getByRole("button", { name: "Save and use" }).click();
+  await expect(editor.getByRole("region", { name: "Create AltView" })).toBeHidden();
+
+  await page.evaluate(url => history.pushState({}, "", url), alternate);
+  await expect.poll(async () => (await bounds(recent)).width).toBe(220);
+  await page.evaluate(url => history.pushState({}, "", url), home);
+  await expect.poll(async () => (await bounds(recent)).width).toBe(284);
+  await page.goto(alternate);
+  await expect.poll(async () => (await bounds(recent)).width).toBe(220);
+  await page.goto(home);
+  await expect.poll(async () => (await bounds(gutter)).width).toBe(36);
+  expect((await bounds(page.locator("#vertical-gap"))).height).toBe(38);
+});
+
+test("widens a clipped Recent Posts rail into the right gutter without shifting the feed", async ({ context, extensionId }) => {
+  const url = "https://www.reddit.com/?feed=home";
+  const page = await context.newPage();
+  await page.setViewportSize({ width: 1665, height: 900 });
+  await page.route(url, route => route.fulfill({ contentType: "text/html", body: `<!doctype html>
+    <title>Reddit home right rail</title>
+    <style>
+      body { margin: 56px 0 0; font: 16px system-ui; }
+      .grid { display:grid; grid-template-columns:732px 316px; gap:24px; margin-left:433px; width:1072px; }
+      #right-sidebar-container { display:flex; position:sticky; overflow-x:hidden; }
+      #right-sidebar-contents { flex:1; min-width:0; }
+      recent-posts { display:block; width:100%; background:#eee; }
+      main { background:#eee; padding:16px; }
+    </style>
+    <div class="grid">
+      <main id="main-content"><h2>Home feed</h2></main>
+      <div id="right-sidebar-container"><div id="right-sidebar-contents"><recent-posts></recent-posts></div></div>
+      <aside style="display:contents"></aside>
+    </div>
+    <script>
+      const recent = document.querySelector("recent-posts");
+      recent.attachShadow({mode:"open"}).innerHTML =
+        '<div style="padding:16px"><h3>Recent Posts</h3><p>Latest discussion</p></div>';
+      recent.append(document.createTextNode(performance.timeOrigin));
+    </script>` }));
+  await page.goto(url);
+  const config = await context.newPage();
+  await configureForUrl(config, extensionId, url);
+  await config.getByRole("button", { name: "Create AltView", exact: true }).click();
+  const editor = page.locator("#altview-layout-editor");
+  const recent = page.locator("recent-posts");
+  const rail = page.locator("#right-sidebar-container");
+  const feed = page.locator("#main-content");
+  const original = await bounds(recent);
+  const originalFeed = await bounds(feed);
+
+  await page.getByRole("heading", { name: "Recent Posts" }).click();
+  await editor.getByRole("button", { name: "Select movable block" }).click();
+  const position = editor.getByRole("button", { name: "Move selected element into whitespace" });
+  await dragBy(page, position, 48, 0, async () => {
+    await expect.poll(async () => (await bounds(recent)).x).toBe(original.x + 48);
+    expect((await bounds(recent)).width).toBe(original.width);
+  });
+  const resize = editor.getByRole("button", { name: "Resize selected element" });
+  await dragBy(page, resize, 56, 0, async () => {
+    await expect.poll(async () => (await bounds(recent)).width).toBe(original.width + 56);
+    expect((await bounds(rail)).width).toBe(original.width + 104);
+  });
+  expect(await bounds(feed)).toEqual(originalFeed);
+  await editor.getByRole("button", { name: "Pick element" }).click();
+  await feed.click({ position: { x: 6, y: 6 } });
+  await dragBy(page, resize, 48, 0);
+  expect((await bounds(feed)).width).toBe(originalFeed.width + 48);
+
+  await editor.getByRole("button", { name: "Show original" }).click();
+  expect(await bounds(recent)).toEqual(original);
+  expect(await bounds(feed)).toEqual(originalFeed);
+  await editor.getByRole("button", { name: "Show draft" }).click();
+  await editor.getByRole("button", { name: "Finish" }).click();
+  await editor.getByRole("button", { name: "Save and use" }).click();
+  await expect(editor.getByRole("region", { name: "Create AltView" })).toBeHidden();
+  await page.reload();
+  await expect.poll(async () => (await bounds(recent)).x).toBe(original.x + 48);
+  expect((await bounds(recent)).width).toBe(original.width + 56);
+  expect((await bounds(feed)).width).toBe(originalFeed.width + 48);
+});
+
+for (const url of [
+  "https://www.reddit.com/r/MechanicalKeyboards/comments/layout-pilot/?sort=old",
+  "https://layout-example.com/notes",
+]) {
+  test(`creates and replays an exact-page layout at ${url}`, async ({ context, extensionId }) => {
+    const markup = (await readFile("tests/fixtures/reddit-community-feed.html", "utf8"))
+      .replace(/<\/?shreddit-feed[^>]*>/g, "");
+    const page = await context.newPage();
+    await page.route(new URL(url).origin + "/**", route => route.fulfill({ contentType: "text/html", body: markup }));
+    await page.goto(url);
+    const config = await context.newPage();
+    await configureForUrl(config, extensionId, url);
+    await config.getByRole("button", { name: "Create AltView", exact: true }).click();
+    const editor = page.locator("#altview-layout-editor");
+    const articles = page.locator("main > article");
+    await articles.nth(1).click({ position: { x: 6, y: 6 } });
+    await editor.getByRole("button", { name: "Move earlier" }).click();
+    await expect(articles.first()).toHaveAttribute("id", "switches");
+    await editor.getByRole("button", { name: "Finish" }).click();
+    await editor.getByRole("button", { name: "Save and use" }).click();
+    await expect(editor.getByRole("region", { name: "Create AltView" })).toBeHidden();
+    await page.reload();
+    await expect(articles.first()).toHaveAttribute("id", "switches");
+    await page.goto(new URL("/another-page", url).href);
+    await expect(articles.first()).toHaveAttribute("id", "split");
+    if (new URL(url).hostname !== "www.reddit.com") await expect(editor).toHaveCount(0);
+  });
+}

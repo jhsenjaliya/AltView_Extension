@@ -1,12 +1,11 @@
 import type { Enhancement, LayoutAnchor, LayoutEdit } from "../shared/layout-authoring";
 import { TransactionLedger } from "./adapters/transaction-ledger";
-import { applyGeometry } from "./layout-geometry";
+import { applyGeometry, inspectGeometry } from "./layout-geometry";
 
 export const EDITOR_HOST = "altview-layout-editor";
 const OWNED = "[data-altview-created], #" + EDITOR_HOST;
 const PROTECTED = "script, style, link, template, iframe, object, embed, nav, form, input, textarea, select, dialog, [contenteditable=true]";
 const HEADINGS = "h1, h2, h3, h4, [role=heading], shreddit-post [slot=title]";
-const POSTS = "shreddit-post, article, [data-testid=post-container]";
 const STABLE_REGION = "main, [role=main], shreddit-feed, #right-sidebar-container, aside";
 const MAX_MATCHES = 1200;
 
@@ -24,20 +23,21 @@ function hash(text: string): string {
   return (value >>> 0).toString(16).padStart(8, "0");
 }
 
-function identity(node: HTMLElement): string {
+function identity(node: HTMLElement, legacy = false): string {
   const semanticId = node.id && !/^(?:ember\d+|radix|:r)/i.test(node.id) ? node.id : "";
   const post = node.matches("shreddit-post") ? node : node.querySelector("shreddit-post");
   const postId = post?.getAttribute("post-id") || post?.id;
   if (postId && /^t3_[a-z0-9]+$/i.test(postId)) return postId;
   if (semanticId) return semanticId;
+  if (!legacy && node.localName === "recent-posts" && node.closest("#right-sidebar-container")) return "recent-posts";
   if (node.matches(STABLE_REGION)) return node.localName + ":" + (node.getAttribute("role") ?? "");
   const heading = node.matches(HEADINGS) ? node : node.querySelector(HEADINGS);
   return (heading?.textContent || node.getAttribute("aria-label") || node.textContent || "")
     .slice(0, 180).replace(/\s+/g, " ").trim();
 }
 
-function fingerprint(node: HTMLElement): string | null {
-  const value = identity(node);
+function fingerprint(node: HTMLElement, legacy = false): string | null {
+  const value = identity(node, legacy);
   if (!value || !node.parentElement) return null;
   const region = node.parentElement.closest(STABLE_REGION);
   const structure = [node.parentElement.localName, node.getAttribute("role"), region?.localName, region?.id].join("/");
@@ -49,7 +49,8 @@ export function resolveAnchor(anchor: LayoutAnchor): HTMLElement | null {
   const candidates = document.getElementsByTagName(anchor.tag);
   if (candidates.length > MAX_MATCHES) return null;
   for (const node of Array.from(candidates)) {
-    if (!isPageElement(node) || fingerprint(node) !== anchor.signature) continue;
+    if (!isPageElement(node) || (fingerprint(node) !== anchor.signature &&
+        (anchor.tag !== "recent-posts" || fingerprint(node, true) !== anchor.signature))) continue;
     if (result) return null;
     result = node;
   }
@@ -65,7 +66,8 @@ export function anchorFor(node: HTMLElement): LayoutAnchor | null {
 }
 
 export function canAdjustGeometry(node: HTMLElement): boolean {
-  return isPageElement(node) && !node.matches("a, button, summary, header, footer, h1, h2, h3, h4, td, th, tr") &&
+  return isPageElement(node) && node.getRootNode() === document &&
+    !node.matches("a, button, summary, header, footer, h1, h2, h3, h4, td, th, tr") &&
     !node.querySelector("form, iframe, object, embed, dialog, [contenteditable=true]");
 }
 
@@ -100,8 +102,11 @@ export function movablePeers(node: HTMLElement): HTMLElement[] {
 export function pageTarget(): HTMLElement | null {
   const feed = document.querySelector("shreddit-feed");
   if (isPageElement(feed)) return feed;
-  const main = document.querySelector("main, [role=main], #main-content");
-  return isPageElement(main) && main.querySelector(POSTS) ? main : null;
+  for (const candidate of document.querySelectorAll("main, [role=main], #main-content")) {
+    if (isPageElement(candidate)) return candidate;
+  }
+  const body = document.body;
+  return body?.children.length && body.getClientRects().length ? body : null;
 }
 
 export function pageParent(node: HTMLElement): HTMLElement | null {
@@ -112,7 +117,8 @@ export function pageParent(node: HTMLElement): HTMLElement | null {
 
 export function movableBlock(node: HTMLElement): HTMLElement | null {
   for (let candidate: HTMLElement | null = node; candidate; candidate = pageParent(candidate)) {
-    if (movablePeers(candidate).length && anchorFor(candidate)) return candidate;
+    if ((movablePeers(candidate).length || canAdjustGeometry(candidate) && inspectGeometry(candidate)) &&
+        anchorFor(candidate)) return candidate;
   }
   return null;
 }
@@ -177,7 +183,8 @@ function enhance(ledger: TransactionLedger, target: HTMLElement, enhancement: En
     card.append(list);
   }
   shadow.append(style, card);
-  if (!target.parentElement || target.parentElement === document.body && target.matches("main, [role=main]")) {
+  if (target === document.body || !target.parentElement ||
+      target.parentElement === document.body && target.matches("main, [role=main]")) {
     target.prepend(host);
   } else if (target.matches("li, td, th, tr")) {
     // Keep the markup valid. Table row enhancement needs a dedicated renderer.
@@ -196,7 +203,7 @@ export function applyEdit(ledger: TransactionLedger, edit: LayoutEdit): boolean 
   }
   if (edit.kind === "enhance") {
     const target = edit.target ? resolveAnchor(edit.target) : pageTarget();
-    return !!target && isPageElement(target) && enhance(ledger, target, edit.enhancement);
+    return !!target && (target === document.body || isPageElement(target)) && enhance(ledger, target, edit.enhancement);
   }
   const source = resolveAnchor(edit.source);
   const peer = resolveAnchor(edit.peer);

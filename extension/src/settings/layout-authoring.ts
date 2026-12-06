@@ -1,5 +1,5 @@
 import {
-  redditLayoutKey,
+  authoringUrl,
   type EditorStatus,
   type Enhancement,
 } from "../shared/layout-authoring";
@@ -52,7 +52,7 @@ export function initializeLayoutAuthoring(): void {
     manage.hidden = !state?.saved && !state?.active;
     mode.hidden = back.hidden = !state?.active;
     original.hidden = !state?.saved || !!state.active;
-    original.textContent = state?.original ? "Use saved layout" : "Use original Reddit";
+    original.textContent = state?.original ? "Use saved layout" : "Use original page";
     enhance.hidden = !state?.active || state.mode !== "enhance";
     const selected = selection.options[0];
     selected.disabled = !state?.selection;
@@ -78,11 +78,11 @@ export function initializeLayoutAuthoring(): void {
       }
       tabId = id;
       tabUrl = tab?.url;
-      if (tabUrl && !redditLayoutKey(tabUrl)) {
+      if (tabUrl && !authoringUrl(tabUrl)) {
         state = undefined;
         reflect();
         start.disabled = true;
-        show("Open a Reddit feed to create a layout.");
+        show("Open a regular website to create a layout.");
         return;
       }
       const next = (await send("status"))?.state;
@@ -97,7 +97,7 @@ export function initializeLayoutAuthoring(): void {
   async function closeConfiguration(windowId: number): Promise<void> {
     try {
       // getContexts reports windowId -1 for the global panel in current Chrome.
-      // The active Reddit tab gives us the actual browser window to close.
+      // The active page tab gives us the actual browser window to close.
       if (chrome.sidePanel?.close) {
         await chrome.sidePanel.close({ windowId });
       } else {
@@ -116,27 +116,27 @@ export function initializeLayoutAuthoring(): void {
     reflect();
     try {
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-      if (typeof tab?.id !== "number" || !tab.url || !redditLayoutKey(tab.url)) {
-        show("Open a Reddit feed. If it’s already open, check AltView’s site access in Chrome.");
+      if (typeof tab?.id !== "number" || !tab.url || !authoringUrl(tab.url)) {
+        show("Open a website and check AltView’s site access in Chrome.");
         return;
       }
       tabId = tab.id;
       tabUrl = tab.url;
-      // An already open Reddit tab may predate the new static content script.
+      // Start the editor in the top frame of the page the user chose.
       if (!await send("status")) {
         await chrome.scripting.executeScript({ target: { tabId }, files: ["authoring.js"] });
       }
       const opened = await send("start", { url: tab.url });
       if (!opened?.ok) {
-        show(opened?.reason ?? "Reload the Reddit feed and try again.");
+        show(opened?.reason ?? "Reload the page and try again.");
         return;
       }
       state = opened.state;
       reflect();
-      show("Pick an element on the Reddit page to start.");
+      show("Pick an element on the page to start.");
       await closeConfiguration(tab.windowId);
     } catch {
-      show("Could not open the page editor. Reload the Reddit feed and check AltView’s site access if it still won’t open.");
+      show("Could not open the page editor. Reload the page and check AltView’s site access in Chrome.");
     } finally {
       starting = false;
       reflect();

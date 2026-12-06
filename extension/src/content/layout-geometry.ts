@@ -2,6 +2,7 @@ import { MAX_GEOMETRY_DELTA, type GeometryDelta } from "../shared/layout-authori
 import type { Rect } from "../shared/types";
 import { TransactionLedger } from "./adapters/transaction-ledger";
 import { buildContentMap, type ContentMap } from "./content-map";
+import { isLayoutSpacer, reclaimAdjacentSpace } from "./layout-spacing";
 
 const EDGE_TOLERANCE = 2;
 const MIN_WIDTH = 64;
@@ -92,7 +93,9 @@ export function fitsGeometry(base: ElementGeometry, rect: Rect): boolean {
 }
 
 export function measureOccupiedSpace(base: ElementGeometry, region: Rect): ContentMap {
-  return buildContentMap(base.node.ownerDocument, undefined, { exclude: base.node, region });
+  return buildContentMap(base.node.ownerDocument, undefined, {
+    exclude: base.node, region, ignorePaint: isLayoutSpacer,
+  });
 }
 
 export function measureDragSpace(base: ElementGeometry): ContentMap {
@@ -148,14 +151,34 @@ export function matchesGeometry(base: ElementGeometry, wanted: Rect, actual: Rec
     node.scrollHeight - node.clientHeight <= Math.max(base.verticalOverflow, 0) + EDGE_TOLERANCE;
 }
 
+function makeRoom(
+  ledger: TransactionLedger, base: ElementGeometry, wanted: Rect, delta: GeometryDelta,
+): ElementGeometry | null {
+  const beyondRightClip = wanted.x + wanted.width >
+    Math.max(base.clip.x + base.clip.width, base.rect.x + base.rect.width) + EDGE_TOLERANCE;
+  const horizontal = delta.width > 0 || delta.x > 0 && beyondRightClip;
+  const vertical = delta.height > 0;
+  if (!horizontal && !vertical) return fitsGeometry(base, wanted) ? base : null;
+  reclaimAdjacentSpace(ledger, base.node, wanted, { width: horizontal, height: vertical, outerGutter: beyondRightClip });
+  const newGeometry = inspectGeometry(base.node);
+  if (!newGeometry) return null;
+  if (!delta.width && Math.abs(newGeometry.rect.width - base.rect.width) > EDGE_TOLERANCE) {
+    // Stretching a parent can also stretch its child; a position edit keeps the child's width.
+    writeGeometry(ledger, newGeometry, { x: 0, y: 0, width: base.rect.width - newGeometry.rect.width, height: 0 });
+  }
+  const bounds = { ...base, clip: newGeometry.clip };
+  return fitsGeometry(bounds, wanted) ? bounds : null;
+}
+
 export function applyGeometry(ledger: TransactionLedger, node: HTMLElement, delta: GeometryDelta): boolean {
   const base = inspectGeometry(node);
   if (!base) return false;
   const wanted = adjustedRect(base, delta);
-  if (!fitsGeometry(base, wanted)) return false;
+  const bounds = makeRoom(ledger, base, wanted, delta);
+  if (!bounds) return false;
   writeGeometry(ledger, base, delta);
   const actual = rectOf(node);
-  return fitsGeometry(base, actual) && matchesGeometry(base, wanted, actual, delta) &&
+  return fitsGeometry(bounds, actual) && matchesGeometry(base, wanted, actual, delta) &&
     hasClearSpace(base, actual, measureOccupiedSpace(base, actual));
 }
 
@@ -165,11 +188,13 @@ export function previewGeometry(
   if (!base.node.isConnected) return false;
   const wanted = adjustedRect(base, delta);
   const isResize = Boolean(delta.width || delta.height);
-  if (!fitsGeometry(base, wanted) || (!isResize && !hasClearSpace(base, wanted, map))) return false;
+  if (!isResize && !hasClearSpace(base, wanted, map)) return false;
+  const bounds = makeRoom(ledger, base, wanted, delta);
+  if (!bounds) return false;
   writeGeometry(ledger, base, delta);
   const actual = rectOf(base.node);
-  if (!fitsGeometry(base, actual) || !matchesGeometry(base, wanted, actual, delta)) return false;
-  // Resizing an in-flow card can push following siblings away from their old positions.
+  if (!fitsGeometry(bounds, actual) || !matchesGeometry(base, wanted, actual, delta)) return false;
+  // Resizing can push following siblings away from their old positions.
   return hasClearSpace(base, actual, map) ||
     (isResize && hasClearSpace(base, actual, measureOccupiedSpace(base, actual)));
 }

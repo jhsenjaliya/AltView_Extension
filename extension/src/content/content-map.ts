@@ -260,7 +260,7 @@ function indexBoxes(boxes: ContentBox[]): Map<number, number[]> {
 export function buildContentMap(
   doc: Document = document,
   nodeBudget = CONTENT_MAP_NODE_BUDGET,
-  options?: { exclude: Element; region: Rect },
+  options?: { exclude: Element; region: Rect; ignorePaint?: (node: Element, style: CSSStyleDeclaration) => boolean },
 ): ContentMap {
   const view = doc.defaultView ?? window;
   const viewportWidth = view.innerWidth;
@@ -349,7 +349,7 @@ export function buildContentMap(
           record(rect, "control", clip);
         }
       } else if (visible && hasDistinctPaint(style, frame.surface) && !isPageSurface(rect) &&
-          (!options || !element.contains(options.exclude))) {
+          (!options || (!element.contains(options.exclude) && !options.ignorePaint?.(element, style)))) {
         record(rect, "painted", clip);
         if (
           rect.width >= 96 &&

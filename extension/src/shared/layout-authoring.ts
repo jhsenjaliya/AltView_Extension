@@ -44,7 +44,25 @@ export interface EditorStatus {
   session: string;
 }
 
-export function redditLayoutKey(href: string): string | null {
+export function authoringUrl(href: string): URL | null {
+  try {
+    const url = new URL(href);
+    if ((url.protocol !== "https:" && url.protocol !== "http:") || url.username || url.password ||
+        url.hostname === "chromewebstore.google.com" ||
+        (url.hostname === "chrome.google.com" && url.pathname.startsWith("/webstore"))) return null;
+    return url;
+  } catch {
+    return null;
+  }
+}
+
+export async function pageLayoutKey(href: string): Promise<string> {
+  const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(href));
+  const digest = Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, "0")).join("");
+  return "altview_url_layout:" + digest;
+}
+
+export function legacyRedditLayoutKey(href: string): string | null {
   let url: URL;
   try {
     url = new URL(href);

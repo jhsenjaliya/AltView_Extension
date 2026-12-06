@@ -7,7 +7,7 @@ This policy covers the AltView Chrome extension, version 0.1.0 and later. It is 
 
 ## Summary
 
-AltView rearranges Google Search results and lets you create a personal layout for a Reddit feed. It works inside your browser. AltView has no servers, analytics, advertising or tracking and does not collect, sell or share your data.
+AltView rearranges Google Search results and lets you create a personal layout for a webpage. It works inside your browser. AltView has no servers, analytics, advertising or tracking and does not collect, sell or share your data.
 
 ## What AltView reads
 
@@ -16,9 +16,9 @@ AltView rearranges Google Search results and lets you create a personal layout f
   which elements are the AI Overview, the results and the extra sections, and their sizes — so it
   can move them into columns. This happens entirely in your browser. AltView does not record,
   store or transmit your search terms, the results or the page content.
-- **Reddit feeds.** The extension declares access to `www.reddit.com` in its manifest. On supported home and community feeds, AltView reads rendered element structure and visible headings to identify move targets, build optional heading indexes, and reapply saved changes.
+- **Page authoring.** The manifest declares access to HTTP and HTTPS pages. AltView reads rendered elements and visible headings to edit the page or restore its saved layout. Outside Reddit, the authoring script loads only when you start editing or revisit a saved URL.
 - **AI enhancement requests.** If you ask for an AI suggestion, the text you enter and the selected HTML tag are processed by Chrome’s on-device model. AltView does not send the request to a remote model or save the prompt. Any note you keep and save in a layout is included as local layout content.
-- **The address of your active tab.** The Configuration Center checks the current address to identify the supported site and page type. A saved Reddit layout is stored by feed or community name. Full visit URLs and URL query strings are not stored.
+- **The address of your active tab.** The Configuration Center checks the current address to identify the supported site and page type. New layouts are stored under a local digest of the exact URL. Raw URLs and query strings are not stored in the layout library.
 
 ## What AltView stores
 
@@ -29,7 +29,7 @@ AltView uses Chrome's extension storage:
 | `chrome.storage.sync` | Your settings: on/off, per-site layout switch, AI Overview side, extra-section placement, source-card, text-size and content-space choices, plus default values for features that are switched off in this version. | If you have turned on Chrome Sync, Chrome synchronises these settings across your signed-in browsers through your Google account, under Google's privacy policy. AltView itself never receives them. |
 | `chrome.storage.session` | For a tab where AltView stepped back after a layout problem: a status name and reason code, used for the toolbar badge. | Nothing about the page is stored. Cleared when the tab loads a new page, closes, or the browser restarts. |
 
-`chrome.storage.local` keeps saved Reddit layouts, local element references, any notes you saved in the layout, and the active view choice. These layouts stay in the current Chrome profile. AltView does not save a prompt transcript, Reddit post bodies, or a record of visits.
+`chrome.storage.local` keeps saved layouts, local element references, any notes you saved in the layout, and the active view choice. These layouts stay in the current Chrome profile. AltView does not save a prompt transcript, Reddit post bodies, or a record of visits.
 
 ## Network requests
 
@@ -47,7 +47,7 @@ including the Limited Use requirements.
 - Turn AltView off with the switch in the Configuration Center; Google's own layout comes back
   immediately.
 - Turn the layout off for Google with **Alternate site view**.
-- Switch a Reddit community to **Use original Reddit**, or revoke Reddit site access in Chrome’s extension settings.
+- Switch a page to **Use original page**, or control site access in Chrome’s extension settings.
 - Uninstall AltView to remove it and its local settings from your browser. If you use Chrome
   Sync, you can manage synced data in your Google Account’s Chrome Sync settings.
 

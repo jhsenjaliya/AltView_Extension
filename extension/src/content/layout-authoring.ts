@@ -1,11 +1,10 @@
 import {
   MAX_GEOMETRY_DELTA,
   MAX_LAYOUT_EDITS,
-  REDDIT_HOST_PERMISSION,
   readEnhancement,
   readGeometryDelta,
   readLayout,
-  redditLayoutKey,
+  authoringUrl,
   type EditorStatus,
   type Enhancement,
   type GeometryDelta,
@@ -78,7 +77,7 @@ const MARKUP = `
   </div>
   <p class="meta" role="status"></p>
   <form class="save" hidden>
-    <label>Layout name <input maxlength="60" required value="My Reddit layout"></label>
+    <label>Layout name <input maxlength="60" required value="My layout"></label>
     <button type="submit" class="primary">Save and use</button>
   </form>
 </section>
@@ -115,7 +114,8 @@ class LayoutEditor {
   private readonly host = document.createElement("div");
   private readonly root = this.host.attachShadow({ mode: "open" });
   private readonly ui = new AbortController();
-  private key = redditLayoutKey(location.href);
+  private key: string | null = null;
+  private legacyKey: string | null = null;
   private lastUrl = location.href;
   private saved: SavedLayout | null = null;
   private baseSaved: SavedLayout | null = null;
@@ -227,8 +227,8 @@ class LayoutEditor {
     return this.root.querySelector<T>(selector)!;
   }
 
-  private onRoute(): void {
-    if (location.href === this.lastUrl) return;
+  private onRoute(): boolean {
+    if (location.href === this.lastUrl) return false;
     this.lastUrl = location.href;
     window.clearTimeout(this.replayTimer);
     window.clearTimeout(this.resizeTimer);
@@ -237,14 +237,15 @@ class LayoutEditor {
     this.original = false;
     this.resetDraft();
     this.clearApplied();
-    this.key = redditLayoutKey(location.href);
+    this.key = this.legacyKey = null;
     this.render();
     void this.loadScope();
+    return true;
   }
 
   private onStorage = (changes: { [key: string]: chrome.storage.StorageChange }, area: string): void => {
     if ((area === "sync" && changes[STORAGE_KEYS.USER_PREFERENCES]) ||
-        (area === "local" && this.key && (changes[this.key] || changes[this.key + ":original"]))) {
+        (area === "local" && [this.key, this.legacyKey].some((key) => key && (changes[key] || changes[key + ":original"])))) {
       void this.loadScope();
     }
   };
@@ -252,13 +253,23 @@ class LayoutEditor {
   private async loadScope(): Promise<void> {
     const generation = ++this.scopeLoad;
     window.clearTimeout(this.replayTimer);
+    const href = this.lastUrl;
+    if (!authoringUrl(href)) return;
+    if (!this.key) {
+      const scope = await chrome.runtime.sendMessage({ type: "ALTVIEW_AUTHORING_SCOPE", url: href }) as {
+        key: string;
+        legacyKey: string | null;
+      } | null;
+      if (!scope || generation !== this.scopeLoad || location.href !== href) return;
+      this.key = scope.key;
+      this.legacyKey = scope.legacyKey;
+    }
     const key = this.key;
-    if (!key) return;
-    const [prefs, values] = await Promise.all([
-      getUserPreferences(),
-      chrome.storage.local.get([key, key + ":original"]),
-    ]);
-    if (generation !== this.scopeLoad || key !== this.key || location.href !== this.lastUrl) return;
+    const legacy = this.legacyKey;
+    const keys = [key, key + ":original"];
+    if (legacy) keys.push(legacy, legacy + ":original");
+    const [prefs, values] = await Promise.all([getUserPreferences(), chrome.storage.local.get(keys)]);
+    if (generation !== this.scopeLoad || location.href !== href) return;
     this.enabled = prefs.enabled;
     if (!this.enabled) {
       this.active = false;
@@ -267,8 +278,8 @@ class LayoutEditor {
       this.render();
       return;
     }
-    this.saved = readLayout(values[key]);
-    this.original = values[key + ":original"] === true;
+    this.saved = readLayout(values[key] ?? (legacy ? values[legacy] : undefined));
+    this.original = (values[key + ":original"] ?? (legacy && !values[key] ? values[legacy + ":original"] : false)) === true;
     if (!this.active) this.replaySaved(generation, 0);
     this.render();
   }
@@ -297,12 +308,16 @@ class LayoutEditor {
   }
 
   private onMessage = (message: unknown, sender: chrome.runtime.MessageSender, reply: (response: unknown) => void): boolean => {
-    if (sender.id !== chrome.runtime.id || sender.url?.split(/[?#]/, 1)[0] !== chrome.runtime.getURL("config.html") ||
-        !message || typeof message !== "object") return false;
+    if (sender.id !== chrome.runtime.id || !message || typeof message !== "object") return false;
     const data = message as Record<string, unknown>;
+    if (!sender.tab && data.type === "ALTVIEW_AUTHORING_ROUTE") {
+      if (!this.onRoute() && !this.key) void this.loadScope();
+      return false;
+    }
+    if (sender.url?.split(/[?#]/, 1)[0] !== chrome.runtime.getURL("config.html")) return false;
     if (data.channel !== "altview-authoring") return false;
     this.onRoute();
-    if (!this.key) return false;
+    if (!authoringUrl(location.href)) return false;
     if (data.command === "status") {
       reply({ ok: true, state: this.status() });
       return false;
@@ -310,7 +325,7 @@ class LayoutEditor {
     if (data.command === "start") {
       void this.loadScope().then(() => {
         if (data.url !== location.href || !this.key) {
-          reply({ ok: false, reason: "The page changed. Try Create AltView again on the new feed." });
+          reply({ ok: false, reason: "The URL changed. Try Create AltView again on the new page." });
           return;
         }
         if (!this.enabled) {
@@ -318,7 +333,7 @@ class LayoutEditor {
           return;
         }
         if (!pageTarget()) {
-          reply({ ok: false, reason: "Reddit’s community feed is not ready. Finish loading the page and try again." });
+          reply({ ok: false, reason: "The page is not ready. Finish loading it and try again." });
           return;
         }
         if (!this.active) this.begin();
@@ -329,7 +344,7 @@ class LayoutEditor {
     if (data.command === "set-original" && typeof data.original === "boolean") {
       this.cancel();
       void chrome.runtime.sendMessage({
-        type: "ALTVIEW_AUTHORING_ORIGINAL", original: data.original,
+        type: "ALTVIEW_AUTHORING_ORIGINAL", url: this.lastUrl, original: data.original,
       }).then(reply).catch(() => reply({ ok: false }));
       return true;
     }
@@ -374,7 +389,7 @@ class LayoutEditor {
     this.draft = this.saved && !this.original ? this.saved.edits.slice() : [];
     this.picking = true;
     this.message = "";
-    this.element<HTMLInputElement>(".save input").value = this.saved?.name ?? "My Reddit layout";
+    this.element<HTMLInputElement>(".save input").value = this.saved?.name ?? "My layout";
     this.applyView();
     this.render();
   }
@@ -569,7 +584,7 @@ class LayoutEditor {
       button("original").setAttribute("aria-pressed", String(this.comparing));
       button("original").textContent = this.comparing ? "Show draft" : "Show original";
       const selected = elementDescription(this.selected);
-      this.element(".meta").textContent = this.message || (this.comparing ? "Showing Reddit’s original layout." :
+      this.element(".meta").textContent = this.message || (this.comparing ? "Showing the original page." :
         this.picking ? "Click an element on the page. Press Escape to stop picking." :
           selected ? selected + (this.selected && canAdjustGeometry(this.selected) && inspectGeometry(this.selected)
             ? " selected. Use Position for nearby whitespace or drag the resize corner."
@@ -599,7 +614,7 @@ class LayoutEditor {
       case "block": {
         const block = this.selected && movableBlock(this.selected);
         if (block) this.select(block);
-        else this.message = "This part of the feed has no compatible sibling blocks to move.";
+        else this.message = "No recognizable block nearby can be rearranged.";
         break;
       }
       case "up": case "down": this.moveBy(action === "up" ? -1 : 1); break;
@@ -855,7 +870,7 @@ class LayoutEditor {
     const url = location.href;
     try {
       const result = await chrome.runtime.sendMessage({
-        type: "ALTVIEW_AUTHORING_SAVE", layout, expected: this.baseSaved,
+        type: "ALTVIEW_AUTHORING_SAVE", url: this.lastUrl, layout, expected: this.baseSaved,
       }) as { ok?: boolean; reason?: string } | undefined;
       if (url !== location.href) return;
       if (!result?.ok) {
@@ -874,7 +889,7 @@ class LayoutEditor {
   }
 }
 
-if (window.top === window && (redditLayoutKey(location.href) || location.origin + "/*" === REDDIT_HOST_PERMISSION) &&
+if (window.top === window && authoringUrl(location.href) &&
     !document.getElementById(EDITOR_HOST)) {
   new LayoutEditor();
 }
