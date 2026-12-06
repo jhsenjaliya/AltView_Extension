@@ -39,6 +39,16 @@ Site Views is the current feature. My Content is an earlier experiment parked fo
 
 ---
 
+## Proposed authoring experience
+
+**Create AltView** would let people design a personal view directly on a supported webpage. Reddit community feeds are the first pilot for authoring. Google Search continues to offer its existing alternate view.
+
+- **Rearrange** starts with the actual page. Pick an HTML element, step up to its containing component or section, and drag it to a compatible spot. The surrounding content reflows as you drag. Keyboard placement offers the same destinations.
+- **Enhance** starts with a selected element and a description of what you want. Chrome’s on-device model can suggest a presentation change or an addition that appears alongside the existing content. AltView validates the suggestion and previews it on the page for approval.
+- **Finish** reviews both kinds of edits in one draft. Save and use it locally, switch back to the original whenever needed, or review a separate public preset before contributing it on GitHub.
+
+The Configuration Center launches the editor and manages saved views. The in-page tools handle selection, movement and preview. [Create AltView proposal](superpowers/plans/2026-12-05-create-altview.md)
+
 ## Configuration Center conventions
 
 The layout controls apply to Site Views. Conventions for My Content are retained here for the parked feature.
