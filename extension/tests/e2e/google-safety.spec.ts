@@ -46,8 +46,8 @@ for (const fixture of [
 ]) {
   test(`${fixture}: stays applied without overlap or sideways scrolling at desktop and zoomed widths`, async ({ page }) => {
     test.setTimeout(90_000);
-    // 1920px at 100%, 125%, 150% and 175% zoom is 1920, 1536, 1280 and ~1100 CSS pixels.
-    for (const width of [1920, 1536, 1280, 1100]) {
+    // 1920px at 100%, 125% and 150% zoom is 1920, 1536 and 1280 CSS pixels.
+    for (const width of [1920, 1536, 1280]) {
       await page.setViewportSize({ width, height: 900 });
       await page.goto(`${FIXTURE_ROOT}/${fixture}.html`);
       await expectState(page, "transformed");
@@ -63,6 +63,21 @@ for (const fixture of [
         expect(measured.rail.right, `${width}px rail inside viewport`).toBeLessThanOrEqual(measured.width + 2);
       }
     }
+  });
+
+  // Results stay where Google puts them, so at 175% zoom (~1100 CSS pixels) the rail beside them
+  // would be too narrow to read: the page keeps Google's own layout, without latching a failure.
+  test(`${fixture}: keeps Google's own layout when the rail would be too narrow`, async ({ page }) => {
+    await page.setViewportSize({ width: 1100, height: 900 });
+    await page.goto(`${FIXTURE_ROOT}/${fixture}.html`);
+    await page.waitForTimeout(2500);
+    expect(await state(page)).toBeUndefined();
+    await expect(page.locator("[data-myspace-managed]")).toHaveCount(0);
+    expect((await geometry(page)).overflow).toBeLessThanOrEqual(2);
+
+    // Widening the window gives the rail room again.
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await expectState(page, "transformed");
   });
 }
 
