@@ -31,8 +31,12 @@ function button(label: string, action: () => void, icon?: string): HTMLButtonEle
     use.setAttribute("href", "#" + icon);
     svg.append(use);
     node.append(svg);
+    node.classList.add("icon-action");
+    node.title = label;
+    node.setAttribute("aria-label", label);
+  } else {
+    node.append(label);
   }
-  node.append(label);
   node.addEventListener("click", action);
   return node;
 }
@@ -202,7 +206,7 @@ export class LayoutLibrary {
     };
     if (isCurrent) {
       if (!currentActive) {
-        const use = action("use", "Use this layout", () => void this.setView("custom", false));
+        const use = action("use", "Use this layout", () => void this.setView("custom", false), "icon-play");
         use.disabled = this.busy || !this.sites.enabled || this.editing;
         actions.append(use);
       }
@@ -212,7 +216,7 @@ export class LayoutLibrary {
     } else {
       const use = action("use", entry.enabled ? "Pause layout" : "Resume layout", () => void this.mutate(entry, "enabled", {
         enabled: !entry.enabled,
-      }));
+      }), entry.enabled ? "icon-pause" : "icon-play");
       use.disabled = this.busy;
       actions.append(use);
     }

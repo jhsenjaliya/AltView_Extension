@@ -99,6 +99,15 @@
         letter-spacing: 0.05em;
       }
 
+      .header-right:has(:checked) .off,
+      .header-right:not(:has(:checked)) .on { display: none; }
+      .header-toggle:focus-visible + .switch-track { outline: 2px solid var(--brand); outline-offset: 2px; }
+      .ghost-btn.icon-action { min-width: 38px; padding: 0; display: inline-grid; place-items: center; }
+      .icon-action .layout-icon { margin: 0; width: 19px; height: 19px; }
+      .icon-action:hover:enabled { background: var(--brand-soft); color: var(--brand); }
+      #featureRequest { display: grid; gap: 8px; }
+      #featureRequest .control { resize: vertical; font-family: inherit; }
+
       .switch-wrap {
         position: relative;
         width: 38px;
@@ -310,10 +319,12 @@
       .site-view-tags { display: flex; flex-wrap: wrap; gap: 5px; }
       .site-view-tags:not(:empty) { margin-top: 7px; }
       .site-view-tag { font-size: 11px; color: var(--muted); background: var(--surface-soft); border-radius: 5px; padding: 2px 6px; }
-      .site-toggle { appearance: none; position: relative; width: 34px; height: 20px; flex: 0 0 34px; margin: 0; border: 1px solid var(--line-strong); border-radius: 16px; background: var(--line); }
+      .site-toggle { appearance: none; position: relative; width: 50px; height: 20px; flex: 0 0 50px; margin: 0; border: 1px solid var(--line-strong); border-radius: 16px; background: var(--line); }
       .site-toggle::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--surface); }
       .site-toggle:checked { background: var(--brand); border-color: var(--brand); }
-      .site-toggle:checked::after { left: 16px; }
+      .site-toggle::before { content: 'OFF'; position: absolute; right: 5px; font: 700 10px/18px system-ui; color: var(--text); }
+      .site-toggle:checked::before { content: 'ON'; left: 6px; color: white; }
+      .site-toggle:checked::after { left: 32px; }
       .site-toggle:disabled { opacity: 0.45; }
       .site-toggle:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
       #sitePageRules summary { font-size: 12px; color: var(--muted); cursor: pointer; }
@@ -655,6 +666,8 @@
     <main class="config-shell">
       <div class="card">
         <svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" aria-hidden="true" style="position:absolute">
+          <symbol id="icon-pause" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14" stroke-width="3"/></symbol>
+          <symbol id="icon-play" viewBox="0 0 24 24"><path d="M6 4v16l13-8z"/></symbol>
           <symbol id="icon-original" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18"/></symbol>
           <symbol id="icon-altview" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18m-7 0v11"/></symbol>
           <symbol id="icon-edit" viewBox="0 0 24 24"><path d="m16 4 4 4M4 20l5-1L21 7l-4-4L5 15z"/></symbol>
@@ -662,9 +675,9 @@
         </svg>
         <header class="header">
           <div class="header-right">
-            <span class="header-toggle-label">Enabled</span>
+            <span class="header-toggle-label" aria-hidden="true"><span class="on">On</span><span class="off">Off</span></span>
             <label class="switch-wrap" for="enabled" aria-label="Toggle extension enabled">
-              <input class="header-toggle" id="enabled" type="checkbox" />
+              <input class="header-toggle" id="enabled" type="checkbox" role="switch" aria-label="Enable AltView" />
               <span class="switch-track"><span class="switch-thumb"></span></span>
             </label>
           </div>
@@ -781,7 +794,9 @@
           <section class="layout-editor" aria-labelledby="createAltViewHeading">
             <h2 class="section-title" id="createAltViewHeading">Create a layout</h2>
             <div class="authoring-actions">
-              <button class="ghost-btn" id="createAltView" type="button">Create AltView</button>
+              <button class="ghost-btn icon-action" id="createAltView" type="button" aria-label="Create AltView" title="Create AltView">
+                <svg class="layout-icon" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><use href="#icon-edit"/></svg>
+              </button>
             </div>
             <p class="hint" id="createAltViewStatus" role="status">Create a layout for the current page.</p>
             <div class="authoring-actions" id="createAltViewManage" hidden>
@@ -937,6 +952,12 @@
               Rotation is automatic by time of day: quotes and plans in the morning, headlines at midday, lighter content later.
             </div>
           </section>
+          <form class="section" id="featureRequest">
+            <label class="section-title" for="featureIdea">Request a feature</label>
+            <textarea class="control" id="featureIdea" rows="3" maxlength="500" required placeholder="What would you like AltView to do?"></textarea>
+            <span class="hint">Review your idea and AltView version on GitHub before submitting a public issue.</span>
+            <button class="ghost-btn" type="submit" disabled>Continue to GitHub ↗</button>
+          </form>
         </section>
 
         <footer class="footer">

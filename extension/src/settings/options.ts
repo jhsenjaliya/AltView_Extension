@@ -1,4 +1,5 @@
 import { adapterSafetyKey, DEFAULT_PREFERENCES } from "../shared/constants";
+import { CONTRIBUTION_REPOSITORY } from "../shared/layout-contribution";
 import { LayoutLibrary } from "./layout-library";
 import { initializeLayoutAuthoring } from "./layout-authoring";
 import { SitePreferencesController } from "./site-preferences";
@@ -691,7 +692,25 @@ async function saveEnabledImmediately(): Promise<void> {
   );
 }
 
+function initializeFeatureRequest(): void {
+  const form = document.querySelector<HTMLFormElement>("#featureRequest");
+  if (!form) return;
+  const idea = byId<HTMLTextAreaElement>("featureIdea");
+  const submit = form.querySelector("button")!;
+  idea.addEventListener("input", () => { submit.disabled = !idea.value.trim(); });
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const request = idea.value.trim();
+    if (!request) return;
+    const url = new URL(`https://github.com/${CONTRIBUTION_REPOSITORY}/issues/new`);
+    url.searchParams.set("title", `Feature request: ${request.split(/\r?\n/)[0].slice(0, 100)}`);
+    url.searchParams.set("body", `${request}\n\nAltView version: ${chrome.runtime.getManifest().version}`);
+    window.open(url.href, "_blank", "noopener,noreferrer");
+  });
+}
+
 function bootstrap(): void {
+  initializeFeatureRequest();
   sitePreferences = new SitePreferencesController(
     (message) => setStatus(message, 5000),
     (visible) => {

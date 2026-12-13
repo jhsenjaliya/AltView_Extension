@@ -60,7 +60,8 @@ export function initializeLayoutAuthoring(activeTab?: () => { id: number; url: s
     keep.hidden = !pickedPreview;
     suggest.disabled = !modelReady || !!request || !prompt.value.trim() || !!pickedPreview;
     start.disabled = starting || !!state?.active;
-    start.textContent = state?.active ? "Creation mode is on" : "Create AltView";
+    start.title = state?.active ? "Creation mode is on" : "Create AltView";
+    start.setAttribute("aria-label", start.title);
     const editing = String(starting || !!state?.active);
     if (start.dataset.editing !== editing) {
       start.dataset.editing = editing;

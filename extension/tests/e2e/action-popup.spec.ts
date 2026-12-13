@@ -2,6 +2,30 @@ import { expect, test } from "./extension-fixture";
 
 const FIXTURE_ROOT = "http://127.0.0.1:4173/tests/fixtures";
 
+test("shows switch state and drafts a versioned feature request", async ({ context, extensionId }) => {
+  const page = await context.newPage();
+  await page.goto(`chrome-extension://${extensionId}/config.html`);
+  await expect(page.locator(".header-toggle-label .on")).toBeVisible();
+  await page.locator(".switch-track").click();
+  await expect(page.locator(".header-toggle-label .off")).toBeVisible();
+  await page.locator(".switch-track").click();
+  await expect(page.locator(".header-toggle-label .on")).toBeVisible();
+  await expect(page.locator("#createAltView svg")).toBeVisible();
+  const submit = page.locator("#featureRequest button");
+  await page.locator("#featureIdea").fill("   ");
+  await expect(submit).toBeDisabled();
+  const idea = "Add A & B #1\nDetails + examples";
+  await page.locator("#featureIdea").fill(idea);
+  const version = await page.evaluate(() => chrome.runtime.getManifest().version);
+  await context.route("https://github.com/**", route => route.fulfill({ body: "Draft" }));
+  const draft = context.waitForEvent("request", req => req.url().startsWith("https://github.com/"));
+  await submit.click();
+  const url = new URL((await draft).url());
+  expect(url.pathname).toBe("/jhsenjaliya/AltView_Extension/issues/new");
+  expect(url.searchParams.get("title")).toBe("Feature request: Add A & B #1");
+  expect(url.searchParams.get("body")).toBe(`${idea}\n\nAltView version: ${version}`);
+});
+
 test("declares a side panel instead of a popup in the manifest", async ({ context, extensionId }) => {
   const extensionPage = await context.newPage();
   await extensionPage.goto(`chrome-extension://${extensionId}/config.html`);
