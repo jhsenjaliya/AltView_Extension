@@ -97,3 +97,20 @@ it("saves from the top frame of the active tab and rejects a stale or moved page
   expect(store[key + ":view"]).toEqual({ choice: "custom", paused: false });
   expect(await send(save, sender)).toMatchObject({ ok: false, reason: expect.stringContaining("changed") });
 });
+
+it("deleting an active custom layout falls back to the built-in view instead of pausing it", async () => {
+  const key = await pageLayoutKey(url);
+  store[key] = layout;
+  store[key + ":view"] = { choice: "custom", paused: false };
+  expect(await send({ type: "ALTVIEW_LAYOUT_SETTINGS", action: "delete", key, expected: layout }, panel)).toEqual({ ok: true });
+  expect(store[key]).toBeNull();
+  expect(store[key + ":view"]).toEqual({ choice: "built-in", paused: false });
+});
+
+it("deleting a layout keeps the original website when the user had chosen it", async () => {
+  const key = await pageLayoutKey(url);
+  store[key] = layout;
+  store[key + ":view"] = { choice: "custom", paused: true };
+  expect(await send({ type: "ALTVIEW_LAYOUT_SETTINGS", action: "delete", key, expected: layout }, panel)).toEqual({ ok: true });
+  expect(store[key + ":view"]).toEqual({ choice: "built-in", paused: true });
+});

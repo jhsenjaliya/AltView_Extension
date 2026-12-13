@@ -81,9 +81,11 @@ export function installLayoutAuthoring(): void {
           if (!renamed) return { ok: false };
           await chrome.storage.local.set({ [key]: renamed });
         } else if (message.action === "delete") {
-          // An exact URL tombstone keeps an older Reddit feed layout from reappearing.
+          // The null layout is an exact URL tombstone that keeps an older Reddit feed layout from
+          // reappearing. The page falls back to the built-in view, unless the user had chosen the
+          // original website; pausing it here would turn off a site's built-in view on that page.
           const view = readPageView(values[key + PAGE_VIEW_SUFFIX]);
-          const replacement = view ? { choice: "built-in", paused: view.paused || view.choice === "custom" } : null;
+          const replacement = view ? { choice: "built-in", paused: view.paused } : null;
           await chrome.storage.local.set({ [key]: null, [key + ":site"]: null, [key + PAGE_VIEW_SUFFIX]: replacement });
         } else if (message.action === "enabled" && typeof message.enabled === "boolean") {
           if (key.startsWith("altview_reddit_layout:")) {
