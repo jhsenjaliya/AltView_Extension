@@ -29,6 +29,7 @@ import {
   MIN_TEXT_SIZE,
   PAGE_THEMES,
 } from "../shared/layout-authoring";
+import { describeEdit } from "../shared/edit-description";
 import { isAlternateSiteViewEnabled, normalizeSiteDomain } from "../shared/domain-settings";
 import { getUserPreferences, STORAGE_KEYS } from "../shared/storage";
 import type { Rect } from "../shared/types";
@@ -198,6 +199,13 @@ ${RESIZE_HANDLES.map(({ edge }) => `<button type="button" class="resize-handle" 
       <div class="menu hidden-menu" role="group" aria-label="Hidden on this page" hidden>
         <p>Things you hid, collapsed, filtered or reworded here.</p>
         <ul class="hidden-items"></ul>
+      </div>
+    </span>
+    <span class="add edit-list" data-advanced hidden>
+      <button type="button" data-action="edit-list" aria-haspopup="true" aria-expanded="false">All edits</button>
+      <div class="menu edit-menu" role="group" aria-label="All edits in this layout" hidden>
+        <p>Every change in this layout, in order.</p>
+        <ul class="hidden-items edit-items"></ul>
       </div>
     </span>
     <button type="button" data-action="ask" title="Describe a change and preview it with on-device AI">Ask AI</button>
@@ -1089,6 +1097,7 @@ class LayoutEditor {
     this.element(".note-form").hidden = true;
     this.element('[data-action="add"]').setAttribute("aria-expanded", "false");
     this.element('[data-action="hidden-list"]').setAttribute("aria-expanded", "false");
+    this.element('[data-action="edit-list"]').setAttribute("aria-expanded", "false");
   }
 
   private closeTools(): void {
@@ -1103,7 +1112,8 @@ class LayoutEditor {
     if (!action) return;
     this.message = "";
     if (action !== "relocate") this.endRelocate();
-    if (action !== "add" && action !== "add-note" && action !== "hidden-list" && action !== "show-again") this.closeMenu();
+    if (action !== "add" && action !== "add-note" && action !== "hidden-list" && action !== "show-again" &&
+        action !== "edit-list" && action !== "remove-edit") this.closeMenu();
     if (action !== "filter" && action !== "text" && action !== "filter-remove" && action !== "text-remove") this.closeTools();
     switch (action) {
       case "ask":
@@ -1127,6 +1137,15 @@ class LayoutEditor {
         this.element('[data-action="hidden-list"]').setAttribute("aria-expanded", String(opening));
         break;
       }
+      case "edit-list": {
+        const menu = this.element(".edit-menu");
+        const opening = menu.hidden;
+        this.closeMenu();
+        menu.hidden = !opening;
+        this.element('[data-action="edit-list"]').setAttribute("aria-expanded", String(opening));
+        break;
+      }
+      case "remove-edit": this.removeEdit(Number(button?.dataset.edit)); break;
       case "show-again": this.showAgain(Number(button?.dataset.edit)); break;
       case "relocate":
         // Pointer presses start the drag; a keyboard press goes straight to choosing a destination.
@@ -1654,6 +1673,48 @@ class LayoutEditor {
       }));
     }
     if (!rows.length || this.comparing) this.element(".hidden-menu").hidden = true;
+    this.renderEditList();
+  }
+
+  /** Advanced: every edit of the layout in plain words, each with its own Remove button. */
+  private renderEditList(): void {
+    const wrapper = this.element(".edit-list");
+    const show = this.advanced && this.draft.length > 0 && !this.comparing;
+    wrapper.hidden = !show;
+    if (!show) {
+      this.element(".edit-menu").hidden = true;
+      return;
+    }
+    this.element('[data-action="edit-list"]').textContent = "All edits (" + this.draft.length + ")";
+    const rows = this.draft.map((edit, index) => {
+      const node = this.retained.find((entry) => entry.edit === edit)?.node;
+      return { index, text: describeEdit(edit, node ? describeBlock(node) : "an item that isn’t on this page") };
+    });
+    const signature = JSON.stringify(rows.map(({ text }) => text));
+    const items = this.element(".edit-items");
+    if (items.dataset.signature === signature) return;
+    items.dataset.signature = signature;
+    items.replaceChildren(...rows.map(({ index, text }) => {
+      const row = document.createElement("li");
+      const what = document.createElement("span");
+      what.className = "what";
+      what.textContent = text;
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.dataset.action = "remove-edit";
+      remove.dataset.edit = String(index);
+      remove.textContent = "Remove";
+      remove.setAttribute("aria-label", "Remove: " + text);
+      row.append(what, remove);
+      return row;
+    }));
+  }
+
+  private removeEdit(index: number): void {
+    if (!this.advanced || !Number.isInteger(index) || index < 0 || index >= this.draft.length || this.comparing || this.saving) return;
+    if (this.commitDraft(this.draft.filter((_, position) => position !== index), "That can’t be removed right now.")) {
+      this.message = "Removed. Use Undo to bring it back.";
+    }
   }
 
   /** Everything the user hid, collapsed, filtered or reworded, by a name they can recognise. */

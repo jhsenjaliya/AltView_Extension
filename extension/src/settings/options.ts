@@ -2,6 +2,7 @@ import { adapterSafetyKey, DEFAULT_PREFERENCES } from "../shared/constants";
 import { CONTRIBUTION_REPOSITORY } from "../shared/layout-contribution";
 import { LayoutLibrary } from "./layout-library";
 import { initializeLayoutAuthoring } from "./layout-authoring";
+import { SiteCodeController } from "./site-code";
 import { SitePreferencesController } from "./site-preferences";
 import { SAFETY_REASON_TEXT, type SafetyReason } from "../content/adapters/google-search-safety";
 import {
@@ -208,6 +209,7 @@ function latestHttpTab(tabs: chrome.tabs.Tab[]): chrome.tabs.Tab | undefined {
 
 let activeLayoutTab: { id: number; url: string } | null = null;
 let layoutLibrary: LayoutLibrary | undefined;
+let siteCode: SiteCodeController | undefined;
 let activeTabGeneration = 0;
 
 async function loadActiveTabContext(): Promise<void> {
@@ -648,6 +650,7 @@ function setupSidePreferenceTiles(): void {
 function applyPreferencesToUi(prefs: UserPreferences, initialLoad: boolean): void {
   lastOptionsSnapshot = prefs;
   byId<HTMLInputElement>("enabled").checked = prefs.enabled;
+  byId<HTMLInputElement>("advancedEditing").checked = prefs.advancedEditing;
   if (initialLoad) {
     sitePreferences.load(prefs, activeTabContext.hostname);
   } else {
@@ -716,7 +719,12 @@ function bootstrap(): void {
     (visible) => {
       if (visible) renderSizePreview();
     },
-    () => layoutLibrary?.render(),
+    () => { layoutLibrary?.render(); siteCode?.render(); },
+  );
+  siteCode = new SiteCodeController(
+    () => sitePreferences.selectedDomain,
+    () => lastOptionsSnapshot.advancedEditing,
+    (message) => setStatus(message, 1800),
   );
 
   if (document.getElementById("savedLayoutList")) {
@@ -733,6 +741,13 @@ function bootstrap(): void {
 
   byId<HTMLInputElement>("enabled").addEventListener("change", () => {
     void saveEnabledImmediately();
+  });
+
+  byId<HTMLInputElement>("advancedEditing").addEventListener("change", () => {
+    const advancedEditing = byId<HTMLInputElement>("advancedEditing").checked;
+    lastOptionsSnapshot = { ...lastOptionsSnapshot, advancedEditing };
+    siteCode?.render();
+    void persistImmediate({ advancedEditing }, advancedEditing ? "Advanced editing on" : "Advanced editing off");
   });
 
   window.addEventListener("resize", () => {

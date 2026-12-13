@@ -325,6 +325,12 @@
       }
       .site-add { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
       .site-add .control { flex: 1 1 120px; width: auto; }
+      .advanced-area { margin-top: 12px; padding: 10px 12px; border: 1px dashed var(--line); border-radius: 10px; }
+      .advanced-area summary { cursor: pointer; font-weight: 600; }
+      .advanced-area textarea.code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; min-height: 120px; white-space: pre; overflow: auto; }
+      .advanced-area .code-block { display: grid; gap: 8px; padding: 10px 0; border-top: 1px solid var(--line); }
+      .advanced-area .code-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+      .advanced-area .code-warning { margin: 0; color: #92400e; font-size: 12px; }
       .site-preference-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 13px 0; border-top: 1px solid var(--line); }
       .site-preference-row > label { min-width: 0; flex: 1; }
       .site-description { font-size: 12px; line-height: 1.45; color: var(--muted); margin-top: 3px; overflow-wrap: anywhere; }
@@ -857,6 +863,35 @@
                 <div id="siteRuleError" role="alert"></div>
               </div>
             </details>
+            <details class="advanced-area" id="siteAdvanced" hidden>
+              <summary>Advanced: custom CSS and JavaScript for this site</summary>
+              <p class="hint">Advanced. Stored only on this device, never shared or contributed. Runs only while Advanced editing and AltView are on for this site.</p>
+              <div class="code-block" id="siteCssBlock">
+                <label class="label" for="siteCssCode">Custom CSS</label>
+                <textarea class="code" id="siteCssCode" rows="6" spellcheck="false" autocomplete="off" placeholder=".sidebar { display: none; }" aria-describedby="siteCssCount"></textarea>
+                <div class="hint" id="siteCssCount"></div>
+                <div class="code-actions">
+                  <label class="hint" for="siteCssEnabled">On</label>
+                  <input class="site-toggle" id="siteCssEnabled" type="checkbox" role="switch" aria-label="Custom CSS on" />
+                  <button class="ghost-btn" id="siteCssSave" type="button">Save CSS</button>
+                  <span class="hint" id="siteCssStatus" role="status"></span>
+                </div>
+              </div>
+              <div class="code-block" id="siteJsBlock">
+                <label class="label" for="siteJsCode">User JavaScript</label>
+                <p class="code-warning" id="siteJsWarning">Scripts run with access to the page, including what you type and see there. Only run code you trust.</p>
+                <div class="hint" id="siteJsState" role="status" hidden></div>
+                <button class="ghost-btn" id="siteJsGrant" type="button" hidden>Allow user scripts…</button>
+                <textarea class="code" id="siteJsCode" rows="8" spellcheck="false" autocomplete="off" placeholder="document.title = 'Hello';" aria-describedby="siteJsCount"></textarea>
+                <div class="hint" id="siteJsCount"></div>
+                <div class="code-actions">
+                  <label class="hint" for="siteJsEnabled">On</label>
+                  <input class="site-toggle" id="siteJsEnabled" type="checkbox" role="switch" aria-label="User JavaScript on" />
+                  <button class="ghost-btn" id="siteJsSave" type="button">Save JavaScript</button>
+                  <span class="hint" id="siteJsStatus" role="status"></span>
+                </div>
+              </div>
+            </details>
           </section>
 
           <section class="section" id="placementEngineSection" data-feature-stage="beta" hidden>
@@ -958,6 +993,15 @@
 
             <div class="hint">
               Rotation is automatic by time of day: quotes and plans in the morning, headlines at midday, lighter content later.
+            </div>
+          </section>
+          <section class="section" id="advancedSection" aria-labelledby="advancedHeading">
+            <div class="site-preference-row">
+              <label for="advancedEditing">
+                <span class="label" id="advancedHeading">Advanced editing</span>
+                <div class="site-description" id="advancedEditingDescription">Show power tools: the list of every edit, custom CSS and your own JavaScript per site. Off keeps editing simple and stops advanced code from running.</div>
+              </label>
+              <input class="site-toggle" id="advancedEditing" type="checkbox" role="switch" aria-label="Advanced editing" aria-describedby="advancedEditingDescription" />
             </div>
           </section>
           <form class="section" id="featureRequest">

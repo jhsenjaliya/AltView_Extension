@@ -382,10 +382,9 @@ test("previews several on-device AI edits together, keeps them as one step, save
     { kind: "note", text: "Read this slowly" },
   ] };
   await ask(answer);
-  expect(await config.evaluate(() => (window as unknown as { __aiPrompt: string }).__aiPrompt)).toContain("selected HTML element (<section>)");
+  await expect.poll(() => config.evaluate(() => (window as unknown as { __aiPrompt?: string }).__aiPrompt))
+    .toContain("selected HTML element (<section>)");
   const note = page.locator("[data-altview-created]").getByText("Read this slowly");
-  await page.waitForTimeout(1000);
-  console.log("DBGAI", await config.locator("#createAltViewStatus").textContent(), "|", await editor.getByRole("status").textContent(), "|", await page.evaluate(() => document.querySelectorAll("[data-altview-created]").length));
   await expect(note).toBeVisible();
   await expect(beta.locator("h2")).toHaveCSS("font-size", "28.8px");
   await expect(page.locator("html")).toHaveCSS("filter", /sepia/);

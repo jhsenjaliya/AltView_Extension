@@ -107,6 +107,9 @@ export function initializeLayoutAuthoring(activeTab?: () => { id: number; url: s
         return;
       }
       const next = (await send("status"))?.state;
+      // A poll sent before a preview, keep or revert can answer after it: revisions only grow within
+      // a session, so an older snapshot must not replace the newer state those replies set.
+      if (next && state && next.session === state.session && next.revision < state.revision) return;
       if (next?.session !== state?.session || next?.revision !== state?.revision) request?.abort();
       state = next;
       reflect();
@@ -180,6 +183,14 @@ export function initializeLayoutAuthoring(activeTab?: () => { id: number; url: s
 
   suggest.addEventListener("click", async () => {
     if (!state || request || pickedPreview) return;
+    // The status poll is throttled while the page, not this panel, is in front: read the editor's
+    // current selection and revision now, so the request matches what the user sees.
+    const fresh = (await send("status"))?.state;
+    if (fresh && fresh.session === state?.session) {
+      state = fresh;
+      reflect();
+    }
+    if (!state?.active || request || pickedPreview) return;
     const context = state;
     const target = tabId;
     const scope = selection.value;
