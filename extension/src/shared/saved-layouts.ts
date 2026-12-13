@@ -46,11 +46,15 @@ export function resolveSavedPage(values: Record<string, unknown>, key: string, l
   const layout = readLayout(values[savedKey]);
   const view = readPageView(values[key + PAGE_VIEW_SUFFIX]);
   const original = (values[key + ":original"] ?? values[savedKey + ":original"]) === true;
+  // Pausing a legacy Reddit layout from its card writes `<legacy>:original`. That layout covers
+  // several addresses, each with its own exact-page view, so the pause must win over them;
+  // resuming clears it and each page's own choice applies again.
+  const legacyPaused = savedKey !== key && values[savedKey + ":original"] === true;
   return {
     key: savedKey,
     layout,
     view,
-    customEnabled: view ? !view.paused && view.choice === "custom" : !original,
+    customEnabled: !legacyPaused && (view ? !view.paused && view.choice === "custom" : !original),
   };
 }
 
