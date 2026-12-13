@@ -587,7 +587,13 @@ for (const url of [
     await expect(editor.getByRole("region", { name: "Create AltView" })).toBeHidden();
     await page.reload();
     await expect(articles.first()).toHaveAttribute("id", "switches");
+    // Same-origin pages with the same structure reuse the layout (covered above); a page with a
+    // different structure must stay original.
+    await page.route(new URL("/another-page", url).href, route => route.fulfill({
+      contentType: "text/html", body: markup.replace("<main>", '<main style="display:grid">'),
+    }));
     await page.goto(new URL("/another-page", url).href);
+    await page.waitForTimeout(2400); // Include all hydration retries.
     await expect(articles.first()).toHaveAttribute("id", "split");
     if (new URL(url).hostname !== "www.reddit.com") await expect(editor).toHaveCount(0);
   });
