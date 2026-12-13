@@ -3,6 +3,7 @@ import { CONTRIBUTION_REPOSITORY, createLayoutContribution, githubContributionUr
 import {
   layoutSiteUrl, listSavedLayouts, loadSavedPage, type PageView, type SavedLayoutEntry,
 } from "../shared/saved-layouts";
+import { renderCreateStatus } from "./create-status";
 import type { SitePreferencesController } from "./site-preferences";
 
 function element<T extends HTMLElement = HTMLElement>(id: string): T {
@@ -193,24 +194,23 @@ export class LayoutLibrary {
    */
   private renderCreate(onCurrentPage: boolean, siteOn: boolean): void {
     const start = element<HTMLButtonElement>("createAltView");
-    const hint = element("createAltViewHint");
     const hasLayout = onCurrentPage && Boolean(this.current?.layout);
     const reason = !this.current ? "Open a regular website to create a layout." :
       !onCurrentPage ? "Open a page on this site to create a layout." :
       !this.sites.enabled ? "Turn on AltView to create a layout." :
       !siteOn ? "AltView is off for this website. Turn it on in Site preferences to create a layout." : "";
-    const label = hasLayout ? "Edit this page’s layout" : "Create AltView";
+    const label = hasLayout ? "Edit this page’s layout" : "Create layout";
     // layout-authoring.ts reads these when it refreshes the button state.
     start.dataset.blocked = reason ? "true" : "";
     start.dataset.label = label;
+    // One status line: why the button is blocked, else a note about this page's layout.
+    start.dataset.status = reason || (hasLayout ? "This page already has a layout. This edits it; it does not add another." :
+      "Create a layout for this page.");
     if (!this.editing) {
-      start.title = label;
-      start.setAttribute("aria-label", label);
+      element("createAltViewLabel").textContent = label;
       start.disabled = Boolean(reason);
     }
-    const text = reason || (hasLayout ? "This page already has a layout. This edits it; it does not add another." : "");
-    hint.textContent = text;
-    hint.hidden = !text;
+    renderCreateStatus();
   }
 
   private card(entry: SavedLayoutEntry, isCurrent: boolean, currentActive: boolean): HTMLElement {

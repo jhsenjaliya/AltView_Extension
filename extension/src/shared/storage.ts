@@ -387,6 +387,10 @@ function sanitizePreferences(input: StoredUserPreferences): UserPreferences {
       typeof input.myContentEnabled === "boolean"
         ? input.myContentEnabled
         : DEFAULT_PREFERENCES.myContentEnabled,
+    advancedEditing:
+      typeof input.advancedEditing === "boolean"
+        ? input.advancedEditing
+        : DEFAULT_PREFERENCES.advancedEditing,
   };
 }
 

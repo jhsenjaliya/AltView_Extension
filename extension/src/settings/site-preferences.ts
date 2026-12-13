@@ -320,7 +320,7 @@ export class SitePreferencesController {
     if (!this.selected) {
       alternate.disabled = true;
       const name = document.getElementById("builtInLayoutName");
-      if (name) name.textContent = "Alternate site view";
+      if (name) name.textContent = "AltView";
       alternate.checked = false;
       this.boxes.disabled = true;
       this.boxes.checked = false;
@@ -347,7 +347,7 @@ export class SitePreferencesController {
       supported ? configuration.alternateView.adapterIds : []);
     const google = configuration.alternateView.adapterIds.includes("google-search-ai-overview");
     const name = document.getElementById("builtInLayoutName");
-    if (name) name.textContent = supported ? google ? "Search split view" : "Verse study" : hasLayouts ? "AltView for this site" : "Alternate site view";
+    if (name) name.textContent = supported ? google ? "Search split view" : "Verse study" : hasLayouts ? "AltView for this site" : "AltView";
     this.boxes.disabled = false;
     element<HTMLDivElement>("siteViewDescription").textContent = supported
       ? configuration.alternateView.description + (hasLayouts ? " Also applies your saved layouts." : "")

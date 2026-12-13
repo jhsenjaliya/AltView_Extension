@@ -129,12 +129,12 @@ test(`config.html auto-saves independent per-domain switches, URL limits and exi
   await expect(settings.locator("#closeButtonFooter")).toHaveCount(0);
   await expect(settings.locator("#placementEngineSection")).toBeHidden();
 
-  await settings.getByRole("switch", { name: "Alternate site view", exact: true }).uncheck();
+  await settings.getByRole("switch", { name: "AltView", exact: true }).uncheck();
   await expect(settings.locator('#googleSearchAiOverviewSide [data-ai-side="left"]')).toBeDisabled();
   await expect(settings.locator('#googleSearchAiOverviewSide [data-ai-side="right"]')).toBeDisabled();
 
   await settings.locator("#siteDomain").selectOption("youtube.com");
-  await expect(settings.getByRole("switch", { name: "Alternate site view", exact: true })).toBeDisabled();
+  await expect(settings.getByRole("switch", { name: "AltView", exact: true })).toBeDisabled();
   await expect(settings.locator("#googleSearchLayout")).toBeHidden();
   await expect(settings.locator("#siteViewDescription")).not.toContainText("AI");
   await expect(settings.locator("#siteViewTags")).toHaveText("");
@@ -157,7 +157,7 @@ test(`config.html auto-saves independent per-domain switches, URL limits and exi
   await patterns.fill("^https://youtube[.]com/watch");
   await expect(settings.locator("#siteRuleError")).toHaveText("");
   await settings.locator("#siteDomain").selectOption("google.com");
-  await expect(settings.getByRole("switch", { name: "Alternate site view", exact: true })).not.toBeChecked();
+  await expect(settings.getByRole("switch", { name: "AltView", exact: true })).not.toBeChecked();
   await expect(settings.getByRole("switch", { name: "Show my content", exact: true })).not.toBeChecked();
   await expect(settings.locator("#placementEngineSection")).toBeHidden();
 
@@ -226,7 +226,7 @@ test("renders cached site copy as text and keeps generic labels on every domain"
   await expect(settings.locator("#siteViewDescription")).toContainText("<img src=x");
   await expect(settings.locator("#siteViewDescription img")).toHaveCount(0);
   await expect(settings.locator("#siteViewTags .site-view-tag")).toHaveCount(2);
-  await expect(settings.getByRole("switch", { name: "Alternate site view", exact: true })).toBeEnabled();
+  await expect(settings.getByRole("switch", { name: "AltView", exact: true })).toBeEnabled();
   await expect(settings.locator("#contentBoxDescription")).toHaveText("Google-specific whitespace description.");
   for (const width of [320, 400, 540]) {
     await settings.setViewportSize({ width, height: 720 });
@@ -246,12 +246,12 @@ test("auto-selects google.com when active and toggles Google live without reload
   const settings = await context.newPage();
   await settings.goto(`chrome-extension://${extensionId}/config.html`);
   await expect(settings.locator("#siteDomain")).toHaveValue("google.com");
-  await expect(settings.getByRole("switch", { name: "Alternate site view", exact: true })).toBeChecked();
+  await expect(settings.getByRole("switch", { name: "AltView", exact: true })).toBeChecked();
 
-  await settings.getByRole("switch", { name: "Alternate site view", exact: true }).uncheck();
+  await settings.getByRole("switch", { name: "AltView", exact: true }).uncheck();
   await expect(page.locator("#center_col #ai-overview-block")).toBeVisible();
   await expect(settings.locator("#siteContentBoxesEnabled")).not.toBeChecked();
-  await settings.getByRole("switch", { name: "Alternate site view", exact: true }).check();
+  await settings.getByRole("switch", { name: "AltView", exact: true }).check();
   await expect(page.locator("#ai-overview-block[data-myspace-ai-pinned]")).toBeVisible();
 });
 

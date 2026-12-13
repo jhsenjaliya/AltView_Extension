@@ -11,7 +11,13 @@ import {
   type Enhancement,
   type GeometryDelta,
   type LayoutEdit,
+  type LayoutAnchor,
+  type PageTheme,
   type SavedLayout,
+  type StylePreset,
+  MAX_TEXT_SIZE,
+  MIN_TEXT_SIZE,
+  PAGE_THEMES,
 } from "../shared/layout-authoring";
 import { isAlternateSiteViewEnabled } from "../shared/domain-settings";
 import { getUserPreferences, STORAGE_KEYS } from "../shared/storage";
@@ -50,12 +56,20 @@ const MARKUP = `
   .actions { display:flex; align-items:center; gap:5px; flex-wrap:wrap; }
   .exit { font-weight:650; }
   .exit span { font-size:16px; line-height:1; margin-right:3px; }
-  button { background:light-dark(#fff,#39313b); color:inherit; border:1px solid light-dark(#d9cec9,#655761);
+  button, select { background:light-dark(#fff,#39313b); color:inherit; border:1px solid light-dark(#d9cec9,#655761);
     border-radius:7px; padding:5px 8px; font:inherit; }
   button:hover:not(:disabled) { background:light-dark(#f6e8df,#51404c); }
-  button:disabled { opacity:.5; }
+  button:disabled, select:disabled { opacity:.5; }
   button[aria-pressed=true] { background:light-dark(#f8e4da,#573b44); border-color:light-dark(#ad5e4d,#d69483); }
   .primary { background:light-dark(#883f32,#ffbaaa); color:light-dark(#fff,#2a1714); border-color:transparent; }
+  .field { display:inline-flex; align-items:center; gap:4px; }
+  .add { position:relative; }
+  .menu { position:absolute; bottom:calc(100% + 8px); left:0; z-index:1; display:grid; gap:4px; width:max-content;
+    max-width:min(320px,calc(100vw - 32px)); padding:8px; background:light-dark(#fffaf7,#2f2832);
+    border:1px solid light-dark(#ddcfc8,#62545e); border-radius:10px; box-shadow:0 6px 25px #0003; }
+  .menu p { margin:0 0 2px; color:light-dark(#685d66,#d8c7d0); }
+  .note-form { display:flex; gap:5px; flex-wrap:wrap; align-items:center; }
+  .note-form input { width:15em; }
   .meta { margin:5px 3px 0; color:light-dark(#685d66,#d8c7d0); overflow-wrap:anywhere; }
   .outline, .changed, .hover, .destination, .ghost { position:fixed; box-sizing:border-box; pointer-events:none; z-index:2147483646; }
   .outline { border:2px dashed #3a9a79; border-radius:4px; }
@@ -63,7 +77,9 @@ const MARKUP = `
   .hover { border:1px dashed #3a9a79; border-radius:4px; }
   .destination { background:#268767; border-radius:6px; height:4px; }
   .ghost { display:grid; place-items:center; font:600 13px system-ui,sans-serif; background:#256851da; color:#fff; border-radius:8px; }
-  .selection-controls { display:flex; gap:3px; border:0; padding:2px; border-radius:8px; }
+  .selection-controls { display:flex; flex-wrap:wrap; align-items:center; gap:3px; padding:3px; border-radius:10px;
+    max-width:calc(100vw - 8px); width:max-content; }
+  .selection-controls button, .selection-controls select { padding:3px 7px; }
   .handle, .position-handle { touch-action:none; cursor:grab; padding:5px 8px; }
   .resize-handle { touch-action:none; width:16px; height:16px; padding:0;
     border:2px solid #3a9a79; border-radius:4px; box-shadow:0 1px 4px #0004; }
@@ -82,34 +98,72 @@ const MARKUP = `
   <button type="button" class="handle" hidden aria-label="Drag selected element" title="Reorder among siblings">⠿ Reorder</button>
   <button type="button" class="position-handle" hidden aria-label="Move selected element into whitespace"
     title="Drag into free space, or use arrow keys">✥ Position</button>
+  <button type="button" data-action="up">Move earlier</button>
+  <button type="button" data-action="down">Move later</button>
+  <button type="button" data-action="hide" title="Hide this element on the page">Hide</button>
+  <button type="button" data-action="collapse" title="Replace with a Show button">Collapse</button>
+  <button type="button" data-action="text-smaller" aria-label="Smaller text" title="Smaller text">A−</button>
+  <button type="button" data-action="text-larger" aria-label="Larger text" title="Larger text">A+</button>
+  <select data-control="width" aria-label="Width" title="Width">
+    <option value="">Normal width</option><option value="narrow">Narrow</option><option value="wide">Wide</option>
+  </select>
+  <select data-control="spacing" aria-label="Spacing" title="Spacing">
+    <option value="">Normal spacing</option><option value="compact">Compact</option><option value="roomy">Roomy</option>
+  </select>
+  <button type="button" data-action="parent" data-advanced hidden>Select parent</button>
+  <button type="button" data-action="main" data-advanced hidden>Select main section</button>
   <button type="button" class="reset-block" data-action="reset-block" hidden aria-label="Reset selected block"
     title="Reset this block’s edits">Reset</button>
 </div>
 ${RESIZE_HANDLES.map(({ edge }) => `<button type="button" class="resize-handle" data-edge="${edge}" hidden
   aria-label="${edge === "bottom-right" ? "Resize selected element" : "Resize from " + edge.replace("-", " ")}"
   title="Resize from ${edge.replace("-", " ")}. Drag or use arrow keys."></button>`).join("")}
-<section class="bar" aria-label="Create AltView" hidden>
+<section class="bar" aria-label="Layout editor" hidden>
   <div class="actions">
-    <button type="button" class="exit" data-action="exit" aria-label="Exit Create AltView"
-      title="Exit and discard unsaved edits"><span aria-hidden="true">×</span> AltView</button>
-    <button type="button" data-action="rearrange" aria-pressed="true">Rearrange</button>
-    <button type="button" data-action="enhance" aria-pressed="false">Enhance</button>
-    <button type="button" data-action="pick" aria-pressed="true">Pick element</button>
-    <button type="button" data-action="parent">Select parent</button>
-    <button type="button" data-action="main" hidden>Select main section</button>
-    <button type="button" data-action="up">Move earlier</button>
-    <button type="button" data-action="down">Move later</button>
+    <button type="button" data-action="reader" aria-pressed="false" title="Show only the page’s main content">Reader mode</button>
+    <label class="field">Theme
+      <select data-control="theme">
+        <option value="">Default</option><option value="dark">Dark</option>
+        <option value="sepia">Sepia</option><option value="contrast">High contrast</option>
+      </select>
+    </label>
+    <span class="add">
+      <button type="button" data-action="add" aria-haspopup="true" aria-expanded="false">Add ▾</button>
+      <div class="menu" role="group" aria-label="Add to the page" hidden>
+        <p class="menu-target"></p>
+        <button type="button" data-action="add-headings">Heading index</button>
+        <button type="button" data-action="add-emphasis">Emphasize headings</button>
+        <button type="button" data-action="add-note">Note…</button>
+        <form class="note-form" hidden>
+          <label>Note text <input maxlength="320" required></label>
+          <button type="submit" class="primary">Add note</button>
+        </form>
+      </div>
+    </span>
+    <button type="button" data-action="ask" title="Describe a change and preview it with on-device AI">Ask AI</button>
     <button type="button" data-action="undo">Undo</button>
     <button type="button" data-action="original" aria-pressed="false">Show original</button>
-    <button type="button" class="primary" data-action="finish">Finish</button>
+    <button type="button" class="primary" data-action="save">Save</button>
+    <button type="button" class="exit" data-action="exit" aria-label="Exit layout editor"
+      title="Exit and discard unsaved edits"><span aria-hidden="true">×</span> Exit</button>
   </div>
   <p class="meta" role="status"></p>
   <form class="save" hidden>
     <label>Layout name <input maxlength="60" required value="My layout"></label>
-    <button type="submit" class="primary">Save and use</button>
+    <button type="submit" class="primary">Save</button>
+    <button type="button" data-action="cancel-save">Cancel</button>
   </form>
 </section>
 `;
+
+/** The element a click selects: its enclosing block when that can be adjusted, else the element itself. */
+function selectable(node: HTMLElement): HTMLElement | null {
+  return adjustableBlock(node) ?? (anchorFor(node) ? node : null);
+}
+
+function sameAnchor(a: LayoutAnchor, b: LayoutAnchor): boolean {
+  return a.tag === b.tag && a.signature === b.signature;
+}
 
 interface Drag {
   pointer: number;
@@ -156,7 +210,8 @@ class LayoutEditor {
   private baseSaved: SavedLayout | null = null;
   private original = false;
   private active = false;
-  private mode: EditorStatus["mode"] = "rearrange";
+  private askRequest = 0;
+  private advanced = false;
   private session = crypto.randomUUID();
   private revision = 0;
   private scopeLoad = 0;
@@ -192,6 +247,11 @@ class LayoutEditor {
       event.preventDefault();
       void this.save();
     }, { signal });
+    this.element<HTMLFormElement>(".note-form").addEventListener("submit", (event) => {
+      event.preventDefault();
+      this.addNote();
+    }, { signal });
+    this.root.addEventListener("change", (event) => this.control(event), { signal });
     this.element(".handle").addEventListener("pointerdown", (event: PointerEvent) => this.startDrag(event), { signal });
     this.element(".handle").addEventListener("pointermove", (event: PointerEvent) => this.queuePointer(event), { signal });
     this.element(".handle").addEventListener("pointerup", (event: PointerEvent) => {
@@ -228,6 +288,8 @@ class LayoutEditor {
       if (!this.active || event.key !== "Escape") return;
       if (this.geometryDrag) this.endGeometryDrag(false);
       else if (this.drag) this.endDrag(false);
+      else if (!this.element(".menu").hidden) this.closeMenu();
+      else if (!this.element(".save").hidden) this.element(".save").hidden = true;
       else if (this.selected) this.startPicking();
       else if (this.picking) this.picking = false;
       else this.cancel();
@@ -333,6 +395,7 @@ class LayoutEditor {
     const [prefs, values] = await Promise.all([getUserPreferences(), chrome.storage.local.get(keys)]);
     if (generation !== this.scopeLoad || location.href !== href) return;
     // The per-site "AltView" switch also governs saved layouts; with it off the page stays original.
+    this.advanced = prefs.advancedEditing;
     this.siteOff = !isAlternateSiteViewEnabled(location.hostname, prefs, []);
     this.enabled = prefs.enabled && !this.siteOff;
     if (!this.enabled) {
@@ -376,7 +439,7 @@ class LayoutEditor {
   private status(): EditorStatus {
     return {
       active: this.active,
-      mode: this.mode,
+      askRequest: this.askRequest,
       selection: elementDescription(this.selected && isPageElement(this.selected) ? this.selected : null),
       revision: this.revision,
       saved: (this.saved ?? this.inherited)?.name ?? null,
@@ -404,7 +467,7 @@ class LayoutEditor {
     if (data.command === "start") {
       void this.loadScope().then(() => {
         if (data.url !== location.href) {
-          reply({ ok: false, reason: "The URL changed. Try Create AltView again on the new page." });
+          reply({ ok: false, reason: "The URL changed. Try again on the new page." });
           return;
         }
         if (!this.key) {
@@ -425,15 +488,11 @@ class LayoutEditor {
       return true;
     }
     if (!this.active) {
-      reply({ ok: false, reason: "Open Create AltView first." });
+      reply({ ok: false, reason: "Start editing the page layout first." });
       return false;
     }
-    if (data.command === "enhance") {
-      this.changeMode("enhance");
-      reply({ ok: true, state: this.status() });
-    }
     if (data.command === "preview") {
-      if (data.session !== this.session || data.revision !== this.revision || this.mode !== "enhance" ||
+      if (data.session !== this.session || data.revision !== this.revision ||
           this.comparing || this.saving) {
         reply({ ok: false, reason: "The edit or selection changed. Try the request again." });
       } else {
@@ -461,7 +520,7 @@ class LayoutEditor {
     this.revision++;
     this.active = true;
     this.baseSaved = this.saved;
-    this.mode = "rearrange";
+    this.askRequest = 0;
     this.draft = (this.saved ?? this.inherited)?.edits.slice() ?? [];
     this.clearApplied();
     setLayoutEditorActive(true);
@@ -484,6 +543,7 @@ class LayoutEditor {
     this.message = "";
     this.revision++;
     this.element(".save").hidden = true;
+    this.closeMenu();
   }
 
   private cancel(): void {
@@ -546,7 +606,8 @@ class LayoutEditor {
   private retain(applied: AppliedEdit): void {
     this.retained.push(applied);
     const { node, edit } = applied;
-    if (!this.active || edit.kind === "enhance" || this.changed.has(node)) return;
+    if (!this.active || edit.kind === "enhance" || edit.kind === "hide" || edit.kind === "collapse" ||
+        edit.kind === "page" || this.changed.has(node)) return;
     const outline = document.createElement("div");
     outline.className = "changed";
     outline.setAttribute("aria-hidden", "true");
@@ -586,29 +647,13 @@ class LayoutEditor {
     this.message = "Block reset. Use Undo to restore its edits.";
   }
 
-  private canFinish(): boolean {
+  private canSave(): boolean {
     return !!this.draft.length || !!this.baseSaved?.edits.length && !!this.undoHistory.length;
   }
 
   private clearProposal(): void {
     this.proposal?.ledger.restore();
     this.proposal = null;
-  }
-
-  private changeMode(mode: EditorStatus["mode"]): void {
-    if (this.mode !== mode) {
-      this.clearProposal();
-      this.mode = mode;
-      if (this.selected) {
-        const picked = this.pickedElement ?? this.selected;
-        this.selected = mode === "rearrange" ? adjustableBlock(picked) : picked;
-        this.picking = !this.selected || this.picking;
-      }
-      this.hover = this.hoverSource = null;
-      this.revision++;
-      this.message = mode === "enhance" ? "Describe an enhancement in the Configuration Center." : "";
-    }
-    this.render();
   }
 
   private previewEnhancement(enhancement: Enhancement, wholePage: boolean): boolean {
@@ -638,7 +683,7 @@ class LayoutEditor {
     if (!this.proposal) return;
     this.recordEdit(this.proposal);
     this.proposal = null;
-    this.message = "Enhancement kept in the draft.";
+    this.message = "Kept in the draft.";
   }
 
   private pointTarget(event: MouseEvent): HTMLElement | null {
@@ -657,6 +702,9 @@ class LayoutEditor {
     if (!this.active || this.comparing || this.saving || (!this.picking && !this.selected)) return;
     const path = event.composedPath();
     if (path.includes(this.host)) return;
+    // A collapsed block's Show button keeps working while editing.
+    if (path.some((node) => node instanceof HTMLElement && node.hasAttribute("data-altview-toggle"))) return;
+    this.closeMenu();
     event.preventDefault();
     event.stopImmediatePropagation();
     if (this.picking) {
@@ -672,11 +720,11 @@ class LayoutEditor {
   private select(node: HTMLElement): void {
     this.clearProposal();
     this.pickedElement = node;
-    this.selected = this.mode === "rearrange" ? adjustableBlock(node) : node;
+    this.selected = selectable(node);
     this.picking = !this.selected;
     this.hover = this.hoverSource = null;
     this.revision++;
-    this.message = this.selected ? "" : "Pick a block with visible space to resize.";
+    this.message = this.selected ? "" : "AltView can’t edit that element. Try another one.";
   }
 
   private startPicking(): void {
@@ -697,7 +745,7 @@ class LayoutEditor {
     const node = this.pointTarget(event);
     if (node === this.hoverSource) return;
     this.hoverSource = node;
-    this.hover = this.mode === "rearrange" && node ? adjustableBlock(node) : node;
+    this.hover = node && selectable(node);
     this.outline(this.element(".hover"), this.hover?.getBoundingClientRect());
   }
 
@@ -727,18 +775,21 @@ class LayoutEditor {
     const position = this.element(".position-handle");
     const reset = this.element<HTMLButtonElement>(".reset-block");
     const visible = !!rect && rect.width > 0 && rect.height > 0 &&
-      this.mode === "rearrange" && rect.y + rect.height > 0 && rect.y < innerHeight;
+      rect.y + rect.height > 0 && rect.y < innerHeight;
     const geometry = visible && !!node && (this.geometryDrag !== null ||
       !!measured && canAdjustGeometry(node) && !!anchorFor(node));
     reorder.hidden = !visible || !node || movablePeers(node).length === 0;
     position.hidden = !geometry;
     reset.hidden = !visible || !node || !this.changed.has(node);
     reset.disabled = this.saving || this.geometryDrag !== null;
-    handles.hidden = reorder.hidden && position.hidden && reset.hidden;
+    handles.hidden = !visible || !node;
     if (rect && !handles.hidden) {
-      handles.style.top = Math.max(4, rect.y - handles.offsetHeight - 2) + "px";
-      handles.style.left = Math.max(4, Math.min(innerWidth - handles.offsetWidth - 4,
-        rect.x + rect.width - handles.offsetWidth)) + "px";
+      // Above the selection, else inside its top edge when it is tall enough, else below it.
+      const height = handles.offsetHeight;
+      handles.style.top = (rect.y - height - 4 >= 4 ? rect.y - height - 4 :
+        rect.height >= height * 2 ? Math.max(4, rect.y + 4) :
+        rect.y + rect.height + 4 + height <= innerHeight ? rect.y + rect.height + 4 : Math.max(4, rect.y + 4)) + "px";
+      handles.style.left = Math.max(4, Math.min(innerWidth - handles.offsetWidth - 4, rect.x)) + "px";
     }
     const maxY = Math.max(10, this.element(".bar").getBoundingClientRect().top - 12);
     for (const handle of RESIZE_HANDLES) {
@@ -754,32 +805,70 @@ class LayoutEditor {
     }
   }
 
+  private stylePreset(): StylePreset {
+    const target = this.selected && anchorFor(this.selected);
+    const edit = target && this.draft.find((entry) => entry.kind === "style" && sameAnchor(entry.target, target));
+    return edit && edit.kind === "style" ? edit.preset : {};
+  }
+
+  private pageEdit(): Extract<LayoutEdit, { kind: "page" }> | undefined {
+    return this.draft.find((edit): edit is Extract<LayoutEdit, { kind: "page" }> => edit.kind === "page");
+  }
+
   private render(): void {
     this.element(".bar").hidden = !this.active;
     if (this.active) {
       const button = (name: string) => this.element<HTMLButtonElement>('[data-action="' + name + '"]');
-      const peerCount = this.mode === "rearrange" && this.selected ? movablePeers(this.selected).length : 0;
-      button("up").disabled = button("down").disabled = this.comparing || !peerCount || this.saving;
-      button("parent").disabled = !this.selected || !pageParent(this.selected) || this.comparing || this.saving;
-      button("main").hidden = this.mode !== "rearrange" || this.comparing || !this.mainSectionForSelection();
+      const busy = this.comparing || this.saving;
+      const peerCount = this.selected ? movablePeers(this.selected).length : 0;
+      const selectionControls = ["hide", "collapse", "text-smaller", "text-larger"];
+      button("up").disabled = button("down").disabled = busy || !peerCount;
+      for (const name of selectionControls) button(name).disabled = busy || !this.selected;
+      const preset = this.stylePreset();
+      button("text-smaller").disabled ||= (preset.textSize ?? 0) <= MIN_TEXT_SIZE;
+      button("text-larger").disabled ||= (preset.textSize ?? 0) >= MAX_TEXT_SIZE;
+      for (const name of ["width", "spacing"] as const) {
+        const select = this.element<HTMLSelectElement>(`[data-control="${name}"]`);
+        select.disabled = busy || !this.selected;
+        select.value = preset[name] === "full" ? "wide" : preset[name] ?? "";
+      }
+      // Select parent and Select main section are advanced controls.
+      button("parent").hidden = !this.advanced;
+      button("parent").disabled = !this.selected || !pageParent(this.selected) || busy;
+      button("main").hidden = !this.advanced || busy || !this.mainSectionForSelection();
       button("main").disabled = this.saving;
       button("undo").disabled = (!this.draft.length && !this.undoHistory.length) || this.saving;
-      button("finish").disabled = !this.canFinish() || this.comparing || !!this.proposal || this.saving;
+      const page = this.pageEdit();
+      button("reader").disabled = busy || !!this.proposal;
+      button("reader").setAttribute("aria-pressed", String(!!page?.reader));
+      const theme = this.element<HTMLSelectElement>('[data-control="theme"]');
+      theme.disabled = busy || !!this.proposal;
+      theme.value = page?.theme ?? "";
+      const saveOpen = !this.element(".save").hidden && this.canSave();
+      if (!this.canSave()) this.element(".save").hidden = true;
+      button("save").hidden = saveOpen;
+      button("save").disabled = !this.canSave() || this.comparing || !!this.proposal || this.saving;
+      this.element(".save button[type=submit]").toggleAttribute("disabled", this.saving);
       button("exit").disabled = this.saving;
-      button("pick").disabled = this.comparing || this.saving;
-      for (const name of ["rearrange", "enhance"]) button(name).setAttribute("aria-pressed", String(this.mode === name));
-      button("pick").setAttribute("aria-pressed", String(this.picking));
+      button("add").disabled = busy || !!this.proposal;
+      if (button("add").disabled) this.closeMenu();
+      button("ask").disabled = this.saving;
       button("original").setAttribute("aria-pressed", String(this.comparing));
       button("original").textContent = this.comparing ? "Show draft" : "Show original";
       const selected = elementDescription(this.selected);
+      this.element(".menu-target").textContent = selected ? "Adds to the selected " + selected + "." : "Adds to the whole page.";
       this.element(".meta").textContent = this.message || (this.comparing ? "Showing the original page." :
-        this.picking && !selected ? "Click an element on the page. Press Escape to stop picking." :
-          selected ? selected + (this.mode === "rearrange"
-            ? " selected. Use Position to move it, or drag any edge or corner."
-            : " selected.") :
-            "Pick an element or open Enhance in the Configuration Center.");
+        this.picking && !selected ? "Click an element on the page to edit it. Press Escape to stop." :
+          selected ? selected + " selected. Use the buttons beside it, or drag its handles." :
+            "Pick an element, or use the toolbar for page-wide changes.");
     }
     this.drawSelection();
+  }
+
+  private closeMenu(): void {
+    this.element(".menu").hidden = true;
+    this.element(".note-form").hidden = true;
+    this.element('[data-action="add"]').setAttribute("aria-expanded", "false");
   }
 
   private action(event: Event): void {
@@ -787,18 +876,35 @@ class LayoutEditor {
     const action = (event.target as HTMLElement).closest<HTMLButtonElement>("button")?.dataset.action;
     if (!action) return;
     this.message = "";
+    if (action !== "add" && action !== "add-note") this.closeMenu();
     switch (action) {
-      case "rearrange": this.changeMode(action); break;
-      case "enhance":
-        this.changeMode("enhance");
+      case "ask":
+        this.askRequest++;
+        this.revision++;
         void chrome.runtime.sendMessage({ type: "ALTVIEW_AUTHORING_OPEN_PANEL" }).catch(() => {});
         break;
-      case "pick":
-        if (this.picking && !this.selected) {
-          this.picking = false;
-          this.hover = this.hoverSource = null;
-        } else this.startPicking();
+      case "add": {
+        const menu = this.element(".menu");
+        menu.hidden = !menu.hidden;
+        this.element('[data-action="add"]').setAttribute("aria-expanded", String(!menu.hidden));
         break;
+      }
+      case "add-headings": this.addEnhancement({ kind: "headings" }); break;
+      case "add-emphasis": this.addEnhancement({ kind: "emphasis" }); break;
+      case "add-note": {
+        const form = this.element(".note-form");
+        form.hidden = !form.hidden;
+        if (!form.hidden) this.element<HTMLInputElement>(".note-form input").focus();
+        break;
+      }
+      case "reader": this.setPage({ reader: !this.pageEdit()?.reader }); break;
+      case "hide": this.hideSelected(); break;
+      case "collapse": this.collapseSelected(); break;
+      case "text-smaller": case "text-larger": {
+        const step = (this.stylePreset().textSize ?? 0) + (action === "text-larger" ? 1 : -1);
+        this.setStyle({ textSize: Math.max(MIN_TEXT_SIZE, Math.min(MAX_TEXT_SIZE, step)) });
+        break;
+      }
       case "parent": {
         const parent = this.selected && pageParent(this.selected);
         if (parent) this.select(parent);
@@ -817,8 +923,157 @@ class LayoutEditor {
         this.applyView();
         break;
       case "original": this.comparing = !this.comparing; this.revision++; this.applyView(); break;
-      case "finish": this.element(".save").hidden = false; this.element("input").focus(); break;
+      case "save":
+        this.element(".save").hidden = false;
+        this.render();
+        this.element<HTMLInputElement>(".save input").focus();
+        break;
+      case "cancel-save": this.element(".save").hidden = true; break;
       case "exit": this.cancel(); break;
+    }
+    this.render();
+  }
+
+  /** Width and spacing come from selects; the theme select is page-wide. */
+  private control(event: Event): void {
+    const select = (event.target as HTMLElement).closest<HTMLSelectElement>("select[data-control]");
+    if (!select || this.saving || this.comparing) return;
+    this.message = "";
+    const value = select.value;
+    if (select.dataset.control === "theme") {
+      this.setPage({ theme: PAGE_THEMES.find((theme) => theme === value) ?? null });
+    } else if (select.dataset.control === "width") {
+      this.setStyle({ width: value === "narrow" || value === "wide" ? value : null });
+    } else if (select.dataset.control === "spacing") {
+      this.setStyle({ spacing: value === "compact" || value === "roomy" ? value : null });
+    }
+    this.render();
+  }
+
+  /** Records an edit that applied cleanly; undoable like every other edit. */
+  private addEdit(edit: LayoutEdit, failure: string): AppliedEdit | null {
+    if (this.draft.length >= MAX_LAYOUT_EDITS) {
+      this.message = "This layout already has the maximum number of edits.";
+      return null;
+    }
+    const applied = this.tryEdit(edit);
+    if (!applied) {
+      this.message = failure;
+      return null;
+    }
+    this.recordEdit(applied);
+    this.revision++;
+    return applied;
+  }
+
+  /**
+   * Swaps in a changed draft and replays it. The change is kept only when every edit still
+   * applies; otherwise the previous draft is restored.
+   */
+  private commitDraft(next: LayoutEdit[], failure: string): boolean {
+    if (next.length > MAX_LAYOUT_EDITS) {
+      this.message = "This layout already has the maximum number of edits.";
+      return false;
+    }
+    const previous = this.draft;
+    this.draft = next;
+    this.applyView();
+    const applied = new Set(this.retained.map(({ edit }) => edit));
+    if (next.some((edit) => !applied.has(edit))) {
+      this.draft = previous;
+      this.applyView();
+      this.message = failure;
+      return false;
+    }
+    this.rememberDraft(previous);
+    this.revision++;
+    if (this.selected && !isPageElement(this.selected)) this.startPicking();
+    return true;
+  }
+
+  private selectedTarget(): LayoutAnchor | null {
+    const target = this.selected && anchorFor(this.selected);
+    if (!target) this.message = "AltView could not identify this element for future visits.";
+    return target;
+  }
+
+  private hideSelected(): void {
+    const target = this.selectedTarget();
+    if (!target || !this.addEdit({ kind: "hide", target }, "This element can’t be hidden safely.")) return;
+    this.startPicking();
+    this.message = "Hidden. Use Undo to bring it back.";
+  }
+
+  private collapseSelected(): void {
+    const target = this.selectedTarget();
+    if (!target || !this.addEdit({ kind: "collapse", target }, "This element can’t be collapsed safely.")) return;
+    this.startPicking();
+    this.message = "Collapsed. Use its Show button on the page to open it.";
+  }
+
+  /** Merges a change into the element's single style edit; an empty preset removes the edit. */
+  private setStyle(patch: { [K in keyof StylePreset]: StylePreset[K] | null }): void {
+    const target = this.selectedTarget();
+    if (!target) return;
+    const index = this.draft.findIndex((edit) => edit.kind === "style" && sameAnchor(edit.target, target));
+    const existing = this.draft[index];
+    const preset: StylePreset = { ...(existing?.kind === "style" ? existing.preset : {}) };
+    for (const [key, value] of Object.entries(patch) as [keyof StylePreset, unknown][]) {
+      if (value === null || value === undefined || value === 0) delete preset[key];
+      else (preset as Record<string, unknown>)[key] = value;
+    }
+    const next = this.draft.slice();
+    const edit: LayoutEdit | null = Object.keys(preset).length ? { kind: "style", target, preset } : null;
+    if (index >= 0) {
+      if (edit) next[index] = edit;
+      else next.splice(index, 1);
+    } else if (edit) next.push(edit);
+    else return;
+    if (this.commitDraft(next, "That change does not fit this element.") && patch.textSize !== undefined) {
+      this.message = "Text size " + (100 + (preset.textSize ?? 0) * 10) + "%.";
+    }
+  }
+
+  /** The page edit is single: reader mode and theme share it. */
+  private setPage(patch: { reader?: boolean; theme?: PageTheme | null }): void {
+    const index = this.draft.findIndex((edit) => edit.kind === "page");
+    const existing = this.draft[index];
+    const current = existing?.kind === "page" ? existing : undefined;
+    const reader = patch.reader ?? current?.reader ?? false;
+    const theme = patch.theme === undefined ? current?.theme : patch.theme ?? undefined;
+    const edit: LayoutEdit | null = reader || theme ? {
+      kind: "page", ...(reader ? { reader: true as const } : {}), ...(theme ? { theme } : {}),
+    } : null;
+    const next = this.draft.slice();
+    if (index >= 0) {
+      if (edit) next[index] = edit;
+      else next.splice(index, 1);
+    } else if (edit) next.push(edit);
+    else return;
+    this.commitDraft(next, patch.reader ? "This page has no main content to show on its own." : "That theme could not be applied.");
+  }
+
+  private addEnhancement(enhancement: Enhancement): void {
+    const selected = this.selected;
+    const target = selected ? anchorFor(selected) : null;
+    if (selected && !target) {
+      this.message = "AltView could not identify this element for future visits.";
+      return;
+    }
+    if (this.addEdit({ kind: "enhance", target, enhancement }, "That does not fit here. Try another element or the whole page.")) {
+      this.message = enhancement.kind === "note" ? "Note added." : "Added.";
+    }
+  }
+
+  private addNote(): void {
+    const input = this.element<HTMLInputElement>(".note-form input");
+    const text = input.value.trim();
+    if (!text) return;
+    this.message = "";
+    this.addEnhancement({ kind: "note", text });
+    if (this.message === "Note added.") {
+      input.value = "";
+      this.closeMenu();
     }
     this.render();
   }
@@ -950,7 +1205,7 @@ class LayoutEditor {
 
   private startGeometryDrag(handle: HTMLElement, mode: GeometryHandle, event: PointerEvent): void {
     const node = this.selected;
-    if (!this.active || this.saving || this.comparing || this.mode !== "rearrange" ||
+    if (!this.active || this.saving || this.comparing ||
         this.drag || this.geometryDrag || event.button !== 0 || !node || !canAdjustGeometry(node)) return;
     const base = inspectGeometry(node);
     if (!base || !anchorFor(node)) {
@@ -1052,7 +1307,7 @@ class LayoutEditor {
   }
 
   private async save(): Promise<void> {
-    if (this.saving || !this.active || this.comparing || !this.canFinish() || this.proposal) return;
+    if (this.saving || !this.active || this.comparing || !this.canSave() || this.proposal) return;
     const layout = readLayout({ version: 1, name: this.element<HTMLInputElement>(".save input").value, edits: this.draft });
     if (!layout) return;
     this.clearApplied();

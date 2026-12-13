@@ -255,6 +255,11 @@ export interface UserPreferences {
    * beta and its settings are hidden.
    */
   myContentEnabled: boolean;
+  /**
+   * Reveals advanced layout-editing controls (for example selecting a parent element). Off by
+   * default; there is no settings UI for it yet.
+   */
+  advancedEditing: boolean;
 }
 
 export type AdapterDecisionReason =

@@ -2,7 +2,7 @@ declare const __ALTVIEW_TEST_BUILD__: boolean;
 
 export const REDDIT_HOST_PERMISSION = "https://www.reddit.com/*";
 export const REDDIT_SCRIPT_ID = "altview-reddit-editor";
-export const MAX_LAYOUT_EDITS = 30;
+export const MAX_LAYOUT_EDITS = 60;
 export const MAX_GEOMETRY_DELTA = 480;
 
 export interface LayoutAnchor {
@@ -22,10 +22,28 @@ export interface GeometryDelta {
   height: number;
 }
 
+export const MIN_TEXT_SIZE = -2;
+export const MAX_TEXT_SIZE = 4;
+export const PAGE_THEMES = ["dark", "sepia", "contrast"] as const;
+export type PageTheme = (typeof PAGE_THEMES)[number];
+
+/** Presets, not raw CSS: every value is one of a few known steps. */
+export interface StylePreset {
+  /** Steps of about 10% from the element's own size; 0 is omitted. */
+  textSize?: number;
+  width?: "narrow" | "wide" | "full";
+  spacing?: "compact" | "roomy";
+}
+
 export type LayoutEdit =
   | { kind: "move"; source: LayoutAnchor; peer: LayoutAnchor; side: "before" | "after" }
   | { kind: "enhance"; target: LayoutAnchor | null; enhancement: Enhancement }
-  | { kind: "geometry"; target: LayoutAnchor; delta: GeometryDelta };
+  | { kind: "geometry"; target: LayoutAnchor; delta: GeometryDelta }
+  | { kind: "hide"; target: LayoutAnchor }
+  | { kind: "collapse"; target: LayoutAnchor }
+  | { kind: "style"; target: LayoutAnchor; preset: StylePreset }
+  /** Page-wide, at most one per layout. */
+  | { kind: "page"; reader?: true; theme?: PageTheme };
 
 export interface SavedLayout {
   version: 1;
@@ -36,7 +54,8 @@ export interface SavedLayout {
 
 export interface EditorStatus {
   active: boolean;
-  mode: "rearrange" | "enhance";
+  /** Increases each time the user asks for AI on the page, so the panel can focus its prompt. */
+  askRequest: number;
   selection: string | null;
   revision: number;
   saved: string | null;
@@ -115,13 +134,62 @@ export function readGeometryDelta(value: unknown): GeometryDelta | null {
   return { x, y, width, height };
 }
 
+const PRESET_KEYS = new Set(["textSize", "width", "spacing"]);
+
+/** Strictly reads a style preset: known keys and values only, at least one set. */
+export function readStylePreset(value: unknown): StylePreset | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const entry = value as Record<string, unknown>;
+  if (Object.keys(entry).some((key) => !PRESET_KEYS.has(key))) return null;
+  const preset: StylePreset = {};
+  if (entry.textSize !== undefined) {
+    if (!Number.isInteger(entry.textSize) || (entry.textSize as number) < MIN_TEXT_SIZE ||
+        (entry.textSize as number) > MAX_TEXT_SIZE || entry.textSize === 0) return null;
+    preset.textSize = entry.textSize as number;
+  }
+  if (entry.width !== undefined) {
+    if (entry.width !== "narrow" && entry.width !== "wide" && entry.width !== "full") return null;
+    preset.width = entry.width;
+  }
+  if (entry.spacing !== undefined) {
+    if (entry.spacing !== "compact" && entry.spacing !== "roomy") return null;
+    preset.spacing = entry.spacing;
+  }
+  return Object.keys(preset).length ? preset : null;
+}
+
 export function readLayout(value: unknown): SavedLayout | null {
   if (!value || typeof value !== "object") return null;
   const { version, name, edits } = value as Partial<SavedLayout>;
   if (version !== 1 || typeof name !== "string" || !name.trim() || name.length > 60 ||
       !Array.isArray(edits) || edits.length > MAX_LAYOUT_EDITS) return null;
   const clean: LayoutEdit[] = [];
+  let hasPageEdit = false;
   for (const edit of edits) {
+    if (edit?.kind === "hide" || edit?.kind === "collapse") {
+      if (!anchor(edit.target) || Object.keys(edit).length !== 2) return null;
+      clean.push({ kind: edit.kind, target: { tag: edit.target.tag, signature: edit.target.signature } });
+      continue;
+    }
+    if (edit?.kind === "style") {
+      const preset = anchor(edit.target) && Object.keys(edit).length === 3 ? readStylePreset(edit.preset) : null;
+      if (!preset) return null;
+      clean.push({ kind: "style", target: { tag: edit.target.tag, signature: edit.target.signature }, preset });
+      continue;
+    }
+    if (edit?.kind === "page") {
+      const page = edit as Record<string, unknown>;
+      if (hasPageEdit || Object.keys(page).some((key) => key !== "kind" && key !== "reader" && key !== "theme") ||
+          (page.reader !== undefined && page.reader !== true) ||
+          (page.theme !== undefined && !PAGE_THEMES.includes(page.theme as PageTheme)) ||
+          (page.reader === undefined && page.theme === undefined)) return null;
+      hasPageEdit = true;
+      const pageEdit: Extract<LayoutEdit, { kind: "page" }> = { kind: "page" };
+      if (page.reader) pageEdit.reader = true;
+      if (page.theme) pageEdit.theme = page.theme as PageTheme;
+      clean.push(pageEdit);
+      continue;
+    }
     if (edit?.kind === "move" && anchor(edit.source) && anchor(edit.peer) &&
         (edit.side === "before" || edit.side === "after")) {
       clean.push({

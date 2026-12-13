@@ -39,7 +39,7 @@ export async function suggestEnhancement(
   progress: (percentage: number) => void,
 ): Promise<ModelSuggestion> {
   const model = api();
-  if (!model) return { reason: "On-device AI is unavailable. You can use the manual enhancements below." };
+  if (!model) return { reason: "On-device AI is unavailable. Use the Add menu on the page instead." };
   // Call create before awaiting anything so the Configuration Center click can start a cold download.
   const session = await model.create({
     ...options,

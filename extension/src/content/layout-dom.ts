@@ -1,4 +1,4 @@
-import type { Enhancement, LayoutAnchor, LayoutEdit } from "../shared/layout-authoring";
+import type { Enhancement, LayoutAnchor, LayoutEdit, PageTheme, StylePreset } from "../shared/layout-authoring";
 import { TransactionLedger } from "./adapters/transaction-ledger";
 import { applyGeometry, inspectGeometry } from "./layout-geometry";
 
@@ -128,7 +128,7 @@ export function pageStructure(edits: LayoutEdit[]): string | undefined {
   }
   // A shared main region can contain very different grids and sidebars.
   for (const edit of edits) {
-    const anchors = edit.kind === "move" ? [edit.source, edit.peer] : edit.target ? [edit.target] : [];
+    const anchors = edit.kind === "move" ? [edit.source, edit.peer] : edit.kind !== "page" && edit.target ? [edit.target] : [];
     for (const anchor of anchors) {
       const element = resolveAnchor(anchor);
       if (!element) return undefined;
@@ -242,7 +242,167 @@ function enhance(ledger: TransactionLedger, target: HTMLElement, enhancement: En
   return true;
 }
 
+/** The page's main region and anything holding it can never be hidden or collapsed. */
+function canHide(node: HTMLElement): boolean {
+  const main = pageTarget();
+  return isPageElement(node) && !node.matches(MAIN_REGION) && !(main && node.contains(main));
+}
+
+function collapse(ledger: TransactionLedger, target: HTMLElement): boolean {
+  if (!canHide(target) || target.matches("li, td, th, tr, dt, dd, option, caption, thead, tbody, tfoot") || !target.parentElement) return false;
+  const label = (target.matches(HEADINGS) ? target : target.querySelector(HEADINGS))?.textContent
+    ?.replace(/\s+/g, " ").trim().slice(0, 48) || "<" + target.localName + ">";
+  const original = {
+    value: target.style.getPropertyValue("display"), priority: target.style.getPropertyPriority("display"),
+  };
+  const host = document.createElement("div");
+  host.dataset.altviewCreated = "";
+  host.dataset.altviewToggle = "";
+  const shadow = host.attachShadow({ mode: "open" });
+  const style = document.createElement("style");
+  style.textContent = `
+    :host { display:block; margin:4px 0; color-scheme:light dark; }
+    button { font:13px/1.4 system-ui,sans-serif; color:light-dark(#382922,#f7eee8);
+      background:light-dark(#fff4ed,#302831); border:1px solid light-dark(#e4c8b9,#60515b);
+      border-radius:7px; padding:3px 9px; cursor:pointer; max-width:100%; overflow-wrap:anywhere; text-align:left; }
+    button:hover { background:light-dark(#f6e8df,#51404c); }
+  `;
+  const toggle = document.createElement("button");
+  toggle.type = "button";
+  let expanded = false;
+  const sync = () => {
+    toggle.textContent = (expanded ? "Hide " : "Show ") + label;
+    toggle.setAttribute("aria-expanded", String(expanded));
+    if (expanded) {
+      ledger.writeStyle(target, (declaration) => original.value
+        ? declaration.setProperty("display", original.value, original.priority)
+        : declaration.removeProperty("display"));
+    } else {
+      ledger.setStyle(target, "display", "none", "important");
+    }
+  };
+  toggle.onclick = () => { expanded = !expanded; sync(); };
+  shadow.append(style, toggle);
+  target.before(host);
+  ledger.recordCreatedElement(host);
+  sync();
+  return true;
+}
+
+function scaledText(ledger: TransactionLedger, target: HTMLElement, steps: number): boolean {
+  const factor = Math.max(0.5, 1 + steps * 0.1);
+  const nodes = [target, ...Array.from(target.querySelectorAll("*")).slice(0, 400)]
+    .filter((node): node is HTMLElement => node instanceof HTMLElement && !node.closest(OWNED) &&
+      !node.matches("script, style, template") && node.getClientRects().length > 0);
+  // Read every size before writing any, so one write cannot change the next measurement.
+  const sizes = nodes.map((node) => Number.parseFloat(getComputedStyle(node).fontSize));
+  let changed = false;
+  nodes.forEach((node, index) => {
+    if (!(sizes[index] > 0)) return;
+    ledger.setStyle(node, "font-size", (sizes[index] * factor).toFixed(2) + "px", "important");
+    changed = true;
+  });
+  return changed;
+}
+
+function applyStyle(ledger: TransactionLedger, target: HTMLElement, preset: StylePreset): boolean {
+  if (!isPageElement(target)) return false;
+  let changed = false;
+  if (preset.textSize) changed = scaledText(ledger, target, preset.textSize) || changed;
+  if (preset.width === "narrow") {
+    ledger.setStyle(target, "max-width", "42rem", "important");
+    ledger.setStyle(target, "margin-left", "auto", "important");
+    ledger.setStyle(target, "margin-right", "auto", "important");
+    changed = true;
+  } else if (preset.width === "wide") {
+    ledger.setStyle(target, "max-width", "none", "important");
+    ledger.setStyle(target, "width", "100%", "important");
+    ledger.setStyle(target, "box-sizing", "border-box", "important");
+    changed = true;
+  } else if (preset.width === "full") {
+    ledger.setStyle(target, "max-width", "none", "important");
+    ledger.setStyle(target, "width", "100vw", "important");
+    ledger.setStyle(target, "box-sizing", "border-box", "important");
+    ledger.setStyle(target, "margin-left", "calc(50% - 50vw)", "important");
+    ledger.setStyle(target, "margin-right", "calc(50% - 50vw)", "important");
+    changed = true;
+  }
+  if (preset.spacing) {
+    const roomy = preset.spacing === "roomy";
+    ledger.setStyle(target, "line-height", roomy ? "1.8" : "1.3", "important");
+    const blocks = Array.from(target.querySelectorAll<HTMLElement>("p, li, h1, h2, h3, h4, h5, h6, blockquote")).slice(0, 200)
+      .filter((node) => !node.closest(OWNED) && node.getClientRects().length > 0);
+    for (const block of blocks) {
+      ledger.setStyle(block, "margin-top", roomy ? "1em" : "0.3em", "important");
+      ledger.setStyle(block, "margin-bottom", roomy ? "1em" : "0.3em", "important");
+    }
+    changed = true;
+  }
+  return changed;
+}
+
+const THEME_FILTERS: Record<PageTheme, string> = {
+  dark: "invert(1) hue-rotate(180deg)",
+  sepia: "sepia(0.4) saturate(0.95) brightness(0.97)",
+  contrast: "contrast(1.4)",
+};
+
+function applyTheme(ledger: TransactionLedger, theme: PageTheme): boolean {
+  const style = document.createElement("style");
+  style.dataset.altviewCreated = "";
+  const filter = THEME_FILTERS[theme];
+  // Filters recolor the page but never turn photos and video negative: media is flipped back.
+  style.textContent = `html { filter: ${filter} !important; }` + (theme === "dark" ? `
+    html img, html picture, html video, html canvas, html iframe, html embed, html object { filter: ${filter} !important; }
+    html > #${EDITOR_HOST} { filter: ${filter} !important; }` : "") +
+    (theme === "contrast" ? " html a { text-decoration: underline !important; }" : "");
+  (document.head ?? document.documentElement).append(style);
+  ledger.recordCreatedElement(style);
+  return true;
+}
+
+/** Shows only the page's main region, centered at a readable width. */
+function applyReader(ledger: TransactionLedger): boolean {
+  const target = pageTarget();
+  if (!target || target === document.body) return false;
+  for (let node: HTMLElement = target; node !== document.body && node.parentElement; node = node.parentElement) {
+    const parent = node.parentElement;
+    for (const sibling of Array.from(parent.children)) {
+      if (sibling === node || !(sibling instanceof HTMLElement) ||
+          sibling.matches(OWNED + ", script, style, link, template, meta, noscript") ||
+          getComputedStyle(sibling).display === "none") continue;
+      ledger.setStyle(sibling, "display", "none", "important");
+    }
+    // A grid or flex row would keep the article in its old column.
+    if (/(?:flex|grid)$/.test(getComputedStyle(parent).display)) ledger.setStyle(parent, "display", "block", "important");
+  }
+  ledger.setStyle(target, "max-width", "44rem", "important");
+  ledger.setStyle(target, "width", "100%", "important");
+  ledger.setStyle(target, "box-sizing", "border-box", "important");
+  ledger.setStyle(target, "margin-left", "auto", "important");
+  ledger.setStyle(target, "margin-right", "auto", "important");
+  ledger.setStyle(target, "float", "none", "important");
+  ledger.setStyle(target, "line-height", "1.6", "important");
+  const rect = target.getBoundingClientRect();
+  return rect.width > 0 && rect.height > 0;
+}
+
+function applyPage(ledger: TransactionLedger, edit: Extract<LayoutEdit, { kind: "page" }>): boolean {
+  if (edit.reader && !applyReader(ledger)) return false;
+  return !edit.theme || applyTheme(ledger, edit.theme);
+}
+
 export function applyEdit(ledger: TransactionLedger, edit: LayoutEdit): HTMLElement | null {
+  if (edit.kind === "page") return applyPage(ledger, edit) ? document.body : null;
+  if (edit.kind === "hide" || edit.kind === "collapse" || edit.kind === "style") {
+    const target = resolveAnchor(edit.target);
+    if (!target) return null;
+    if (edit.kind === "style") return applyStyle(ledger, target, edit.preset) ? target : null;
+    if (edit.kind === "collapse") return collapse(ledger, target) ? target : null;
+    if (!canHide(target)) return null;
+    ledger.setStyle(target, "display", "none", "important");
+    return target;
+  }
   if (edit.kind === "geometry") {
     const target = resolveAnchor(edit.target);
     return target && canAdjustGeometry(target) && applyGeometry(ledger, target, edit.delta) ? target : null;

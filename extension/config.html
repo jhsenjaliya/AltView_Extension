@@ -302,6 +302,11 @@
       .authoring-actions[hidden], .authoring-enhance[hidden] { display: none; }
       .authoring-enhance { display: grid; gap: 7px; margin-top: 8px; }
       .authoring-enhance textarea { min-height: 64px; }
+      .authoring-field { display: grid; gap: 7px; }
+      .authoring-field[hidden] { display: none; }
+      .subsection-title { margin: 0; font-size: 14px; font-weight: 650; }
+      .create-layout { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 38px; }
+      .create-layout .layout-icon { width: 18px; height: 18px; margin: 0; }
       .site-picker .ghost-btn, .site-add .ghost-btn { padding: 8px 10px; white-space: nowrap; }
       .beta-badge {
         display: inline-block;
@@ -698,24 +703,23 @@
 
         <section class="form">
           <section class="section layout-editor" aria-labelledby="createAltViewHeading">
-            <h2 class="section-title" id="createAltViewHeading">Create a layout</h2>
+            <h2 class="section-title" id="createAltViewHeading">Layout</h2>
             <div class="authoring-actions">
-              <button class="ghost-btn icon-action" id="createAltView" type="button" aria-label="Create AltView" title="Create AltView">
+              <button class="save-btn create-layout" id="createAltView" type="button">
                 <svg class="layout-icon" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><use href="#icon-edit"/></svg>
+                <span id="createAltViewLabel">Create layout</span>
               </button>
             </div>
-            <p class="hint" id="createAltViewStatus" role="status">Create a layout for the current page.</p>
-    <p class="hint" id="createAltViewHint" role="status" hidden></p>
-            <div class="authoring-actions" id="createAltViewManage" hidden>
-              <button class="ghost-btn" id="createAltViewEnhanceMode" type="button" hidden>Enhance</button>
-              <button class="ghost-btn" id="createAltViewBackToPage" type="button" hidden>Back to page</button>
-            </div>
+            <p class="hint" id="createAltViewStatus" role="status">Create a layout for this page.</p>
             <div class="authoring-enhance" id="createAltViewEnhance" hidden>
-              <label class="label" for="createAltViewScope">Apply to</label>
-              <select class="control" id="createAltViewScope">
-                <option value="selection" disabled>Pick an element on the page</option>
-                <option value="page" selected>Whole page</option>
-              </select>
+              <h3 class="subsection-title" id="createAltViewAskHeading">Ask AI</h3>
+              <div class="authoring-field" id="createAltViewScopeField" hidden>
+                <label class="label" for="createAltViewScope">Apply to</label>
+                <select class="control" id="createAltViewScope">
+                  <option value="selection" disabled>Selected element</option>
+                  <option value="page" selected>Whole page</option>
+                </select>
+              </div>
               <label class="label" for="createAltViewPrompt">What would you like to add or improve?</label>
               <textarea id="createAltViewPrompt" maxlength="1000" rows="3" placeholder="Add a jump list of the page headings."></textarea>
               <p class="hint" id="createAltViewAIStatus"></p>
@@ -725,11 +729,6 @@
               <div class="authoring-actions" id="createAltViewReview" hidden>
                 <button class="ghost-btn" id="createAltViewKeep" type="button">Keep change</button>
                 <button class="ghost-btn" id="createAltViewRevert" type="button">Revert preview</button>
-              </div>
-              <div class="authoring-actions" aria-label="Manual enhancements">
-                <button class="ghost-btn" id="createAltViewIndex" type="button">Add heading index</button>
-                <button class="ghost-btn" id="createAltViewEmphasis" type="button">Emphasize headings</button>
-                <button class="ghost-btn" id="createAltViewNote" type="button">Add text as note</button>
               </div>
             </div>
           </section>
@@ -771,7 +770,7 @@
             <div class="site-preference-row" id="builtInLayoutRow">
               <label for="siteAlternateViewEnabled">
                 <span class="label">
-                  <svg class="layout-icon" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><use href="#icon-altview"/></svg><span id="builtInLayoutName">Alternate site view</span>
+                  <svg class="layout-icon" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><use href="#icon-altview"/></svg><span id="builtInLayoutName">AltView</span>
                 </span>
                 <div class="site-description" id="siteViewDescription">Show AI Overview and search results side by side.</div>
                 <div class="site-view-tags" id="siteViewTags"></div>
@@ -780,7 +779,7 @@
                   <span class="site-view-tag layout-tag-active" id="builtInLayoutActive" hidden>Active</span>
                 </div>
               </label>
-              <input class="site-toggle" id="siteAlternateViewEnabled" type="checkbox" role="switch" aria-label="Alternate site view" aria-describedby="siteViewDescription" disabled />
+              <input class="site-toggle" id="siteAlternateViewEnabled" type="checkbox" role="switch" aria-label="AltView" aria-describedby="siteViewDescription" disabled />
             </div>
             <div class="authoring-actions" id="builtInLayoutActions" hidden>
               <button type="button" class="ghost-btn" id="layoutChooseBuiltIn">Use built-in on this page</button>

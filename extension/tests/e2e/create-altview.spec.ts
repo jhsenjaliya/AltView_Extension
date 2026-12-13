@@ -1,4 +1,4 @@
-import type { Locator, Page } from "@playwright/test";
+import type { BrowserContext, Locator, Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import { test, expect } from "./extension-fixture";
 
@@ -21,7 +21,7 @@ test("creates a Reddit layout from Configuration Center and replays both edit mo
         availability: async () => "available",
         create: async () => ({
           prompt: async (input: string) => {
-            if (!input.includes("selected HTML element (<h2>)")) throw new Error("Selection was not sent");
+            if (!input.includes("selected HTML element (<article>)")) throw new Error("Selection was not sent");
             return JSON.stringify({ kind: "emphasis", text: "" });
           },
           destroy() {},
@@ -31,15 +31,18 @@ test("creates a Reddit layout from Configuration Center and replays both edit mo
     });
   }, fixture);
   await config.goto("chrome-extension://" + extensionId + "/config.html");
-  const toggle = config.getByRole("button", { name: "Create AltView", exact: true });
+  const toggle = config.getByRole("button", { name: "Create layout", exact: true });
   await toggle.click();
-  await expect(config.getByRole("button", { name: "Creation mode is on" })).toBeVisible();
+  await expect(config.getByRole("button", { name: "Editing on the page" })).toBeVisible();
 
   const editor = page.locator("#altview-layout-editor");
   const title = page.getByRole("heading", { name: "Compare tactile switches" });
   const articles = page.locator("shreddit-feed > article");
   await title.click();
   await expect(editor.getByRole("status")).toContainText("<article>");
+  // Advanced selection controls stay out of the simple toolbar.
+  await expect(editor.getByRole("button", { name: "Select parent" })).toHaveCount(0);
+  await expect(editor.getByRole("button", { name: "Select main section" })).toHaveCount(0);
 
   const handle = await editor.getByRole("button", { name: "Drag selected element" }).boundingBox();
   const first = await articles.first().boundingBox();
@@ -59,35 +62,44 @@ test("creates a Reddit layout from Configuration Center and replays both edit mo
   await expect(articles.first()).toHaveAttribute("id", "switches");
 
   await title.click();
-  await editor.getByRole("button", { name: "Enhance", exact: true }).click();
+  // The page's Ask AI opens the panel's prompt; "Apply to" appears because something is selected.
+  await expect(config.getByLabel("Apply to")).toBeVisible();
+  await editor.getByRole("button", { name: "Ask AI" }).click();
   const scope = config.getByLabel("Apply to");
   const request = config.getByLabel("What would you like to add or improve?");
+  await expect(request).toBeFocused();
   await scope.selectOption("selection");
   await request.fill("Make this title bigger and more prominent.");
   await config.getByRole("button", { name: "Preview with on-device AI" }).click();
   await expect(title).toHaveCSS("font-size", "29.28px");
   await config.getByRole("button", { name: "Keep change" }).click();
 
-  await scope.selectOption("page");
-  await config.getByRole("button", { name: "Add heading index" }).click();
+  // With nothing selected, Add applies to the whole page.
+  await page.keyboard.press("Escape");
+  await expect(config.getByLabel("Apply to")).toBeHidden();
+  const addHeadingIndex = async () => {
+    await editor.getByRole("button", { name: "Add ▾" }).click();
+    await editor.getByRole("button", { name: "Heading index" }).click();
+  };
+  await addHeadingIndex();
   const index = page.locator("[data-altview-created]").getByText("On this page", { exact: true });
   await expect(index).toBeVisible();
-  await config.getByRole("button", { name: "Revert preview" }).click();
+  await editor.getByRole("button", { name: "Undo" }).click();
   await expect(index).toHaveCount(0);
-  await config.getByRole("button", { name: "Add heading index" }).click();
-  await config.getByRole("button", { name: "Keep change" }).click();
+  await addHeadingIndex();
+  await expect(index).toBeVisible();
 
-  await editor.getByRole("button", { name: "Finish" }).click();
+  await editor.getByRole("button", { name: "Save", exact: true }).click();
   await editor.getByLabel("Layout name").fill("My community feed");
-  await editor.getByRole("button", { name: "Save and use" }).click();
-  await expect(editor.getByRole("region", { name: "Create AltView" })).toBeHidden();
+  await editor.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(editor.getByRole("region", { name: "Layout editor" })).toBeHidden();
 
   for (let attempt = 0; attempt < 2; attempt++) {
     await page.reload();
     await expect(articles.first()).toHaveAttribute("id", "switches");
     await expect(title).toHaveCSS("font-size", "29.28px");
     await expect(index).toHaveCount(1);
-    await expect(editor.getByRole("region", { name: "Create AltView" })).toBeHidden();
+    await expect(editor.getByRole("region", { name: "Layout editor" })).toBeHidden();
   }
 
   await config.getByRole("button", { name: "Original website" }).click();
@@ -130,19 +142,19 @@ test("starts from Reddit home with manifest access, closes the panel and exits w
   // The static, manifest-scoped script is present before creation begins.
   const editor = page.locator("#altview-layout-editor");
   await expect(editor).toHaveCount(1);
-  await config.getByRole("button", { name: "Create AltView", exact: true }).click();
+  await config.getByRole("button", { name: "Create layout", exact: true }).click();
   await expect(config.locator("html")).toHaveAttribute("data-test-closed-window", /^\d+$/);
-  await expect(editor.getByRole("button", { name: "Exit Create AltView" })).toBeVisible();
+  await expect(editor.getByRole("button", { name: "Exit layout editor" })).toBeVisible();
 
   const cards = page.locator("main > article");
   await page.getByRole("heading", { name: "Compare tactile switches" }).click();
   await editor.getByRole("button", { name: "Move earlier" }).click();
   await expect(cards.first()).toHaveAttribute("id", "switches");
 
-  await editor.getByRole("button", { name: "Exit Create AltView" }).click();
-  await expect(editor.getByRole("region", { name: "Create AltView" })).toBeHidden();
+  await editor.getByRole("button", { name: "Exit layout editor" }).click();
+  await expect(editor.getByRole("region", { name: "Layout editor" })).toBeHidden();
   await expect(cards.first()).toHaveAttribute("id", "split");
-  await expect(config.getByRole("button", { name: "Create AltView", exact: true })).toBeEnabled();
+  await expect(config.getByRole("button", { name: "Create layout", exact: true })).toBeEnabled();
 });
 
 
@@ -176,7 +188,7 @@ test("positions and resizes a sidebar card, then uses the released space for the
     });
   }, fixture);
   await config.goto("chrome-extension://" + extensionId + "/config.html");
-  await config.getByRole("button", { name: "Create AltView", exact: true }).click();
+  await config.getByRole("button", { name: "Create layout", exact: true }).click();
 
   const editor = page.locator("#altview-layout-editor");
   const sidebar = page.locator("#recent-posts");
@@ -226,9 +238,9 @@ test("positions and resizes a sidebar card, then uses the released space for the
   expect(await bounds(center)).toEqual(startingCenter);
   await editor.getByRole("button", { name: "Show draft" }).click();
 
-  await editor.getByRole("button", { name: "Finish" }).click();
-  await editor.getByRole("button", { name: "Save and use" }).click();
-  await expect(editor.getByRole("region", { name: "Create AltView" })).toBeHidden();
+  await editor.getByRole("button", { name: "Save", exact: true }).click();
+  await editor.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(editor.getByRole("region", { name: "Layout editor" })).toBeHidden();
   await page.reload();
   await expect.poll(async () => (await bounds(sidebar)).width).toBeCloseTo(startingBox.width + 56);
   expect((await bounds(sidebar)).x).toBeCloseTo(startingBox.x + 88);
@@ -241,6 +253,15 @@ test("positions and resizes a sidebar card, then uses the released space for the
   await expect.poll(async () => (await bounds(sidebar)).width).toBeCloseTo(startingBox.width + 56);
 });
 
+
+/** The advanced editing preference has no settings UI yet; set it the way a future switch would. */
+async function enableAdvancedEditing(config: Page) {
+  await config.evaluate(async () => {
+    const key = "myspace_user_preferences";
+    const stored = (await chrome.storage.sync.get(key))[key] ?? {};
+    await chrome.storage.sync.set({ [key]: { ...stored, advancedEditing: true } });
+  });
+}
 
 async function configureForUrl(config: Page, extensionId: string, initialUrl: string) {
   await config.addInitScript((url) => {
@@ -288,7 +309,7 @@ test("reclaims empty tracks on the Reddit home URL and reuses both edits only on
   await page.goto(home);
   const config = await context.newPage();
   await configureForUrl(config, extensionId, home);
-  await config.getByRole("button", { name: "Create AltView", exact: true }).click();
+  await config.getByRole("button", { name: "Create layout", exact: true }).click();
   const editor = page.locator("#altview-layout-editor");
   const recent = page.locator("#recent");
   const gutter = page.locator("#gutter");
@@ -314,9 +335,9 @@ test("reclaims empty tracks on the Reddit home URL and reuses both edits only on
   expect((await bounds(gutter)).width).toBe(100);
   expect((await bounds(page.locator("#vertical-gap"))).height).toBe(70);
   await editor.getByRole("button", { name: "Show draft" }).click();
-  await editor.getByRole("button", { name: "Finish" }).click();
-  await editor.getByRole("button", { name: "Save and use" }).click();
-  await expect(editor.getByRole("region", { name: "Create AltView" })).toBeHidden();
+  await editor.getByRole("button", { name: "Save", exact: true }).click();
+  await editor.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(editor.getByRole("region", { name: "Layout editor" })).toBeHidden();
 
   await page.evaluate(url => history.pushState({}, "", url), alternate);
   await expect.poll(async () => (await bounds(recent)).width).toBe(284);
@@ -371,7 +392,8 @@ test("widens a clipped Recent Posts rail into the right gutter without shifting 
   await page.goto(url);
   const config = await context.newPage();
   await configureForUrl(config, extensionId, url);
-  await config.getByRole("button", { name: "Create AltView", exact: true }).click();
+  await enableAdvancedEditing(config);
+  await config.getByRole("button", { name: "Create layout", exact: true }).click();
   const editor = page.locator("#altview-layout-editor");
   const recent = page.locator("recent-posts");
   const rail = page.locator("#right-sidebar-container");
@@ -401,11 +423,11 @@ test("widens a clipped Recent Posts rail into the right gutter without shifting 
   expect(await rail.evaluate(node => node.scrollHeight)).toBe(original.height + 64);
   expect(await bounds(feed)).toEqual(originalFeed);
   const reset = editor.getByRole("button", { name: "Reset selected block" });
-  const pick = editor.getByRole("button", { name: "Pick element" });
+  const picking = editor.getByRole("status");
   const handles = editor.locator(".resize-handle:visible");
   await expect(reset).toBeVisible();
   await page.mouse.click(85, 90);
-  await expect(pick).toHaveAttribute("aria-pressed", "true");
+  await expect(picking).toContainText("Click an element");
   await expect(handles).toHaveCount(0);
   await expect(reset).toBeHidden();
   await expect(editor.locator(".changed:visible")).toHaveCount(1);
@@ -424,9 +446,9 @@ test("widens a clipped Recent Posts rail into the right gutter without shifting 
   expect(await bounds(recent)).toEqual(original);
   expect(await bounds(feed)).toEqual(originalFeed);
   await editor.getByRole("button", { name: "Show draft" }).click();
-  await editor.getByRole("button", { name: "Finish" }).click();
-  await editor.getByRole("button", { name: "Save and use" }).click();
-  await expect(editor.getByRole("region", { name: "Create AltView" })).toBeHidden();
+  await editor.getByRole("button", { name: "Save", exact: true }).click();
+  await editor.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(editor.getByRole("region", { name: "Layout editor" })).toBeHidden();
   await page.reload();
   await expect.poll(async () => (await bounds(recent)).x).toBe(original.x + 48);
   expect((await bounds(recent)).width).toBe(original.width + 56);
@@ -446,7 +468,7 @@ test("widens a clipped Recent Posts rail into the right gutter without shifting 
 
   // Clicking outside an unarmed selection returns to picking and keeps both edits.
   await page.mouse.click(85, 90);
-  await expect(pick).toHaveAttribute("aria-pressed", "true");
+  await expect(picking).toContainText("Click an element");
   await expect(handles).toHaveCount(0);
   await expect(editor.locator(".changed:visible")).toHaveCount(2);
   await feedHeading.click();
@@ -464,9 +486,9 @@ test("widens a clipped Recent Posts rail into the right gutter without shifting 
   await expect(editor.locator(".changed:visible")).toHaveCount(0);
   expect(await bounds(feed)).toEqual(originalFeed);
   expect(await bounds(recent)).toEqual(original);
-  await editor.getByRole("button", { name: "Finish" }).click();
-  await editor.getByRole("button", { name: "Save and use" }).click();
-  await expect(editor.getByRole("region", { name: "Create AltView" })).toBeHidden();
+  await editor.getByRole("button", { name: "Save", exact: true }).click();
+  await editor.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(editor.getByRole("region", { name: "Layout editor" })).toBeHidden();
   await page.reload();
   await expect.poll(() => bounds(recent)).toEqual(original);
   expect(await bounds(feed)).toEqual(originalFeed);
@@ -504,7 +526,7 @@ test("moves in both axes, resizes on every edge, and tracks changed elements whi
   await page.goto(url);
   const config = await context.newPage();
   await configureForUrl(config, extensionId, url);
-  await config.getByRole("button", { name: "Create AltView", exact: true }).click();
+  await config.getByRole("button", { name: "Create layout", exact: true }).click();
   const editor = page.locator("#altview-layout-editor");
   const changed = editor.locator(".changed:visible");
   const position = editor.getByRole("button", { name: "Move selected element into whitespace" });
@@ -554,8 +576,8 @@ test("moves in both axes, resizes on every edge, and tracks changed elements whi
   expect(await bounds(tall)).toEqual(startTall);
   await editor.getByRole("button", { name: "Show draft" }).click();
   await expect(changed).toHaveCount(2);
-  await editor.getByRole("button", { name: "Finish" }).click();
-  await editor.getByRole("button", { name: "Save and use" }).click();
+  await editor.getByRole("button", { name: "Save", exact: true }).click();
+  await editor.getByRole("button", { name: "Save", exact: true }).click();
   await expect(changed).toHaveCount(0);
   await page.reload();
   await expect.poll(() => bounds(wide)).toEqual({ ...start, x: start.x - 48, width: start.width + 56 });
@@ -575,16 +597,16 @@ for (const url of [
     await page.goto(url);
     const config = await context.newPage();
     await configureForUrl(config, extensionId, url);
-    await config.getByRole("button", { name: "Create AltView", exact: true }).click();
+    await config.getByRole("button", { name: "Create layout", exact: true }).click();
     const editor = page.locator("#altview-layout-editor");
-    await expect(editor.getByRole("button", { name: "Exit Create AltView" })).toBeVisible();
+    await expect(editor.getByRole("button", { name: "Exit layout editor" })).toBeVisible();
     const articles = page.locator("main > article");
     await articles.nth(1).click({ position: { x: 6, y: 6 } });
     await editor.getByRole("button", { name: "Move earlier" }).click();
     await expect(articles.first()).toHaveAttribute("id", "switches");
-    await editor.getByRole("button", { name: "Finish" }).click();
-    await editor.getByRole("button", { name: "Save and use" }).click();
-    await expect(editor.getByRole("region", { name: "Create AltView" })).toBeHidden();
+    await editor.getByRole("button", { name: "Save", exact: true }).click();
+    await editor.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(editor.getByRole("region", { name: "Layout editor" })).toBeHidden();
     await page.reload();
     await expect(articles.first()).toHaveAttribute("id", "switches");
     // Same-origin pages with the same structure reuse the layout (covered above); a page with a
@@ -598,3 +620,188 @@ for (const url of [
     if (new URL(url).hostname !== "www.reddit.com") await expect(editor).toHaveCount(0);
   });
 }
+
+async function openExactPage(context: BrowserContext, extensionId: string, url: string, markup: string) {
+  const page = await context.newPage();
+  await page.route(new URL(url).origin + "/**", route => route.fulfill({ contentType: "text/html", body: markup }));
+  await page.goto(url);
+  const config = await context.newPage();
+  await configureForUrl(config, extensionId, url);
+  return { page, config, editor: page.locator("#altview-layout-editor") };
+}
+
+async function saveLayout(editor: Locator) {
+  await editor.getByRole("button", { name: "Save", exact: true }).click();
+  await editor.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(editor.getByRole("region", { name: "Layout editor" })).toBeHidden();
+}
+
+async function storedEdits(config: Page): Promise<{ kind: string; preset?: object }[]> {
+  return await config.evaluate(async () => {
+    const values = await chrome.storage.local.get(null);
+    const key = Object.keys(values).find((name) => /^altview_url_layout:[0-9a-f]+$/.test(name));
+    return key ? (values[key] as { edits: { kind: string; preset?: object }[] }).edits : [];
+  });
+}
+
+test("hides, collapses and restyles elements, merges style changes and restores the page", async ({ context, extensionId }) => {
+  const markup = (await readFile("tests/fixtures/reddit-community-feed.html", "utf8")).replace(/<\/?shreddit-feed[^>]*>/g, "");
+  const { page, config, editor } = await openExactPage(context, extensionId, "https://layout-example.com/simple-edits", markup);
+  await config.getByRole("button", { name: "Create layout", exact: true }).click();
+  await expect(editor.getByRole("region", { name: "Layout editor" })).toBeVisible();
+
+  const guide = page.locator("#guide");
+  const split = page.locator("#split");
+  const switches = page.locator("#switches");
+
+  await page.getByRole("heading", { name: "Guide to keycaps" }).click();
+  await editor.getByRole("button", { name: "Hide", exact: true }).click();
+  await expect(guide).toBeHidden();
+
+  await page.getByRole("heading", { name: "Build a split keyboard" }).click();
+  await editor.getByRole("button", { name: "Collapse", exact: true }).click();
+  await expect(split).toBeHidden();
+  const toggle = page.getByRole("button", { name: "Show Build a split keyboard" });
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await toggle.click();
+  await expect(split).toBeVisible();
+  await expect(page.getByRole("button", { name: "Hide Build a split keyboard" })).toHaveAttribute("aria-expanded", "true");
+  // Opening and closing a collapsed block at view time is not an edit: one Undo removes the collapse.
+  await editor.getByRole("button", { name: "Undo" }).click();
+  await expect(page.locator("[data-altview-created]")).toHaveCount(0);
+  await expect(split).toBeVisible();
+  await page.getByRole("heading", { name: "Build a split keyboard" }).click();
+  await editor.getByRole("button", { name: "Collapse", exact: true }).click();
+  await expect(split).toBeHidden();
+
+  await page.getByRole("heading", { name: "Compare tactile switches" }).click();
+  await editor.getByRole("button", { name: "Larger text" }).click();
+  await editor.getByRole("button", { name: "Larger text" }).click();
+  await expect(switches.locator("h2")).toHaveCSS("font-size", "28.8px");
+  await expect(switches.locator("p")).toHaveCSS("font-size", "19.2px");
+  await editor.getByLabel("Width").selectOption("narrow");
+  await expect(switches).toHaveCSS("max-width", "672px");
+  await editor.getByLabel("Spacing").selectOption("roomy");
+  await expect(switches).toHaveCSS("line-height", "34.56px");
+  await editor.getByRole("button", { name: "Smaller text" }).click();
+  await expect(switches.locator("h2")).toHaveCSS("font-size", "26.4px");
+  await editor.getByRole("button", { name: "Reset selected block" }).click();
+  await expect(switches.locator("h2")).toHaveCSS("font-size", "24px");
+  await editor.getByRole("button", { name: "Undo" }).click();
+  await expect(switches.locator("h2")).toHaveCSS("font-size", "26.4px");
+
+  await editor.getByRole("button", { name: "Show original" }).click();
+  await expect(guide).toBeVisible();
+  await expect(split).toBeVisible();
+  await expect(switches.locator("h2")).toHaveCSS("font-size", "24px");
+  await editor.getByRole("button", { name: "Show draft" }).click();
+  await expect(guide).toBeHidden();
+  await expect(split).toBeHidden();
+
+  await saveLayout(editor);
+  // Repeated style changes to one element are stored as a single edit.
+  const edits = await storedEdits(config);
+  expect(edits.map((edit) => edit.kind)).toEqual(["hide", "collapse", "style"]);
+  expect(edits[2].preset).toEqual({ textSize: 1, width: "narrow", spacing: "roomy" });
+
+  await page.reload();
+  await expect(guide).toBeHidden();
+  await expect(split).toBeHidden();
+  await expect(switches.locator("h2")).toHaveCSS("font-size", "26.4px");
+  await expect(switches).toHaveCSS("max-width", "672px");
+  await page.getByRole("button", { name: "Show Build a split keyboard" }).click();
+  await expect(split).toBeVisible();
+
+  await config.getByRole("button", { name: "Original website" }).click();
+  await expect(guide).toBeVisible();
+  await expect(split).toBeVisible();
+  await expect(page.locator("[data-altview-created]")).toHaveCount(0);
+  await expect(switches.locator("h2")).toHaveCSS("font-size", "24px");
+  expect(await switches.getAttribute("style")).toBeNull();
+  expect(await guide.getAttribute("style")).toBeNull();
+  await config.getByRole("button", { name: "AltView", exact: true }).click();
+  await expect(guide).toBeHidden();
+  await expect(split).toBeHidden();
+});
+
+test("reader mode and themes replay after reload, never invert media and restore on exit and Show original", async ({ context, extensionId }) => {
+  const markup = (await readFile("tests/fixtures/reddit-community-feed.html", "utf8")).replace(/<\/?shreddit-feed[^>]*>/g, "")
+    .replace("<h2>Build a split keyboard</h2>", '<h2>Build a split keyboard</h2><img id="pic" alt="" width="40" height="40" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=">');
+  const { page, config, editor } = await openExactPage(context, extensionId, "https://layout-example.com/reader", markup);
+  await page.setViewportSize({ width: 1300, height: 800 });
+  const aside = page.locator("aside");
+  const heading = page.getByRole("heading", { name: "r/MechanicalKeyboards" });
+  const main = page.locator("main");
+  const create = config.getByRole("button", { name: "Create layout", exact: true });
+  const reader = editor.getByRole("button", { name: "Reader mode" });
+  const filter = (selector: string) => page.locator(selector).evaluate((node) => getComputedStyle(node).filter);
+  const asideBox = await aside.boundingBox();
+  expect(asideBox).not.toBeNull();
+
+  // Exiting without saving puts the page back exactly.
+  await create.click();
+  await reader.click();
+  await expect(reader).toHaveAttribute("aria-pressed", "true");
+  await expect(aside).toBeHidden();
+  await expect(heading).toBeHidden();
+  await editor.getByRole("button", { name: "Exit layout editor" }).click();
+  await expect(aside).toBeVisible();
+  await expect(heading).toBeVisible();
+  expect(await aside.boundingBox()).toEqual(asideBox);
+  expect(await aside.getAttribute("style")).toBeNull();
+
+  await expect(create).toBeEnabled();
+  await create.click();
+  await reader.click();
+  await editor.getByLabel("Theme").selectOption("dark");
+  const article = await main.boundingBox();
+  expect(article!.width).toBeLessThanOrEqual(704.5);
+  expect(article!.x + article!.width / 2).toBeCloseTo(650, 0);
+  expect(await filter("html")).toContain("invert(1)");
+  // Photos are flipped back, so they are not turned into negatives.
+  expect(await filter("#pic")).toContain("invert(1)");
+  await editor.getByRole("button", { name: "Show original" }).click();
+  await expect(aside).toBeVisible();
+  expect(await filter("html")).toBe("none");
+  await editor.getByRole("button", { name: "Show draft" }).click();
+  await expect(aside).toBeHidden();
+  expect(await filter("html")).toContain("invert(1)");
+  await editor.getByLabel("Theme").selectOption("sepia");
+  expect(await filter("html")).toContain("sepia(");
+  expect(await filter("html")).not.toContain("invert");
+  await saveLayout(editor);
+  expect((await storedEdits(config)).map((edit) => edit.kind)).toEqual(["page"]);
+
+  await page.reload();
+  await expect(aside).toBeHidden();
+  await expect(heading).toBeHidden();
+  expect(await filter("html")).toContain("sepia(");
+  expect((await main.boundingBox())!.width).toBeLessThanOrEqual(704.5);
+
+  await config.getByRole("button", { name: "Original website" }).click();
+  await expect(aside).toBeVisible();
+  await expect(heading).toBeVisible();
+  expect(await filter("html")).toBe("none");
+  await expect(page.locator("style[data-altview-created]")).toHaveCount(0);
+  expect(await aside.boundingBox()).toEqual(asideBox);
+  await config.getByRole("button", { name: "AltView", exact: true }).click();
+  await expect(aside).toBeHidden();
+});
+
+test("adds a note from the page's Add menu with its own text field and keeps it after reload", async ({ context, extensionId }) => {
+  const markup = (await readFile("tests/fixtures/reddit-community-feed.html", "utf8")).replace(/<\/?shreddit-feed[^>]*>/g, "");
+  const { page, config, editor } = await openExactPage(context, extensionId, "https://layout-example.com/note", markup);
+  await config.getByRole("button", { name: "Create layout", exact: true }).click();
+  await editor.getByRole("button", { name: "Add ▾" }).click();
+  await expect(editor.getByText("Adds to the whole page.")).toBeVisible();
+  await editor.getByRole("button", { name: "Note…" }).click();
+  await editor.getByLabel("Note text").fill("Remember the switch review");
+  await editor.getByRole("button", { name: "Add note" }).click();
+  const note = page.locator("[data-altview-created]").getByText("Remember the switch review");
+  await expect(note).toBeVisible();
+  await saveLayout(editor);
+  await page.reload();
+  await expect(note).toBeVisible();
+  await config.getByRole("button", { name: "Original website" }).click();
+  await expect(note).toHaveCount(0);
+});

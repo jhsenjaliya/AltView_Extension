@@ -81,5 +81,6 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   disabledSiteAdapters: [],
   heroCompanionPlacementEnabled: true,
   myContentEnabled: false,
+  advancedEditing: false,
 };
 

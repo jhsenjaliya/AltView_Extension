@@ -3,6 +3,7 @@ import {
   type EditorStatus,
   type Enhancement,
 } from "../shared/layout-authoring";
+import { renderCreateStatus } from "./create-status";
 import { aiAvailability, suggestEnhancement } from "./layout-ai";
 
 interface Reply {
@@ -18,15 +19,13 @@ function element<T extends HTMLElement>(id: string): T {
 export function initializeLayoutAuthoring(activeTab?: () => { id: number; url: string } | null): void {
   const start = element<HTMLButtonElement>("createAltView");
   if (!start || !chrome.tabs?.query) return;
-  const status = element<HTMLElement>("createAltViewStatus");
   const enhance = element<HTMLElement>("createAltViewEnhance");
   const selection = element<HTMLSelectElement>("createAltViewScope");
+  const scopeField = element<HTMLElement>("createAltViewScopeField");
+  const label = element<HTMLElement>("createAltViewLabel");
   const prompt = element<HTMLTextAreaElement>("createAltViewPrompt");
   const suggest = element<HTMLButtonElement>("createAltViewSuggest");
-  const manage = element<HTMLElement>("createAltViewManage");
   const keep = element<HTMLElement>("createAltViewReview");
-  const mode = element<HTMLButtonElement>("createAltViewEnhanceMode");
-  const back = element<HTMLButtonElement>("createAltViewBackToPage");
   let tabId: number | null = null;
   let tabUrl: string | undefined;
   let state: EditorStatus | undefined;
@@ -36,8 +35,14 @@ export function initializeLayoutAuthoring(activeTab?: () => { id: number; url: s
   let starting = false;
   const notify = () => start.dispatchEvent(new Event("altview-editor-status", { bubbles: true }));
   let modelReady = false;
+  let lastAsk = 0;
+  let wasActive = false;
 
-  const show = (text: string) => { status.textContent = text; };
+  // The status line is shared with layout-library.ts; this is its transient message.
+  const show = (text: string) => {
+    start.dataset.transient = text;
+    renderCreateStatus();
+  };
 
   async function send(command: string, args = {}, target = tabId): Promise<Reply | undefined> {
     if (target === null) return undefined;
@@ -49,24 +54,32 @@ export function initializeLayoutAuthoring(activeTab?: () => { id: number; url: s
   }
 
   function reflect(): void {
-    manage.hidden = !state?.active;
-    mode.hidden = back.hidden = !state?.active;
-    enhance.hidden = !state?.active || state.mode !== "enhance";
+    enhance.hidden = !state?.active;
+    // "Apply to" only matters while the page has a selection.
     const selected = selection.options[0];
     selected.disabled = !state?.selection;
-    selected.textContent = state?.selection ? "Selected element " + state.selection : "Pick an element on the page";
+    selected.textContent = state?.selection ? "Selected element " + state.selection : "Selected element";
+    scopeField.hidden = !state?.selection;
     if (selected.disabled) selection.value = "page";
+
+    if (state?.active && state.askRequest !== lastAsk) {
+      lastAsk = state.askRequest;
+      if (lastAsk > 0) prompt.focus();
+    } else if (!state?.active) lastAsk = 0;
     pickedPreview = state?.preview ? state : undefined;
     keep.hidden = !pickedPreview;
     suggest.disabled = !modelReady || !!request || !prompt.value.trim() || !!pickedPreview;
     start.disabled = starting || !!state?.active || start.dataset.blocked === "true";
-    start.title = state?.active ? "Creation mode is on" : start.dataset.label || "Create AltView";
-    start.setAttribute("aria-label", start.title);
+    label.textContent = state?.active ? "Editing on the page" : start.dataset.label || "Create layout";
+    // A message about the last editing session is stale once the editor closes.
+    if (wasActive && !state?.active && !starting) show("");
+    wasActive = !!state?.active;
     const editing = String(starting || !!state?.active);
     if (start.dataset.editing !== editing) {
       start.dataset.editing = editing;
       notify();
     }
+    renderCreateStatus();
   }
 
   async function refresh(): Promise<void> {
@@ -117,6 +130,7 @@ export function initializeLayoutAuthoring(activeTab?: () => { id: number; url: s
   }
 
   start.addEventListener("click", async () => {
+    show("");
     starting = true;
     reflect();
     try {
@@ -139,7 +153,6 @@ export function initializeLayoutAuthoring(activeTab?: () => { id: number; url: s
       }
       state = opened.state;
       reflect();
-      show("Pick an element on the page to start.");
       await closeConfiguration(tab.windowId);
     } catch {
       show("Could not open the page editor. Reload the page and check AltView’s site access in Chrome.");
@@ -147,23 +160,6 @@ export function initializeLayoutAuthoring(activeTab?: () => { id: number; url: s
       starting = false;
       reflect();
     }
-  });
-
-  back.addEventListener("click", async () => {
-    try {
-      const selected = activeTab?.();
-      const tab = selected ? await chrome.tabs.get(selected.id) : (await chrome.tabs.query({ active: true, currentWindow: true }))[0];
-      if (tab?.id === tabId) await closeConfiguration(tab.windowId);
-    } catch {
-      // The tab closed since the last refresh; the next refresh clears the editor state.
-    }
-  });
-
-  mode.addEventListener("click", async () => {
-    const result = await send("enhance");
-    if (result?.state) state = result.state;
-    reflect();
-    if (!enhance.hidden) prompt.focus();
   });
 
   async function preview(edit: Enhancement, origin: EditorStatus, target: number | null, scope: string): Promise<void> {
@@ -195,7 +191,7 @@ export function initializeLayoutAuthoring(activeTab?: () => { id: number; url: s
       if ("enhancement" in result) await preview(result.enhancement, context, target, scope);
       else show(result.reason);
     } catch {
-      if (!controller.signal.aborted) show("Chrome could not run on-device AI. Manual enhancements are available below.");
+      if (!controller.signal.aborted) show("Chrome could not run on-device AI. Use the Add menu on the page instead.");
     } finally {
       if (request === controller) request = null;
       reflect();
@@ -205,29 +201,13 @@ export function initializeLayoutAuthoring(activeTab?: () => { id: number; url: s
   prompt.addEventListener("input", () => { request?.abort(); reflect(); });
   selection.addEventListener("change", () => { request?.abort(); reflect(); });
 
-  const manual = (kind: "headings" | "emphasis") => {
-    request?.abort();
-    if (state && !pickedPreview) void preview({ kind }, state, tabId, selection.value);
-  };
-  element("createAltViewIndex").onclick = () => manual("headings");
-  element("createAltViewEmphasis").onclick = () => manual("emphasis");
-  element("createAltViewNote").onclick = () => {
-    request?.abort();
-    const text = prompt.value.trim();
-    if (!text || text.length > 320) {
-      show("Enter up to 320 characters for the note.");
-    } else if (state && !pickedPreview) {
-      void preview({ kind: "note", text }, state, tabId, selection.value);
-    }
-  };
-
   for (const action of ["keep", "revert"] as const) {
     element(action === "keep" ? "createAltViewKeep" : "createAltViewRevert").onclick = async () => {
       if (!pickedPreview) return;
       const result = await send(action, { revision: pickedPreview.revision, session: pickedPreview.session });
       pickedPreview = undefined;
       if (result?.state) state = result.state;
-      show(result?.ok ? action === "keep" ? "Kept in the draft. Finish on the page when ready." : "Preview reverted." :
+      show(result?.ok ? action === "keep" ? "Kept in the draft. Save on the page when ready." : "Preview reverted." :
         result?.reason ?? "The page has changed.");
       reflect();
     };
