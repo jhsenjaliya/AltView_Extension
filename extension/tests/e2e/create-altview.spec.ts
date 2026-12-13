@@ -257,9 +257,9 @@ async function configureForUrl(config: Page, extensionId: string, initialUrl: st
   await config.goto("chrome-extension://" + extensionId + "/config.html");
 }
 
-test("reclaims empty tracks on the Reddit home URL and scopes the saved layout to that URL", async ({ context, extensionId }) => {
+test("reclaims empty tracks on the Reddit home URL and reuses both edits only on compatible pages", async ({ context, extensionId }) => {
   const home = "https://www.reddit.com/?feed=home";
-  const alternate = "https://www.reddit.com/?feed=latest";
+  const alternate = "https://www.reddit.com/r/webdev/new/";
   const markup = `<!doctype html><meta charset="utf-8"><title>Reddit home</title>
     <style>
       body { margin: 35px; font: 16px system-ui; }
@@ -319,11 +319,20 @@ test("reclaims empty tracks on the Reddit home URL and scopes the saved layout t
   await expect(editor.getByRole("region", { name: "Create AltView" })).toBeHidden();
 
   await page.evaluate(url => history.pushState({}, "", url), alternate);
-  await expect.poll(async () => (await bounds(recent)).width).toBe(220);
+  await expect.poll(async () => (await bounds(recent)).width).toBe(284);
   await page.evaluate(url => history.pushState({}, "", url), home);
   await expect.poll(async () => (await bounds(recent)).width).toBe(284);
   await page.goto(alternate);
-  await expect.poll(async () => (await bounds(recent)).width).toBe(220);
+  await expect.poll(async () => (await bounds(recent)).width).toBe(284);
+  await expect.poll(async () => (await bounds(page.locator("#vertical-gap"))).height).toBe(38);
+  for (const body of [markup.replace("<main>", '<main style="display:grid">'),
+    markup.replace('id="notes"', 'id="different"')]) {
+    await page.route("https://www.reddit.com/r/other/", route => route.fulfill({ contentType: "text/html", body }), { times: 1 });
+    await page.goto("https://www.reddit.com/r/other/");
+    await page.waitForTimeout(2400); // Include all hydration retries.
+    expect((await bounds(recent)).width).toBe(220);
+    expect((await bounds(page.locator("#vertical-gap"))).height).toBe(70);
+  }
   await page.goto(home);
   await expect.poll(async () => (await bounds(gutter)).width).toBe(36);
   expect((await bounds(page.locator("#vertical-gap"))).height).toBe(38);

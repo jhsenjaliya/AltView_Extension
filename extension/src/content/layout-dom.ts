@@ -105,6 +105,41 @@ export function movablePeers(node: HTMLElement): HTMLElement[] {
   return peers;
 }
 
+// Capture the unedited shell, ignoring text and repeated feed items.
+export function pageStructure(edits: LayoutEdit[]): string | undefined {
+  const target = pageTarget();
+  if (!target) return undefined;
+  function describe(node: Element): string {
+    const style = getComputedStyle(node);
+    return [node.localName, node.getAttribute("role"), style.display, style.position,
+      style.flexDirection, style.gridTemplateColumns.split(" ").length].join(":");
+  }
+  const parts = [];
+  for (let node: HTMLElement | null = target; node; node = node.parentElement) {
+    parts.push(describe(node));
+    if (node === document.body) break;
+  }
+  for (const root of [target, target.parentElement]) {
+    if (!root) continue;
+    const children = Array.from(root.children).slice(0, 64)
+      .filter(child => !child.matches(OWNED + ", script, style, link, template, meta") && getComputedStyle(child).display !== "none")
+      .map(describe);
+    parts.push([...new Set(children)].join(","));
+  }
+  // A shared main region can contain very different grids and sidebars.
+  for (const edit of edits) {
+    const anchors = edit.kind === "move" ? [edit.source, edit.peer] : edit.target ? [edit.target] : [];
+    for (const anchor of anchors) {
+      const element = resolveAnchor(anchor);
+      if (!element) return undefined;
+      for (let node: HTMLElement | null = element; node && node !== target; node = node.parentElement) {
+        parts.push(describe(node));
+      }
+    }
+  }
+  return hash(parts.join("/"));
+}
+
 export function pageTarget(): HTMLElement | null {
   const feed = document.querySelector("shreddit-feed");
   if (isPageElement(feed)) return feed;

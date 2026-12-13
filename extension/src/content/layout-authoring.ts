@@ -1,5 +1,5 @@
 import { setLayoutEditorActive } from "./layout-editor-state";
-import { PAGE_VIEW_SUFFIX, pageLayoutStorageKeys, resolveSavedPage } from "../shared/saved-layouts";
+import { isSavedLayoutKey, listSavedLayouts, PAGE_VIEW_SUFFIX, pageLayoutStorageKeys, resolveSavedPage } from "../shared/saved-layouts";
 import {
   MAX_GEOMETRY_DELTA,
   MAX_LAYOUT_EDITS,
@@ -17,7 +17,7 @@ import { getUserPreferences, STORAGE_KEYS } from "../shared/storage";
 import type { Rect } from "../shared/types";
 import { TransactionLedger } from "./adapters/transaction-ledger";
 import {
-  adjustableBlock, anchorFor, applyEdit, canAdjustGeometry, EDITOR_HOST, elementDescription, isPageElement, movablePeers, pageParent, pageTarget,
+  adjustableBlock, anchorFor, applyEdit, canAdjustGeometry, EDITOR_HOST, elementDescription, isPageElement, movablePeers, pageParent, pageStructure, pageTarget,
 } from "./layout-dom";
 import { inspectGeometry, previewGeometry, type ElementGeometry } from "./layout-geometry";
 
@@ -149,6 +149,8 @@ class LayoutEditor {
   private key: string | null = null;
   private legacyKey: string | null = null;
   private lastUrl = location.href;
+  private candidates: SavedLayout[] = [];
+  private inherited: SavedLayout | null = null;
   private saved: SavedLayout | null = null;
   private baseSaved: SavedLayout | null = null;
   private original = false;
@@ -243,7 +245,7 @@ class LayoutEditor {
       this.drawSelection();
       window.clearTimeout(this.resizeTimer);
       this.resizeTimer = window.setTimeout(() => {
-        const edits = this.active ? this.draft : this.saved?.edits;
+        const edits = this.active ? this.draft : (this.saved ?? this.inherited)?.edits;
         if (!this.drag && !this.geometryDrag && edits?.some((edit) => edit.kind === "geometry")) {
           this.applyView();
           this.render();
@@ -279,6 +281,8 @@ class LayoutEditor {
     window.clearTimeout(this.resizeTimer);
     this.active = false;
     this.saved = null;
+    this.candidates = [];
+    this.inherited = null;
     this.original = false;
     this.resetDraft();
     this.clearApplied();
@@ -293,7 +297,9 @@ class LayoutEditor {
     const keys = this.key ? pageLayoutStorageKeys(this.key, this.legacyKey) : [];
     const changed = area === "local" && keys.some((key) => changes[key] && !key.endsWith(":site"));
     if (changed && !this.active && this.key && changes[this.key + PAGE_VIEW_SUFFIX]) this.clearApplied();
-    if (changed || (area === "sync" && changes[STORAGE_KEYS.USER_PREFERENCES])) void this.loadScope();
+    const libraryChanged = area === "local" && !this.saved && Object.keys(changes).some(key =>
+      isSavedLayoutKey(key.replace(/:(view|original|site)$/, "")));
+    if (changed || libraryChanged || (area === "sync" && changes[STORAGE_KEYS.USER_PREFERENCES])) void this.loadScope();
   };
 
   private async loadScope(): Promise<void> {
@@ -325,6 +331,19 @@ class LayoutEditor {
       return;
     }
     const page = resolveSavedPage(values, key, legacy);
+    let candidates: SavedLayout[] = [];
+    if (!page.layout && !page.view && page.customEnabled && !Object.hasOwn(values, key)) {
+      const storage = chrome.storage.local;
+      const entries = storage.getKeys
+        ? await storage.get((await storage.getKeys()).filter(name => isSavedLayoutKey(name.replace(/:(view|original|site)$/, ""))))
+        : await storage.get(null);
+      if (generation !== this.scopeLoad || location.href !== href) return;
+      candidates = listSavedLayouts(entries)
+        .filter(entry => entry.enabled && new URL(entry.url).origin === location.origin &&
+          entry.layout.structure && entry.layout.edits.length)
+        .map(entry => entry.layout);
+    }
+    this.candidates = candidates;
     this.saved = page.layout;
     this.original = !page.customEnabled;
     if (!this.active) this.replaySaved(generation, 0);
@@ -336,7 +355,7 @@ class LayoutEditor {
     const expected = this.original ? 0 : this.saved?.edits.length ?? 0;
     const applied = this.applyView();
     // Reddit can hydrate its post list after the content script starts.
-    if (applied < expected && attempt < 3) {
+    if ((applied < expected || (this.candidates.length && !applied)) && attempt < 3) {
       this.replayTimer = window.setTimeout(() => this.replaySaved(generation, attempt + 1), 350 * (attempt + 1));
     }
   }
@@ -347,7 +366,7 @@ class LayoutEditor {
       mode: this.mode,
       selection: elementDescription(this.selected && isPageElement(this.selected) ? this.selected : null),
       revision: this.revision,
-      saved: this.saved?.name ?? null,
+      saved: (this.saved ?? this.inherited)?.name ?? null,
       original: this.original,
       preview: this.proposal !== null,
       session: this.session,
@@ -426,12 +445,12 @@ class LayoutEditor {
     this.active = true;
     this.baseSaved = this.saved;
     this.mode = "rearrange";
-    this.draft = this.saved?.edits.slice() ?? [];
+    this.draft = (this.saved ?? this.inherited)?.edits.slice() ?? [];
     this.clearApplied();
     setLayoutEditorActive(true);
     this.picking = true;
     this.message = "";
-    this.element<HTMLInputElement>(".save input").value = this.saved?.name ?? "My layout";
+    this.element<HTMLInputElement>(".save input").value = (this.saved ?? this.inherited)?.name ?? "My layout";
     this.applyView();
     this.render();
   }
@@ -470,6 +489,23 @@ class LayoutEditor {
   private applyView(): number {
     this.clearApplied();
     if (!this.enabled || this.comparing || !pageTarget()) return 0;
+    if (!this.active) this.inherited = null;
+    if (!this.active && !this.original && !this.saved && this.candidates.length) {
+      for (const layout of this.candidates) {
+        if (layout.structure !== pageStructure(layout.edits)) continue;
+        for (const edit of layout.edits) {
+          const applied = this.tryEdit(edit);
+          if (!applied) break;
+          this.retain(applied);
+        }
+        if (this.retained.length === layout.edits.length) {
+          this.inherited = layout;
+          return this.retained.length;
+        }
+        this.clearApplied();
+      }
+      return 0;
+    }
     const edits = this.active ? this.draft : this.original ? [] : this.saved?.edits ?? [];
     for (const edit of edits) {
       const applied = this.tryEdit(edit);
@@ -1002,6 +1038,8 @@ class LayoutEditor {
     if (this.saving || !this.active || this.comparing || !this.canFinish() || this.proposal) return;
     const layout = readLayout({ version: 1, name: this.element<HTMLInputElement>(".save input").value, edits: this.draft });
     if (!layout) return;
+    this.clearApplied();
+    layout.structure = pageStructure(layout.edits);
     if (this.applyView() !== this.draft.length) {
       this.message = "Some edited elements changed. Undo those edits before saving.";
       this.render();

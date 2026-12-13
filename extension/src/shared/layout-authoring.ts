@@ -31,6 +31,7 @@ export interface SavedLayout {
   version: 1;
   name: string;
   edits: LayoutEdit[];
+  structure?: string;
 }
 
 export interface EditorStatus {
@@ -150,5 +151,8 @@ export function readLayout(value: unknown): SavedLayout | null {
       enhancement,
     });
   }
-  return { version: 1, name: name.trim(), edits: clean };
+  const { structure } = value as Partial<SavedLayout>;
+  const layout: SavedLayout = { version: 1, name: name.trim(), edits: clean };
+  if (typeof structure === "string" && /^[a-f0-9]{8}$/.test(structure)) layout.structure = structure;
+  return layout;
 }
