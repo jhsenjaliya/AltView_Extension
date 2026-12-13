@@ -32,6 +32,9 @@ test("browses ownership and switches between built-in, custom, and original layo
       { kind: "enhance", target: null, enhancement: { kind: "headings" } },
       { kind: "enhance", target: null, enhancement: { kind: "note", text: "private note" } },
     ] };
+    // The panel has already looked at an empty store, so it saw nothing to move. Start over as an
+    // upgrade would: older keys present and no record of a finished move.
+    await chrome.storage.local.remove("altview_layout_migration");
     await chrome.storage.local.set({
       [googleKey]: layout,
       [googleKey + ":site"]: "https://www.google.com/search",
@@ -56,7 +59,7 @@ test("browses ownership and switches between built-in, custom, and original layo
   await expect(pinned).toHaveCount(0);
   await page.reload();
   await expect(pinned).toHaveCount(0);
-  await config.getByRole("button", { name: "AltView", exact: true }).click();
+  await config.getByRole("button", { name: "Use built-in on this page" }).click();
   await expect(pinned.first()).toBeVisible();
 
   await config.getByRole("button", { name: "Original website", exact: true }).click();
@@ -65,7 +68,7 @@ test("browses ownership and switches between built-in, custom, and original layo
   await expect(pinned.first()).toBeVisible();
   await page.evaluate(url => history.pushState({}, "", url), google);
   await expect(pinned).toHaveCount(0);
-  await config.getByRole("button", { name: "AltView", exact: true }).click();
+  await config.getByRole("button", { name: "Use built-in on this page" }).click();
   await expect(pinned.first()).toBeVisible();
 
   await config.getByRole("button", { name: "Use this layout" }).click();
@@ -74,7 +77,8 @@ test("browses ownership and switches between built-in, custom, and original layo
   await expect(custom.first()).toBeVisible();
   await config.getByRole("button", { name: "Original website", exact: true }).click();
   await expect(custom).toHaveCount(0);
-  await config.getByRole("button", { name: "AltView", exact: true }).click();
+  // The page's switch lists the layout by its name.
+  await config.getByRole("button", { name: "Research layout", exact: true }).click();
   await expect(custom.first()).toBeVisible();
 
   await picker.selectOption("reddit.com");
@@ -120,13 +124,14 @@ test("browses ownership and switches between built-in, custom, and original layo
   await expect(config.locator("#layoutDomainBuiltIn")).toBeVisible();
 });
 
-test("indexes a previously saved URL when it is revisited", async ({ context, extensionId }) => {
+test("moves a layout saved by an older version to the new format when its page is revisited", async ({ context, extensionId }) => {
   const address = "https://layout-example.com/notes?private=value";
   const config = await context.newPage();
   await config.goto("chrome-extension://" + extensionId + "/config.html");
   await config.evaluate(async (url) => {
     const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(url));
     const key = "altview_url_layout:" + Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+    await chrome.storage.local.remove("altview_layout_migration");
     await chrome.storage.local.set({
       [key]: { version: 1, name: "Existing layout", edits: [
         { kind: "enhance", target: null, enhancement: { kind: "headings" } },
@@ -141,8 +146,9 @@ test("indexes a previously saved URL when it is revisited", async ({ context, ex
   await page.goto(address);
   await expect.poll(() => config.evaluate(async () => {
     const values = await chrome.storage.local.get(null);
-    return Object.entries(values).filter(([key]) => key.endsWith(":site")).map(([, site]) => site);
-  })).toEqual(["https://layout-example.com/notes"]);
+    return Object.entries(values).filter(([key]) => key.startsWith("altview_layout:"))
+      .map(([, record]) => (record as { url: string; appliesTo: string }).url + " " + (record as { appliesTo: string }).appliesTo);
+  })).toEqual(["https://layout-example.com/notes page"]);
 
   await page.close();
   const picker = config.getByLabel("Website", { exact: true });

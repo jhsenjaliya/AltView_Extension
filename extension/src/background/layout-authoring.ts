@@ -1,105 +1,180 @@
+import { normalizeSiteDomain } from "../shared/domain-settings";
 import {
   REDDIT_HOST_PERMISSION, REDDIT_SCRIPT_ID, authoringUrl, legacyRedditLayoutKey, pageLayoutKey, readLayout,
 } from "../shared/layout-authoring";
 import {
-  isSavedLayoutKey, layoutSiteUrl, PAGE_VIEW_SUFFIX, pageLayoutStorageKeys, readPageView, resolveSavedPage,
-} from "../shared/saved-layouts";
+  APPLIES_TO, indexEntryFor, MAX_LAYOUTS_PER_SITE, MIGRATION_KEY, MIGRATION_VERSION, newLayoutId, planMigration,
+  planPageMigration, readLayoutRecord, readMigrationMarker, readSiteIndex, removeIndexEntry, shouldInjectAuthoring,
+  siteIndexKey, upsertIndexEntry, type AppliesTo, type LayoutEntry, type LayoutRecord,
+} from "../shared/layout-store";
+import { isLayoutId, layoutSiteUrl, PAGE_VIEW_SUFFIX, readPageView } from "../shared/saved-layouts";
 import { getUserPreferences } from "../shared/storage";
+
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 export function installLayoutAuthoring(): void {
   let writes: Promise<unknown> = Promise.resolve();
-  async function indexSavedLayout(key: string, url: URL): Promise<void> {
-    const site = layoutSiteUrl(url.href);
-    if (!site) return;
-    const stored = await chrome.storage.local.get([key, key + ":site"]);
-    if (readLayout(stored[key]) && !stored[key + ":site"]) {
-      await chrome.storage.local.set({ [key + ":site"]: site.href });
-    }
+  /** Runs one storage change at a time; a failure never blocks the next one. */
+  function queue<T>(task: () => Promise<T>): Promise<T> {
+    const run = writes.then(task);
+    writes = run.catch(() => {});
+    return run;
+  }
+
+  const storage = () => chrome.storage.local;
+
+  async function writeRecord(id: string, record: LayoutRecord, extra: Record<string, unknown> = {}): Promise<void> {
+    const key = siteIndexKey(record.domain);
+    const index = readSiteIndex((await storage().get(key))[key]);
+    await storage().set({
+      [id]: record, [key]: upsertIndexEntry(index, indexEntryFor({ id, ...record })), ...extra,
+    });
+  }
+
+  // Older builds kept layouts under per-page and per-feed keys. Copy them to the current format
+  // once; the marker makes later runs a no-op, so every entry point can ask for it.
+  function ensureMigrated(): Promise<void> {
+    return queue(async () => {
+      const marker = (await storage().get(MIGRATION_KEY))[MIGRATION_KEY];
+      if ((readMigrationMarker(marker)?.version ?? 0) >= MIGRATION_VERSION) return;
+      const plan = planMigration(await storage().get(null));
+      if (plan) await storage().set(plan.writes);
+    }).catch(() => {});
+  }
+
+  /** Moves an older exact-page layout that had no recorded address, now that its page is open. */
+  async function migratePage(href: string, key: string): Promise<boolean> {
+    const site = layoutSiteUrl(href);
+    const domain = site && normalizeSiteDomain(site.hostname);
+    if (!domain) return false;
+    return queue(async () => {
+      const values = await storage().get([key, key + PAGE_VIEW_SUFFIX, key + ":original", MIGRATION_KEY, siteIndexKey(domain)]);
+      const changes = planPageMigration(values, key, href);
+      if (changes) await storage().set(changes);
+      return changes !== null;
+    });
   }
 
   // Older builds registered the Reddit script after a runtime grant. The manifest
   // now owns future injection; remove that registration when Chrome updates us.
   chrome.runtime.onInstalled.addListener(() => {
     void chrome.scripting?.unregisterContentScripts({ ids: [REDDIT_SCRIPT_ID] }).catch(() => {});
+    void ensureMigrated();
   });
 
-  // On other websites the script loads only when the chosen URL has a saved layout.
-  // The static Reddit script stays available for existing installations and feed profiles.
+  // The script loads when a saved layout could apply to the page, on any website. The static
+  // Reddit script stays available for existing installations and feed profiles.
   chrome.tabs.onUpdated?.addListener((tabId, change, tab) => {
     if (!change.url && change.status !== "complete") return;
     if (change.url) {
       void chrome.tabs.sendMessage(tabId, { type: "ALTVIEW_AUTHORING_ROUTE" }, { frameId: 0 }).catch(() => {});
     }
     const url = tab.url && authoringUrl(tab.url);
-    if (!url) return;
+    const domain = url && normalizeSiteDomain(url.hostname);
+    if (!url || !domain) return;
     void (async () => {
       const key = await pageLayoutKey(url.href);
-      const values = await chrome.storage.local.get([key, key + ":site"]);
-      if (!readLayout(values[key])) return;
-      if ((await chrome.tabs.get(tabId)).url !== url.href) return;
-      if (!values[key + ":site"]) {
-        const write = writes.then(() => indexSavedLayout(key, url));
-        writes = write.catch(() => {});
+      const keys = [siteIndexKey(domain), key, MIGRATION_KEY];
+      let values = await storage().get(keys);
+      if (!readMigrationMarker(values[MIGRATION_KEY])) {
+        await ensureMigrated();
+        values = await storage().get(keys);
       }
+      const pending = readMigrationMarker(values[MIGRATION_KEY])?.skipped.includes(key) && readLayout(values[key]);
+      if (!shouldInjectAuthoring(readSiteIndex(values[siteIndexKey(domain)]), key) && !pending) return;
+      if ((await chrome.tabs.get(tabId)).url !== url.href) return;
+      if (pending) await migratePage(url.href, key);
       if (url.origin + "/*" !== REDDIT_HOST_PERMISSION && !legacyRedditLayoutKey(url.href)) {
         await chrome.scripting.executeScript({ target: { tabId }, files: ["authoring.js"] });
       }
     })().catch(() => {});
   });
 
+  async function settings(message: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const action = message.action;
+    if (action === "view") {
+      const url = typeof message.url === "string" && authoringUrl(message.url);
+      const domain = url && normalizeSiteDomain(url.hostname);
+      if (!url || !domain) return { ok: false };
+      const key = await pageLayoutKey(url.href);
+      const tab = Number.isInteger(message.tabId) ? await chrome.tabs.get(message.tabId as number) : null;
+      if (tab?.url !== url.href) return { ok: false };
+      const view = readPageView(message.view);
+      const indexKey = siteIndexKey(domain);
+      const index = readSiteIndex((await storage().get(indexKey))[indexKey]);
+      if (!view || (view.choice === "custom" && !index.length)) return { ok: false };
+      const changes: Record<string, unknown> = { [key + PAGE_VIEW_SUFFIX]: view };
+      if (view.layout) {
+        const chosen = index.find((entry) => entry.id === view.layout);
+        const record = readLayoutRecord((await storage().get(view.layout))[view.layout]);
+        if (!chosen || !record) return { ok: false };
+        // Choosing a paused layout on a page turns it back on.
+        if (!record.enabled) {
+          changes[view.layout] = { ...record, enabled: true };
+          changes[indexKey] = upsertIndexEntry(index, { ...chosen, enabled: true });
+        }
+      }
+      await storage().set(changes);
+      return { ok: true };
+    }
+
+    const id = message.id;
+    if (!isLayoutId(id)) return { ok: false };
+    const record = readLayoutRecord((await storage().get(id))[id]);
+    if (!record || !same(record.layout, readLayout(message.expected))) {
+      return { ok: false, reason: "The saved layout changed. Refresh and try again." };
+    }
+    const entry: LayoutEntry = { id, ...record };
+    const indexKey = siteIndexKey(record.domain);
+    const index = readSiteIndex((await storage().get(indexKey))[indexKey]);
+    const viewKey = record.pageKey && record.pageKey + PAGE_VIEW_SUFFIX;
+    const pageView = viewKey ? readPageView((await storage().get(viewKey))[viewKey]) : null;
+
+    if (action === "rename") {
+      const renamed = readLayout({ ...record.layout, name: message.name });
+      if (!renamed) return { ok: false };
+      await storage().set({ [id]: { ...record, layout: renamed } });
+    } else if (action === "delete") {
+      const rest = removeIndexEntry(index, id);
+      const changes: Record<string, unknown> = {};
+      // The page falls back to the built-in view, unless the user had chosen the original website
+      // or other layouts can still show here; pausing it would turn off a site's built-in view.
+      if (viewKey && pageView && (pageView.layout === id || (!pageView.layout && record.appliesTo === "page"))) {
+        const others = rest.some((other) => other.enabled && (other.appliesTo !== "page" || other.pageKey === record.pageKey));
+        changes[viewKey] = { choice: others ? pageView.choice : "built-in", paused: pageView.paused };
+      }
+      await storage().remove(id);
+      if (rest.length) await storage().set({ ...changes, [indexKey]: rest });
+      else {
+        await storage().remove(indexKey);
+        if (Object.keys(changes).length) await storage().set(changes);
+      }
+    } else if (action === "enabled" && typeof message.enabled === "boolean") {
+      const changes: Record<string, unknown> = {
+        [id]: { ...record, enabled: message.enabled }, [indexKey]: upsertIndexEntry(index, { ...indexEntryFor(entry), enabled: message.enabled }),
+      };
+      // A layout made for one page also pauses and resumes that page's own view.
+      if (viewKey && record.appliesTo === "page") changes[viewKey] = { choice: "custom", paused: !message.enabled, layout: id };
+      await storage().set(changes);
+    } else if (action === "applies" && APPLIES_TO.includes(message.appliesTo as AppliesTo)) {
+      const appliesTo = message.appliesTo as AppliesTo;
+      if (appliesTo === "page" && !record.pageKey) return { ok: false, reason: "Open the page and save the layout there to make it page only." };
+      await storage().set({
+        [id]: { ...record, appliesTo }, [indexKey]: upsertIndexEntry(index, { ...indexEntryFor(entry), appliesTo }),
+      });
+    } else {
+      return { ok: false };
+    }
+    return { ok: true };
+  }
+
   chrome.runtime.onMessage.addListener((message, sender, reply) => {
     const type = message?.type;
     if (type === "ALTVIEW_LAYOUT_SETTINGS") {
       if (sender.url?.split(/[?#]/, 1)[0] !== chrome.runtime.getURL("config.html")) return false;
-      const write = writes.then(async () => {
-        const url = typeof message.url === "string" && authoringUrl(message.url);
-        if (url && (message.action === "view" || message.action === "index")) {
-          const key = await pageLayoutKey(url.href);
-          const legacy = legacyRedditLayoutKey(url.href);
-          const tab = Number.isInteger(message.tabId) ? await chrome.tabs.get(message.tabId) : null;
-          if (tab?.url !== url.href) return { ok: false };
-          if (message.action === "index") {
-            await indexSavedLayout(key, url);
-            return { ok: true };
-          }
-          const values = await chrome.storage.local.get(pageLayoutStorageKeys(key, legacy));
-          const saved = resolveSavedPage(values, key, legacy);
-          const view = readPageView(message.view);
-          if (!view || (view.choice === "custom" && !saved.layout)) return { ok: false };
-          await chrome.storage.local.set({ [key + PAGE_VIEW_SUFFIX]: view });
-          return { ok: true };
-        }
-        const key = message.key;
-        if (typeof key !== "string" || !isSavedLayoutKey(key)) return { ok: false };
-        const values = await chrome.storage.local.get([key, key + PAGE_VIEW_SUFFIX]);
-        const saved = readLayout(values[key]);
-        if (!saved || JSON.stringify(saved) !== JSON.stringify(readLayout(message.expected))) {
-          return { ok: false, reason: "The saved layout changed. Refresh and try again." };
-        }
-        if (message.action === "rename") {
-          const renamed = readLayout({ ...saved, name: message.name });
-          if (!renamed) return { ok: false };
-          await chrome.storage.local.set({ [key]: renamed });
-        } else if (message.action === "delete") {
-          // The null layout is an exact URL tombstone that keeps an older Reddit feed layout from
-          // reappearing. The page falls back to the built-in view, unless the user had chosen the
-          // original website; pausing it here would turn off a site's built-in view on that page.
-          const view = readPageView(values[key + PAGE_VIEW_SUFFIX]);
-          const replacement = view ? { choice: "built-in", paused: view.paused } : null;
-          await chrome.storage.local.set({ [key]: null, [key + ":site"]: null, [key + PAGE_VIEW_SUFFIX]: replacement });
-        } else if (message.action === "enabled" && typeof message.enabled === "boolean") {
-          if (key.startsWith("altview_reddit_layout:")) {
-            await chrome.storage.local.set({ [key + ":original"]: !message.enabled });
-          } else {
-            await chrome.storage.local.set({ [key + PAGE_VIEW_SUFFIX]: { choice: "custom", paused: !message.enabled } });
-          }
-        } else {
-          return { ok: false };
-        }
-        return { ok: true };
-      });
-      writes = write.catch(() => {});
-      void write.then(reply, () => reply({ ok: false }));
+      const run = message.action === "migrate" ? ensureMigrated().then(() => ({ ok: true })) :
+        ensureMigrated().then(() => queue(() => settings(message)));
+      void run.then(reply, () => reply({ ok: false }));
       return true;
     }
     if (type !== "ALTVIEW_AUTHORING_OPEN_PANEL" && type !== "ALTVIEW_AUTHORING_SAVE" &&
@@ -113,7 +188,10 @@ export function installLayoutAuthoring(): void {
       void chrome.tabs.get(tabId).then(async (tab) => {
         const current = tab.url && authoringUrl(tab.url);
         if (!current || current.origin !== senderPage.origin || current.href !== message.url) return null;
-        return { key: await pageLayoutKey(current.href), legacyKey: legacyRedditLayoutKey(current.href) };
+        const key = await pageLayoutKey(current.href);
+        await ensureMigrated();
+        await migratePage(current.href, key);
+        return { key, legacyKey: legacyRedditLayoutKey(current.href) };
       }).then(reply, () => reply(null));
       return true;
     }
@@ -125,7 +203,7 @@ export function installLayoutAuthoring(): void {
       return true;
     }
 
-    const write = writes.then(async () => {
+    void ensureMigrated().then(() => queue(async () => {
       const [tab, prefs] = await Promise.all([chrome.tabs.get(tabId), getUserPreferences()]);
       const current = tab.url && authoringUrl(tab.url);
       if (!current || current.origin !== senderPage.origin || current.href !== message.url || !prefs.enabled) {
@@ -134,25 +212,36 @@ export function installLayoutAuthoring(): void {
       if (!await chrome.permissions.contains({ origins: [current.protocol + "//" + current.hostname + "/*"] })) {
         return { ok: false, reason: "AltView’s access to this site was removed." };
       }
-      const key = await pageLayoutKey(current.href);
-      const legacyKey = legacyRedditLayoutKey(current.href);
-      if (message.type !== "ALTVIEW_AUTHORING_SAVE") return { ok: false };
+      const site = layoutSiteUrl(current.href);
+      const domain = site && normalizeSiteDomain(site.hostname);
       const layout = readLayout(message.layout);
-      if (!layout) return { ok: false, reason: "This layout could not be saved." };
-      const values = await chrome.storage.local.get(pageLayoutStorageKeys(key, legacyKey));
-      const existing = resolveSavedPage(values, key, legacyKey).layout;
-      if (JSON.stringify(existing) !== JSON.stringify(readLayout(message.expected))) {
+      if (!site || !domain || !layout) return { ok: false, reason: "This layout could not be saved." };
+      const appliesTo = message.appliesTo === undefined ? "page" : message.appliesTo;
+      if (!APPLIES_TO.includes(appliesTo as AppliesTo)) return { ok: false, reason: "This layout could not be saved." };
+
+      const key = await pageLayoutKey(current.href);
+      const editing = message.id !== undefined;
+      if (editing && !isLayoutId(message.id)) return { ok: false, reason: "This layout could not be saved." };
+      const id = editing ? message.id as string : newLayoutId();
+      const stored = (await storage().get(id))[id];
+      const existing = editing ? readLayoutRecord(stored) : null;
+      if (editing && (!existing || existing.domain !== domain)) {
+        return { ok: false, reason: "That layout no longer exists. Create a new one instead." };
+      }
+      if (editing && !same(existing!.layout, readLayout(message.expected))) {
         return { ok: false, reason: "The saved layout changed in another tab. Reopen the editor to use that version." };
       }
-      await chrome.storage.local.set({
-        [key]: layout,
-        [key + ":site"]: layoutSiteUrl(current.href)?.href ?? null,
-        [key + PAGE_VIEW_SUFFIX]: { choice: "custom", paused: false },
-      });
-      return { ok: true };
-    });
-    writes = write.catch(() => {});
-    void write.then(reply).catch(() => reply({ ok: false, reason: "Chrome could not save the layout." }));
+      const indexKey = siteIndexKey(domain);
+      if (!editing && readSiteIndex((await storage().get(indexKey))[indexKey]).length >= MAX_LAYOUTS_PER_SITE) {
+        return { ok: false, reason: "This website has too many layouts. Delete one first." };
+      }
+      const record: LayoutRecord = {
+        layout, url: site.href, domain, appliesTo: appliesTo as AppliesTo, enabled: true, savedAt: Date.now(), pageKey: key,
+      };
+      if (existing?.legacyKey) record.legacyKey = existing.legacyKey;
+      await writeRecord(id, record, { [key + PAGE_VIEW_SUFFIX]: { choice: "custom", paused: false, layout: id } });
+      return { ok: true, id };
+    })).then(reply, () => reply({ ok: false, reason: "Chrome could not save the layout." }));
     return true;
   });
 }

@@ -1,20 +1,22 @@
 import { normalizeSiteDomain } from "./domain-settings";
-import { authoringUrl, legacyRedditLayoutKey, pageLayoutKey, readLayout, type SavedLayout } from "./layout-authoring";
+import { authoringUrl, readLayout } from "./layout-authoring";
 
 export const PAGE_VIEW_SUFFIX = ":view";
-const LEGACY_PREFIX = "altview_reddit_layout:";
+export const LAYOUT_ID_PREFIX = "altview_layout:";
+export const LEGACY_PREFIX = "altview_reddit_layout:";
 
+/**
+ * What a page shows. `layout` names the saved layout the user picked on this page; without it the
+ * best layout for the page is chosen automatically. Older builds stored only `choice` and `paused`.
+ */
 export interface PageView {
   choice: "built-in" | "custom";
   paused: boolean;
+  layout?: string;
 }
 
-export interface SavedLayoutEntry {
-  key: string;
-  url: string;
-  domain: string;
-  layout: SavedLayout;
-  enabled: boolean;
+export function isLayoutId(value: unknown): value is string {
+  return typeof value === "string" && /^altview_layout:[a-z0-9-]{1,80}$/.test(value);
 }
 
 export function isSavedLayoutKey(key: string): boolean {
@@ -31,8 +33,11 @@ export function layoutSiteUrl(input: string): URL | null {
 
 export function readPageView(value: unknown): PageView | null {
   if (!value || typeof value !== "object") return null;
-  const { choice, paused } = value as Partial<PageView>;
-  return (choice === "built-in" || choice === "custom") && typeof paused === "boolean" ? { choice, paused } : null;
+  const { choice, paused, layout } = value as Partial<PageView>;
+  if ((choice !== "built-in" && choice !== "custom") || typeof paused !== "boolean") return null;
+  const view: PageView = { choice, paused };
+  if (isLayoutId(layout)) view.layout = layout;
+  return view;
 }
 
 export function pageLayoutStorageKeys(key: string, legacy: string | null): string[] {
@@ -58,32 +63,9 @@ export function resolveSavedPage(values: Record<string, unknown>, key: string, l
   };
 }
 
-export async function loadSavedPage(href: string) {
-  const key = await pageLayoutKey(href);
-  const legacy = legacyRedditLayoutKey(href);
-  const values = await chrome.storage.local.get(pageLayoutStorageKeys(key, legacy));
-  return { ...resolveSavedPage(values, key, legacy), pageKey: key, indexed: typeof values[key + ":site"] === "string" };
-}
-
-function legacyUrl(key: string): string {
+export function legacyRedditUrl(key: string): string {
   const scope = key.slice(LEGACY_PREFIX.length);
-  if (scope === "fixture") return "";
+  if (scope === "fixture") return "http://127.0.0.1:4173/tests/fixtures/reddit-community-feed.html";
   const path = scope === "feed:home" ? "/" : scope === "feed:popular" ? "/popular/" : "/r/" + scope + "/";
   return "https://www.reddit.com" + path;
-}
-
-export function listSavedLayouts(values: Record<string, unknown>): SavedLayoutEntry[] {
-  const entries: SavedLayoutEntry[] = [];
-  for (const [key, value] of Object.entries(values)) {
-    if (!isSavedLayoutKey(key)) continue;
-    const layout = readLayout(value);
-    const storedUrl = values[key + ":site"];
-    const url = layoutSiteUrl(typeof storedUrl === "string" ? storedUrl : key.startsWith(LEGACY_PREFIX) ? legacyUrl(key) : "");
-    if (!layout || !url) continue;
-    const domain = normalizeSiteDomain(url.hostname);
-    if (!domain) continue;
-    const page = resolveSavedPage(values, key, null);
-    entries.push({ key, layout, url: url.href, domain, enabled: page.customEnabled });
-  }
-  return entries.sort((a, b) => a.url.localeCompare(b.url) || a.layout.name.localeCompare(b.layout.name));
 }

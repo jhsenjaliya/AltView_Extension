@@ -1,5 +1,8 @@
 import { setLayoutEditorActive } from "./layout-editor-state";
-import { isSavedLayoutKey, listSavedLayouts, PAGE_VIEW_SUFFIX, pageLayoutStorageKeys, resolveSavedPage } from "../shared/saved-layouts";
+import { isLayoutId, layoutSiteUrl, PAGE_VIEW_SUFFIX, readPageView, type PageView } from "../shared/saved-layouts";
+import {
+  APPLIES_TO, chooseLayout, listLayoutEntries, pageContext, readSiteIndex, siteIndexKey, type AppliesTo, type LayoutEntry,
+} from "../shared/layout-store";
 import {
   MAX_GEOMETRY_DELTA,
   MAX_LAYOUT_EDITS,
@@ -19,7 +22,7 @@ import {
   MIN_TEXT_SIZE,
   PAGE_THEMES,
 } from "../shared/layout-authoring";
-import { isAlternateSiteViewEnabled } from "../shared/domain-settings";
+import { isAlternateSiteViewEnabled, normalizeSiteDomain } from "../shared/domain-settings";
 import { getUserPreferences, STORAGE_KEYS } from "../shared/storage";
 import type { Rect } from "../shared/types";
 import { TransactionLedger } from "./adapters/transaction-ledger";
@@ -89,6 +92,10 @@ const MARKUP = `
   .resize-handle[data-edge=top-right], .resize-handle[data-edge=bottom-left] { cursor:nesw-resize; }
   .resize-handle:hover { background:light-dark(#e3f2eb,#33564c); }
   .save { margin-top:6px; display:flex; align-items:center; gap:5px; flex-wrap:wrap; }
+  .applies { flex-basis:100%; display:flex; align-items:center; gap:4px 12px; flex-wrap:wrap; margin:0; padding:0; border:0; }
+  .applies legend { float:left; padding:0 4px 0 0; }
+  .applies label { display:inline-flex; align-items:center; gap:4px; }
+  .applies input { width:auto; margin:0; }
   input { font:inherit; color:inherit; width:12em; background:light-dark(#fff,#39313b); border:1px solid #8d7c87;
     border-radius:6px; padding:5px; }
   [hidden] { display:none !important; }
@@ -149,7 +156,12 @@ ${RESIZE_HANDLES.map(({ edge }) => `<button type="button" class="resize-handle" 
   </div>
   <p class="meta" role="status"></p>
   <form class="save" hidden>
-    <label>Layout name <input maxlength="60" required value="My layout"></label>
+    <label>Layout name <input class="name" maxlength="60" required value="My layout"></label>
+    <fieldset class="applies"><legend>Applies to</legend>
+      <label><input type="radio" name="applies" value="page" checked> This page only</label>
+      <label><input type="radio" name="applies" value="similar"> <span data-label="similar">Pages like this</span></label>
+      <label><input type="radio" name="applies" value="site"> <span data-label="site">All of this site</span></label>
+    </fieldset>
     <button type="submit" class="primary">Save</button>
     <button type="button" data-action="cancel-save">Cancel</button>
   </form>
@@ -204,9 +216,15 @@ class LayoutEditor {
   private key: string | null = null;
   private legacyKey: string | null = null;
   private lastUrl = location.href;
-  private candidates: SavedLayout[] = [];
-  private inherited: SavedLayout | null = null;
-  private saved: SavedLayout | null = null;
+  /** Every layout saved for this website, and what this page chose among them. */
+  private entries: LayoutEntry[] = [];
+  private view: PageView | null = null;
+  /** The layout currently shown on the page, and whether it may still be waiting for the page to load. */
+  private applied: LayoutEntry | null = null;
+  private incomplete = false;
+  private similarIds = new Set<string>();
+  /** The saved layout open in the editor; null while creating a new one. */
+  private editing: LayoutEntry | null = null;
   private baseSaved: SavedLayout | null = null;
   private original = false;
   private active = false;
@@ -309,7 +327,7 @@ class LayoutEditor {
       this.drawSelection();
       window.clearTimeout(this.resizeTimer);
       this.resizeTimer = window.setTimeout(() => {
-        const edits = this.active ? this.draft : (this.saved ?? this.inherited)?.edits;
+        const edits = this.active ? this.draft : this.applied?.layout.edits;
         if (!this.drag && !this.geometryDrag && edits?.some((edit) => edit.kind === "geometry")) {
           this.applyView();
           this.render();
@@ -344,9 +362,11 @@ class LayoutEditor {
     window.clearTimeout(this.replayTimer);
     window.clearTimeout(this.resizeTimer);
     this.active = false;
-    this.saved = null;
-    this.candidates = [];
-    this.inherited = null;
+    this.entries = [];
+    this.view = null;
+    this.applied = null;
+    this.editing = null;
+    this.similarIds = new Set();
     this.original = false;
     this.resetDraft();
     this.clearApplied();
@@ -358,12 +378,10 @@ class LayoutEditor {
   }
 
   private onStorage = (changes: { [key: string]: chrome.storage.StorageChange }, area: string): void => {
-    const keys = this.key ? pageLayoutStorageKeys(this.key, this.legacyKey) : [];
-    const changed = area === "local" && keys.some((key) => changes[key] && !key.endsWith(":site"));
-    if (changed && !this.active && this.key && changes[this.key + PAGE_VIEW_SUFFIX]) this.clearApplied();
-    const libraryChanged = area === "local" && !this.saved && Object.keys(changes).some(key =>
-      isSavedLayoutKey(key.replace(/:(view|original|site)$/, "")));
-    if (changed || libraryChanged || (area === "sync" && changes[STORAGE_KEYS.USER_PREFERENCES])) void this.loadScope();
+    const domain = normalizeSiteDomain(location.hostname);
+    const relevant = area === "local" && Object.keys(changes).some((key) => isLayoutId(key) ||
+      (domain && key === siteIndexKey(domain)) || (this.key && key === this.key + PAGE_VIEW_SUFFIX));
+    if (relevant || (area === "sync" && changes[STORAGE_KEYS.USER_PREFERENCES])) void this.loadScope();
   };
 
   /** Never rejects: the background worker or storage can be unreachable (for example after an extension reload). */
@@ -390,9 +408,11 @@ class LayoutEditor {
       this.legacyKey = scope.legacyKey;
     }
     const key = this.key;
-    const legacy = this.legacyKey;
-    const keys = pageLayoutStorageKeys(key, legacy);
-    const [prefs, values] = await Promise.all([getUserPreferences(), chrome.storage.local.get(keys)]);
+    const domain = normalizeSiteDomain(location.hostname);
+    if (!domain) return;
+    const [prefs, local] = await Promise.all([
+      getUserPreferences(), chrome.storage.local.get([siteIndexKey(domain), key + PAGE_VIEW_SUFFIX]),
+    ]);
     if (generation !== this.scopeLoad || location.href !== href) return;
     // The per-site "AltView" switch also governs saved layouts; with it off the page stays original.
     this.advanced = prefs.advancedEditing;
@@ -406,32 +426,20 @@ class LayoutEditor {
       this.render();
       return;
     }
-    const page = resolveSavedPage(values, key, legacy);
-    let candidates: SavedLayout[] = [];
-    if (!page.layout && !page.view && page.customEnabled && !Object.hasOwn(values, key)) {
-      const storage = chrome.storage.local;
-      const entries = storage.getKeys
-        ? await storage.get((await storage.getKeys()).filter(name => isSavedLayoutKey(name.replace(/:(view|original|site)$/, ""))))
-        : await storage.get(null);
-      if (generation !== this.scopeLoad || location.href !== href) return;
-      candidates = listSavedLayouts(entries)
-        .filter(entry => entry.enabled && new URL(entry.url).origin === location.origin &&
-          entry.layout.structure && entry.layout.edits.length)
-        .map(entry => entry.layout);
-    }
-    this.candidates = candidates;
-    this.saved = page.layout;
-    this.original = !page.customEnabled;
+    const ids = readSiteIndex(local[siteIndexKey(domain)]).map(({ id }) => id);
+    const records = ids.length ? await chrome.storage.local.get(ids) : {};
+    if (generation !== this.scopeLoad || location.href !== href) return;
+    this.entries = listLayoutEntries(records);
+    this.view = readPageView(local[key + PAGE_VIEW_SUFFIX]);
     if (!this.active) this.replaySaved(generation, 0);
     this.render();
   }
 
   private replaySaved(generation: number, attempt: number): void {
     if (generation !== this.scopeLoad || this.active || location.href !== this.lastUrl) return;
-    const expected = this.original ? 0 : this.saved?.edits.length ?? 0;
-    const applied = this.applyView();
+    this.applyView();
     // Reddit can hydrate its post list after the content script starts.
-    if ((applied < expected || (this.candidates.length && !applied)) && attempt < 3) {
+    if (this.incomplete && attempt < 3) {
       this.replayTimer = window.setTimeout(() => this.replaySaved(generation, attempt + 1), 350 * (attempt + 1));
     }
   }
@@ -442,8 +450,9 @@ class LayoutEditor {
       askRequest: this.askRequest,
       selection: elementDescription(this.selected && isPageElement(this.selected) ? this.selected : null),
       revision: this.revision,
-      saved: (this.saved ?? this.inherited)?.name ?? null,
+      saved: this.applied?.layout.name ?? null,
       original: this.original,
+      similar: [...this.similarIds],
       preview: this.proposal !== null,
       session: this.session,
     };
@@ -470,6 +479,11 @@ class LayoutEditor {
           reply({ ok: false, reason: "The URL changed. Try again on the new page." });
           return;
         }
+        const editId = typeof data.layout === "string" ? data.layout : undefined;
+        if (editId && !this.entries.some((entry) => entry.id === editId)) {
+          reply({ ok: false, reason: "That layout was not found. Reload the page and try again." });
+          return;
+        }
         if (!this.key) {
           reply({ ok: false, reason: "AltView could not load this page’s layout settings. Reload the page and try again." });
           return;
@@ -482,7 +496,7 @@ class LayoutEditor {
           reply({ ok: false, reason: "The page is not ready. Finish loading it and try again." });
           return;
         }
-        if (!this.active) this.begin();
+        if (!this.active) this.begin(editId);
         reply({ ok: true, state: this.status() });
       }).catch(() => reply({ ok: false, reason: "Could not open creation mode." }));
       return true;
@@ -515,20 +529,39 @@ class LayoutEditor {
     return false;
   };
 
-  private begin(): void {
+  private begin(editId?: string): void {
     this.session = crypto.randomUUID();
     this.revision++;
     this.active = true;
-    this.baseSaved = this.saved;
+    this.editing = this.entries.find((entry) => entry.id === editId) ?? null;
+    this.baseSaved = this.editing?.layout ?? null;
     this.askRequest = 0;
-    this.draft = (this.saved ?? this.inherited)?.edits.slice() ?? [];
+    this.draft = this.editing?.layout.edits.slice() ?? [];
     this.clearApplied();
     setLayoutEditorActive(true);
     this.picking = true;
     this.message = "";
-    this.element<HTMLInputElement>(".save input").value = (this.saved ?? this.inherited)?.name ?? "My layout";
+    const names = new Set(this.entries.map((entry) => entry.layout.name));
+    let name = "My layout";
+    for (let number = 2; !this.editing && names.has(name); number++) name = "My layout " + number;
+    this.element<HTMLInputElement>(".save .name").value = this.editing?.layout.name ?? name;
+    const site = normalizeSiteDomain(location.hostname) ?? location.hostname;
+    this.element('[data-label="similar"]').textContent = "Pages like this on " + site;
+    this.element('[data-label="site"]').textContent = "All of " + site;
+    this.setAppliesTo(this.editing?.appliesTo ?? "page");
     this.applyView();
     this.render();
+  }
+
+  private setAppliesTo(value: AppliesTo): void {
+    for (const radio of this.root.querySelectorAll<HTMLInputElement>('.applies input[type="radio"]')) {
+      radio.checked = radio.value === value;
+    }
+  }
+
+  private appliesTo(): AppliesTo {
+    const value = this.root.querySelector<HTMLInputElement>('.applies input[type="radio"]:checked')?.value;
+    return APPLIES_TO.find((option) => option === value) ?? "page";
   }
 
   private resetDraft(): void {
@@ -565,28 +598,50 @@ class LayoutEditor {
 
   private applyView(): number {
     this.clearApplied();
-    if (!this.enabled || this.comparing || !pageTarget()) return 0;
-    if (!this.active) this.inherited = null;
-    if (!this.active && !this.original && !this.saved && this.candidates.length) {
-      for (const layout of this.candidates) {
-        if (layout.structure !== pageStructure(layout.edits)) continue;
-        for (const edit of layout.edits) {
-          const applied = this.tryEdit(edit);
-          if (!applied) break;
-          this.retain(applied);
-        }
-        if (this.retained.length === layout.edits.length) {
-          this.inherited = layout;
-          return this.retained.length;
-        }
-        this.clearApplied();
-      }
+    this.incomplete = false;
+    if (!this.active) this.applied = null;
+    if (!this.enabled || this.comparing) return 0;
+    if (!pageTarget()) {
+      this.incomplete = !this.active;
       return 0;
     }
-    const edits = this.active ? this.draft : this.original ? [] : this.saved?.edits ?? [];
-    for (const edit of edits) {
-      const applied = this.tryEdit(edit);
-      if (applied) this.retain(applied);
+    if (this.active) {
+      for (const edit of this.draft) {
+        const applied = this.tryEdit(edit);
+        if (applied) this.retain(applied);
+      }
+      return this.retained.length;
+    }
+    const ctx = this.key && pageContext(this.lastUrl, this.key, this.legacyKey, (entry) => {
+      const match = !!entry.layout.structure && entry.layout.edits.length > 0 &&
+        pageStructure(entry.layout.edits) === entry.layout.structure;
+      if (match) this.similarIds.add(entry.id);
+      return match;
+    });
+    this.similarIds = new Set();
+    if (!ctx) return 0;
+    const { ordered, choice } = chooseLayout(this.entries, this.view, ctx);
+    this.original = choice === "original" || choice === "built-in";
+    if (choice !== "layout") {
+      // A page with the same structure can still be loading.
+      this.incomplete = choice === "none" && this.entries.some((entry) => entry.enabled && entry.appliesTo === "similar");
+      return 0;
+    }
+    this.incomplete = true;
+    for (const entry of ordered) {
+      for (const edit of entry.layout.edits) {
+        const applied = this.tryEdit(edit);
+        if (applied) this.retain(applied);
+      }
+      // A layout reused on another page only fits when every edit finds its place.
+      const exact = entry.pageKey === this.key || (entry.legacyKey && entry.legacyKey === this.legacyKey);
+      if (entry.appliesTo === "similar" && !exact && this.retained.length !== entry.layout.edits.length) {
+        this.clearApplied();
+        continue;
+      }
+      this.applied = entry;
+      this.incomplete = this.retained.length < entry.layout.edits.length;
+      break;
     }
     return this.retained.length;
   }
@@ -926,7 +981,7 @@ class LayoutEditor {
       case "save":
         this.element(".save").hidden = false;
         this.render();
-        this.element<HTMLInputElement>(".save input").focus();
+        this.element<HTMLInputElement>(".save .name").focus();
         break;
       case "cancel-save": this.element(".save").hidden = true; break;
       case "exit": this.cancel(); break;
@@ -1308,7 +1363,7 @@ class LayoutEditor {
 
   private async save(): Promise<void> {
     if (this.saving || !this.active || this.comparing || !this.canSave() || this.proposal) return;
-    const layout = readLayout({ version: 1, name: this.element<HTMLInputElement>(".save input").value, edits: this.draft });
+    const layout = readLayout({ version: 1, name: this.element<HTMLInputElement>(".save .name").value, edits: this.draft });
     if (!layout) return;
     this.clearApplied();
     layout.structure = pageStructure(layout.edits);
@@ -1320,16 +1375,28 @@ class LayoutEditor {
     this.saving = true;
     const url = location.href;
     try {
+      const appliesTo = this.appliesTo();
       const result = await chrome.runtime.sendMessage({
-        type: "ALTVIEW_AUTHORING_SAVE", url: this.lastUrl, layout, expected: this.baseSaved,
-      }) as { ok?: boolean; reason?: string } | undefined;
+        type: "ALTVIEW_AUTHORING_SAVE", url: this.lastUrl, layout, expected: this.baseSaved, appliesTo,
+        ...(this.editing ? { id: this.editing.id } : {}),
+      }) as { ok?: boolean; reason?: string; id?: string } | undefined;
       if (url !== location.href) return;
-      if (!result?.ok) {
+      if (!result?.ok || !result.id) {
         this.message = result?.reason ?? "Could not save the layout.";
         return;
       }
-      this.saved = layout;
-      this.original = false;
+      // Show the saved layout right away; the storage change then confirms it.
+      const domain = normalizeSiteDomain(location.hostname);
+      const site = layoutSiteUrl(this.lastUrl);
+      if (domain && site && this.key) {
+        const saved: LayoutEntry = {
+          id: result.id, layout, url: site.href, domain, appliesTo, enabled: true, savedAt: Date.now(), pageKey: this.key,
+          ...(this.editing?.legacyKey ? { legacyKey: this.editing.legacyKey } : {}),
+        };
+        this.entries = [...this.entries.filter((entry) => entry.id !== saved.id), saved];
+        this.view = { choice: "custom", paused: false, layout: saved.id };
+      }
+      this.editing = null;
       this.cancel();
     } catch {
       this.message = "Could not save the layout. Your draft is still open.";

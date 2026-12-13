@@ -105,7 +105,7 @@ test("creates a Reddit layout from Configuration Center and replays both edit mo
   await config.getByRole("button", { name: "Original website" }).click();
   await expect(articles.first()).toHaveAttribute("id", "split");
   await expect(index).toHaveCount(0);
-  await config.getByRole("button", { name: "AltView", exact: true }).click();
+  await config.getByRole("button", { name: "My community feed", exact: true }).click();
   await expect(articles.first()).toHaveAttribute("id", "switches");
   await expect(index).toHaveCount(1);
 });
@@ -335,9 +335,7 @@ test("reclaims empty tracks on the Reddit home URL and reuses both edits only on
   expect((await bounds(gutter)).width).toBe(100);
   expect((await bounds(page.locator("#vertical-gap"))).height).toBe(70);
   await editor.getByRole("button", { name: "Show draft" }).click();
-  await editor.getByRole("button", { name: "Save", exact: true }).click();
-  await editor.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(editor.getByRole("region", { name: "Layout editor" })).toBeHidden();
+  await saveLayout(editor, "Pages like this on reddit.com");
 
   await page.evaluate(url => history.pushState({}, "", url), alternate);
   await expect.poll(async () => (await bounds(recent)).width).toBe(284);
@@ -609,8 +607,8 @@ for (const url of [
     await expect(editor.getByRole("region", { name: "Layout editor" })).toBeHidden();
     await page.reload();
     await expect(articles.first()).toHaveAttribute("id", "switches");
-    // Same-origin pages with the same structure reuse the layout (covered above); a page with a
-    // different structure must stay original.
+    // A layout made for this page only does not follow the user to other pages, whatever their
+    // structure; reuse across pages is chosen on save (covered below).
     await page.route(new URL("/another-page", url).href, route => route.fulfill({
       contentType: "text/html", body: markup.replace("<main>", '<main style="display:grid">'),
     }));
@@ -630,8 +628,12 @@ async function openExactPage(context: BrowserContext, extensionId: string, url: 
   return { page, config, editor: page.locator("#altview-layout-editor") };
 }
 
-async function saveLayout(editor: Locator) {
+async function saveLayout(editor: Locator, appliesTo?: string, name?: string) {
   await editor.getByRole("button", { name: "Save", exact: true }).click();
+  // New layouts apply to this page only unless the form says otherwise.
+  await expect(editor.getByRole("radio", { name: "This page only" })).toBeChecked();
+  if (appliesTo) await editor.getByRole("radio", { name: appliesTo }).check();
+  if (name) await editor.getByLabel("Layout name").fill(name);
   await editor.getByRole("button", { name: "Save", exact: true }).click();
   await expect(editor.getByRole("region", { name: "Layout editor" })).toBeHidden();
 }
@@ -639,8 +641,8 @@ async function saveLayout(editor: Locator) {
 async function storedEdits(config: Page): Promise<{ kind: string; preset?: object }[]> {
   return await config.evaluate(async () => {
     const values = await chrome.storage.local.get(null);
-    const key = Object.keys(values).find((name) => /^altview_url_layout:[0-9a-f]+$/.test(name));
-    return key ? (values[key] as { edits: { kind: string; preset?: object }[] }).edits : [];
+    const key = Object.keys(values).find((name) => /^altview_layout:[a-z0-9-]+$/.test(name));
+    return key ? (values[key] as { layout: { edits: { kind: string; preset?: object }[] } }).layout.edits : [];
   });
 }
 
@@ -719,7 +721,7 @@ test("hides, collapses and restyles elements, merges style changes and restores 
   await expect(switches.locator("h2")).toHaveCSS("font-size", "24px");
   expect(await switches.getAttribute("style")).toBeNull();
   expect(await guide.getAttribute("style")).toBeNull();
-  await config.getByRole("button", { name: "AltView", exact: true }).click();
+  await config.getByRole("button", { name: "My layout", exact: true }).click();
   await expect(guide).toBeHidden();
   await expect(split).toBeHidden();
 });
@@ -784,7 +786,7 @@ test("reader mode and themes replay after reload, never invert media and restore
   expect(await filter("html")).toBe("none");
   await expect(page.locator("style[data-altview-created]")).toHaveCount(0);
   expect(await aside.boundingBox()).toEqual(asideBox);
-  await config.getByRole("button", { name: "AltView", exact: true }).click();
+  await config.getByRole("button", { name: "My layout", exact: true }).click();
   await expect(aside).toBeHidden();
 });
 
@@ -805,3 +807,139 @@ test("adds a note from the page's Add menu with its own text field and keeps it 
   await config.getByRole("button", { name: "Original website" }).click();
   await expect(note).toHaveCount(0);
 });
+
+async function plainMarkup(): Promise<string> {
+  return (await readFile("tests/fixtures/reddit-community-feed.html", "utf8")).replace(/<\/?shreddit-feed[^>]*>/g, "");
+}
+
+async function openSite(context: BrowserContext, extensionId: string, url: string, markup: string) {
+  const opened = await openExactPage(context, extensionId, url, markup);
+  const articles = opened.page.locator("main > article");
+  return { ...opened, articles };
+}
+
+async function createLayout(config: Page, editor: Locator, make: () => Promise<void>, appliesTo?: string, name?: string) {
+  await config.getByRole("button", { name: "Create layout", exact: true }).click();
+  await expect(editor.getByRole("region", { name: "Layout editor" })).toBeVisible();
+  await make();
+  await saveLayout(editor, appliesTo, name);
+}
+
+test("a layout for all of a website applies on its other pages, without the page's structure, on any host", async ({ context, extensionId }) => {
+  const markup = await plainMarkup();
+  const { page, config, editor, articles } = await openSite(context, extensionId, "https://sitewide-example.com/notes", markup);
+  await createLayout(config, editor, async () => {
+    await articles.nth(1).click({ position: { x: 6, y: 6 } });
+    await editor.getByRole("button", { name: "Move earlier" }).click();
+    await expect(articles.first()).toHaveAttribute("id", "switches");
+  }, "All of sitewide-example.com", "Whole site");
+
+  // Another page of the same website, built differently, picks it up on a host AltView has no special case for.
+  const other = "https://sitewide-example.com/other-page";
+  await page.route(other, route => route.fulfill({ contentType: "text/html", body: markup.replace("<main>", '<main style="display:grid">') }));
+  await page.goto(other);
+  await expect(articles.first()).toHaveAttribute("id", "switches");
+  await expect(editor).toHaveCount(1);
+  expect(await config.evaluate(async () => {
+    const values = await chrome.storage.local.get(null);
+    return Object.entries(values).filter(([key]) => key.startsWith("altview_layout:"))
+      .map(([, record]) => (record as { appliesTo: string }).appliesTo);
+  })).toEqual(["site"]);
+});
+
+test("a layout for this page only does not follow the user to the website's other pages", async ({ context, extensionId }) => {
+  const markup = await plainMarkup();
+  const { page, config, editor, articles } = await openSite(context, extensionId, "https://onepage-example.com/notes", markup);
+  await createLayout(config, editor, async () => {
+    await articles.nth(1).click({ position: { x: 6, y: 6 } });
+    await editor.getByRole("button", { name: "Move earlier" }).click();
+  });
+  await page.reload();
+  await expect(articles.first()).toHaveAttribute("id", "switches");
+  await page.route("https://onepage-example.com/other-page", route => route.fulfill({ contentType: "text/html", body: markup }));
+  await page.goto("https://onepage-example.com/other-page");
+  await page.waitForTimeout(1500);
+  await expect(articles.first()).toHaveAttribute("id", "split");
+  await expect(editor).toHaveCount(0);
+  await page.goto("https://onepage-example.com/notes");
+  await expect(articles.first()).toHaveAttribute("id", "switches");
+});
+
+test("keeps several layouts on one page and switches between them from the panel", async ({ context, extensionId }) => {
+  const markup = await plainMarkup();
+  const { page, config, editor, articles } = await openSite(context, extensionId, "https://two-layouts-example.com/notes", markup);
+  await createLayout(config, editor, async () => {
+    await articles.nth(1).click({ position: { x: 6, y: 6 } });
+    await editor.getByRole("button", { name: "Move earlier" }).click();
+  }, undefined, "Reordered");
+  // A second layout does not replace the first one.
+  await expect(config.getByRole("button", { name: "Create layout", exact: true })).toBeEnabled();
+  await createLayout(config, editor, async () => {
+    await page.getByRole("heading", { name: "Guide to keycaps" }).click();
+    await editor.getByRole("button", { name: "Hide", exact: true }).click();
+    await expect(page.locator("#guide")).toBeHidden();
+  }, "All of two-layouts-example.com", "Without guide");
+
+  // The page shows what was just saved; the panel lists both layouts and Original website.
+  await expect(page.locator("#guide")).toBeHidden();
+  await expect(articles.first()).toHaveAttribute("id", "split");
+  const reordered = config.getByRole("button", { name: "Reordered", exact: true });
+  const withoutGuide = config.getByRole("button", { name: "Without guide", exact: true });
+  await expect(reordered).toBeVisible();
+  await expect(withoutGuide).toHaveAttribute("aria-pressed", "true");
+  await reordered.click();
+  await expect(articles.first()).toHaveAttribute("id", "switches");
+  await expect(page.locator("#guide")).toBeVisible();
+  await expect(reordered).toHaveAttribute("aria-pressed", "true");
+  await page.reload();
+  await expect(articles.first()).toHaveAttribute("id", "switches");
+  await withoutGuide.click();
+  await expect(page.locator("#guide")).toBeHidden();
+  await config.getByRole("button", { name: "Original website", exact: true }).click();
+  await expect(page.locator("#guide")).toBeVisible();
+  await expect(articles.first()).toHaveAttribute("id", "split");
+
+  // Each card says where it applies and the second one is editable on the page.
+  await expect(config.locator(".layout-card").filter({ hasText: "Reordered" })).toContainText("This page");
+  await expect(config.locator(".layout-card").filter({ hasText: "Without guide" })).toContainText("All of two-layouts-example.com");
+  await config.locator(".layout-card").filter({ hasText: "Reordered" }).getByRole("button", { name: "Edit on page" }).click();
+  await expect(editor.getByRole("region", { name: "Layout editor" })).toBeVisible();
+  await editor.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(editor.getByLabel("Layout name")).toHaveValue("Reordered");
+  await expect(editor.getByRole("radio", { name: "This page only" })).toBeChecked();
+});
+
+for (const withAddress of [true, false]) {
+  test(`applies a layout saved by an older version ${withAddress ? "with" : "without"} its page address`, async ({ context, extensionId }) => {
+    const markup = await plainMarkup();
+    const url = "https://migrated-example.com/notes";
+    const { page, config, editor, articles } = await openSite(context, extensionId, url, markup);
+    await createLayout(config, editor, async () => {
+      await articles.nth(1).click({ position: { x: 6, y: 6 } });
+      await editor.getByRole("button", { name: "Move earlier" }).click();
+    });
+    // Turn the saved data back into what the previous version stored.
+    await config.evaluate(async (indexed) => {
+      const values = await chrome.storage.local.get(null);
+      const id = Object.keys(values).find((key) => key.startsWith("altview_layout:"))!;
+      const record = values[id] as { pageKey: string; url: string; layout: unknown };
+      await chrome.storage.local.remove([id, "altview_site_layouts:migrated-example.com", "altview_layout_migration"]);
+      await chrome.storage.local.set({
+        [record.pageKey]: record.layout, [record.pageKey + ":view"]: { choice: "custom", paused: false },
+        ...(indexed ? { [record.pageKey + ":site"]: record.url } : {}),
+      });
+    }, withAddress);
+    await page.reload();
+    await expect(articles.first()).toHaveAttribute("id", "switches");
+    await expect.poll(() => config.evaluate(async () => {
+      const values = await chrome.storage.local.get(null);
+      return Object.entries(values).filter(([key]) => key.startsWith("altview_layout:"))
+        .map(([, record]) => (record as { appliesTo: string }).appliesTo);
+    })).toEqual(["page"]);
+    // The older keys stay in place as a fallback.
+    expect(await config.evaluate(async () => Object.keys(await chrome.storage.local.get(null))
+      .filter((key) => key.startsWith("altview_url_layout:")).length)).toBeGreaterThan(0);
+    await page.reload();
+    await expect(articles.first()).toHaveAttribute("id", "switches");
+  });
+}

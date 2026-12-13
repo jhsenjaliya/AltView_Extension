@@ -1,33 +1,60 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import { pageLayoutKey, type SavedLayout } from "../../src/shared/layout-authoring";
+import { listLayoutEntries, MIGRATION_KEY, readSiteIndex, siteIndexKey, type LayoutRecord } from "../../src/shared/layout-store";
 
 type Handler = (message: unknown, sender: unknown, reply: (value: unknown) => void) => boolean;
+type Updated = (tabId: number, change: object, tab: { url?: string }) => void;
 
 const url = "https://example.com/docs";
 const layout: SavedLayout = { version: 1, name: "Docs", edits: [{ kind: "enhance", target: null, enhancement: { kind: "headings" } }] };
 const panel = { id: "altview", url: "chrome-extension://altview/config.html?x=1" };
+const id = "altview_layout:docs-1";
 let store: Record<string, unknown>;
 let handler: Handler;
+let updated: Updated;
 let tabUrl: string;
+let get: ReturnType<typeof vi.fn>;
+let executeScript: ReturnType<typeof vi.fn>;
+
+async function record(patch: Partial<LayoutRecord> = {}, recordId = id): Promise<LayoutRecord> {
+  const value: LayoutRecord = {
+    layout, url, domain: "example.com", appliesTo: "page", enabled: true, savedAt: 1, pageKey: await pageLayoutKey(url), ...patch,
+  };
+  store[recordId] = value;
+  store[siteIndexKey(value.domain)] = [
+    ...readSiteIndex(store[siteIndexKey(value.domain)]).filter((entry) => entry.id !== recordId),
+    { id: recordId, appliesTo: value.appliesTo, enabled: value.enabled, ...(value.pageKey ? { pageKey: value.pageKey } : {}) },
+  ];
+  return value;
+}
 
 beforeEach(async () => {
   vi.resetModules();
-  store = {};
+  store = { [MIGRATION_KEY]: { version: 2, skipped: [] } };
   tabUrl = url;
+  const pick = (keys: string | string[] | null) => keys === null ? { ...store } :
+    Object.fromEntries([keys].flat().filter((key) => key in store).map((key) => [key, store[key]]));
+  get = vi.fn(async (keys: string | string[] | null) => pick(keys));
+  executeScript = vi.fn(async () => undefined);
   vi.stubGlobal("chrome", {
     runtime: {
       getURL: (path: string) => "chrome-extension://altview/" + path,
       onInstalled: { addListener: vi.fn() },
       onMessage: { addListener: (listener: Handler) => { handler = listener; } },
     },
-    tabs: { onUpdated: { addListener: vi.fn() }, get: vi.fn(async () => ({ id: 5, url: tabUrl, windowId: 1 })) },
+    tabs: {
+      onUpdated: { addListener: (listener: Updated) => { updated = listener; } },
+      get: vi.fn(async () => ({ id: 5, url: tabUrl, windowId: 1 })), sendMessage: vi.fn(async () => undefined),
+    },
+    scripting: { executeScript, unregisterContentScripts: vi.fn(async () => undefined) },
     permissions: { contains: vi.fn(async () => true) },
     sidePanel: { open: vi.fn(async () => undefined) },
     storage: {
       sync: { get: (_key: string, done: (value: object) => void) => done({}) },
       local: {
-        get: vi.fn(async (keys: string[]) => Object.fromEntries(keys.filter((key) => key in store).map((key) => [key, store[key]]))),
+        get,
         set: vi.fn(async (values: Record<string, unknown>) => { Object.assign(store, values); }),
+        remove: vi.fn(async (key: string) => { delete store[key]; }),
       },
     },
   });
@@ -40,77 +67,227 @@ function send(message: unknown, sender: unknown): Promise<unknown> {
   });
 }
 
+const settings = (message: object) => send({ type: "ALTVIEW_LAYOUT_SETTINGS", ...message }, panel);
+const entries = () => listLayoutEntries(store);
+
 it("only accepts layout management from the Configuration Center", async () => {
-  const key = await pageLayoutKey(url);
-  store[key] = layout;
-  const message = { type: "ALTVIEW_LAYOUT_SETTINGS", action: "delete", key, expected: layout };
+  await record();
+  const message = { type: "ALTVIEW_LAYOUT_SETTINGS", action: "delete", id, expected: layout };
   expect(await send(message, { id: "altview", url, tab: { id: 5 }, frameId: 0 })).toBeUndefined();
-  expect(store[key]).toEqual(layout);
+  expect(entries()).toHaveLength(1);
   expect(await send(message, panel)).toEqual({ ok: true });
-  expect(store[key]).toBeNull();
+  expect(entries()).toHaveLength(0);
+  // Deleting the last layout of a website removes its index, so the site leaves the dropdown.
+  expect(store[siteIndexKey("example.com")]).toBeUndefined();
 });
 
 it("refuses to rename or delete a layout that changed since the panel read it", async () => {
-  const key = await pageLayoutKey(url);
-  store[key] = { ...layout, name: "Newer" };
-  const reply = await send({ type: "ALTVIEW_LAYOUT_SETTINGS", action: "rename", key, expected: layout, name: "X" }, panel);
-  expect(reply).toMatchObject({ ok: false });
-  expect(store[key]).toEqual({ ...layout, name: "Newer" });
+  await record({ layout: { ...layout, name: "Newer" } });
+  expect(await settings({ action: "rename", id, expected: layout, name: "X" })).toMatchObject({ ok: false });
+  expect(await settings({ action: "delete", id, expected: layout })).toMatchObject({ ok: false });
+  expect(entries()[0].layout.name).toBe("Newer");
+  expect(await settings({ action: "delete", id: "not an id", expected: layout })).toEqual({ ok: false });
 });
 
 it("renames, pauses and resumes a stored layout", async () => {
   const key = await pageLayoutKey(url);
-  store[key] = layout;
-  expect(await send({ type: "ALTVIEW_LAYOUT_SETTINGS", action: "rename", key, expected: layout, name: " Renamed " }, panel)).toEqual({ ok: true });
-  expect(store[key]).toMatchObject({ name: "Renamed" });
-  const renamed = store[key];
-  await send({ type: "ALTVIEW_LAYOUT_SETTINGS", action: "enabled", key, expected: renamed, enabled: false }, panel);
-  expect(store[key + ":view"]).toEqual({ choice: "custom", paused: true });
-  await send({ type: "ALTVIEW_LAYOUT_SETTINGS", action: "enabled", key, expected: renamed, enabled: true }, panel);
-  expect(store[key + ":view"]).toEqual({ choice: "custom", paused: false });
+  await record();
+  expect(await settings({ action: "rename", id, expected: layout, name: " Renamed " })).toEqual({ ok: true });
+  expect(entries()[0].layout.name).toBe("Renamed");
+  const renamed = entries()[0].layout;
+  await settings({ action: "enabled", id, expected: renamed, enabled: false });
+  expect(entries()[0].enabled).toBe(false);
+  expect(readSiteIndex(store[siteIndexKey("example.com")])[0].enabled).toBe(false);
+  // A layout made for one page also pauses that page.
+  expect(store[key + ":view"]).toEqual({ choice: "custom", paused: true, layout: id });
+  await settings({ action: "enabled", id, expected: renamed, enabled: true });
+  expect(entries()[0].enabled).toBe(true);
+  expect(store[key + ":view"]).toEqual({ choice: "custom", paused: false, layout: id });
+});
+
+it("pausing a layout for the whole site leaves page views alone", async () => {
+  const other = await pageLayoutKey("https://example.com/other");
+  await record({ appliesTo: "site", pageKey: other });
+  store[other + ":view"] = { choice: "custom", paused: false };
+  await settings({ action: "enabled", id, expected: layout, enabled: false });
+  expect(entries()[0].enabled).toBe(false);
+  expect(store[other + ":view"]).toEqual({ choice: "custom", paused: false });
+});
+
+it("changes where a layout applies", async () => {
+  await record();
+  expect(await settings({ action: "applies", id, expected: layout, appliesTo: "site" })).toEqual({ ok: true });
+  expect(entries()[0].appliesTo).toBe("site");
+  expect(readSiteIndex(store[siteIndexKey("example.com")])[0].appliesTo).toBe("site");
+  expect(await settings({ action: "applies", id, expected: layout, appliesTo: "galaxy" })).toEqual({ ok: false });
+  // A layout without a saved page, such as an older Reddit feed layout, cannot become page only.
+  await record({ appliesTo: "similar", pageKey: undefined }, "altview_layout:m-r-webdev");
+  const reply = await settings({ action: "applies", id: "altview_layout:m-r-webdev", expected: layout, appliesTo: "page" });
+  expect(reply).toMatchObject({ ok: false });
 });
 
 it("only changes the page view for the tab's current URL and an existing layout", async () => {
   const key = await pageLayoutKey(url);
   const view = { choice: "custom", paused: false };
-  const message = { type: "ALTVIEW_LAYOUT_SETTINGS", action: "view", url, tabId: 5, view };
-  expect(await send(message, panel)).toEqual({ ok: false });
-  store[key] = layout;
+  const message = { action: "view", url, tabId: 5, view };
+  expect(await settings(message)).toEqual({ ok: false });
+  await record();
   tabUrl = "https://example.com/other";
-  expect(await send(message, panel)).toEqual({ ok: false });
+  expect(await settings(message)).toEqual({ ok: false });
   tabUrl = url;
-  expect(await send(message, panel)).toEqual({ ok: true });
+  expect(await settings(message)).toEqual({ ok: true });
   expect(store[key + ":view"]).toEqual(view);
-  expect(await send({ ...message, view: { choice: "nope", paused: false } }, panel)).toEqual({ ok: false });
+  expect(await settings({ ...message, view: { choice: "nope", paused: false } })).toEqual({ ok: false });
+  expect(await settings({ ...message, view: { ...view, layout: "altview_layout:missing" } })).toEqual({ ok: false });
 });
 
-it("saves from the top frame of the active tab and rejects a stale or moved page", async () => {
+it("choosing a paused layout on a page turns it back on", async () => {
   const key = await pageLayoutKey(url);
-  const sender = { id: "altview", url, frameId: 0, tab: { id: 5, windowId: 1 } };
-  const save = { type: "ALTVIEW_AUTHORING_SAVE", url, layout, expected: null };
-  expect(await send({ ...save }, { ...sender, frameId: 3 })).toBeUndefined();
+  await record({ enabled: false });
+  const view = { choice: "custom", paused: false, layout: id };
+  expect(await settings({ action: "view", url, tabId: 5, view })).toEqual({ ok: true });
+  expect(store[key + ":view"]).toEqual(view);
+  expect(entries()[0].enabled).toBe(true);
+  expect(readSiteIndex(store[siteIndexKey("example.com")])[0].enabled).toBe(true);
+});
+
+const saver = { id: "altview", url, frameId: 0, tab: { id: 5, windowId: 1 } };
+const save = (patch: object = {}) => send({ type: "ALTVIEW_AUTHORING_SAVE", url, layout, expected: null, ...patch }, saver);
+
+it("saves from the top frame of the active tab and rejects a moved page", async () => {
+  const key = await pageLayoutKey(url);
+  expect(await send({ type: "ALTVIEW_AUTHORING_SAVE", url, layout, expected: null }, { ...saver, frameId: 3 })).toBeUndefined();
   tabUrl = "https://example.com/moved";
-  expect(await send(save, sender)).toMatchObject({ ok: false });
+  expect(await save()).toMatchObject({ ok: false });
   tabUrl = url;
-  expect(await send(save, sender)).toEqual({ ok: true });
-  expect(store[key + ":site"]).toBe(url);
-  expect(store[key + ":view"]).toEqual({ choice: "custom", paused: false });
-  expect(await send(save, sender)).toMatchObject({ ok: false, reason: expect.stringContaining("changed") });
+  store = { [MIGRATION_KEY]: { version: 2, skipped: [] } };
+  const reply = await save({ appliesTo: "site" }) as { ok: boolean; id: string };
+  expect(reply.ok).toBe(true);
+  expect(entries()).toHaveLength(1);
+  expect(entries()[0]).toMatchObject({ appliesTo: "site", enabled: true, domain: "example.com", url, pageKey: key });
+  expect(store[key + ":view"]).toEqual({ choice: "custom", paused: false, layout: reply.id });
+  expect(readSiteIndex(store[siteIndexKey("example.com")])).toEqual([{ id: reply.id, appliesTo: "site", enabled: true, pageKey: key }]);
+  expect(await save({ appliesTo: "everywhere" })).toMatchObject({ ok: false });
+  expect(await save({ layout: { version: 1, name: "x", edits: [{ kind: "script" }] } })).toMatchObject({ ok: false });
+});
+
+it("keeps several layouts per site, and a new one never replaces an existing one", async () => {
+  const first = await save() as { id: string };
+  const second = await save({ layout: { ...layout, name: "Second" }, appliesTo: "site" }) as { id: string };
+  expect(first.id).not.toBe(second.id);
+  expect(entries().map((item) => item.layout.name).sort()).toEqual(["Docs", "Second"]);
+  expect(readSiteIndex(store[siteIndexKey("example.com")])).toHaveLength(2);
+  // Without an id the default is this page only.
+  expect(entries().find((item) => item.id === first.id)?.appliesTo).toBe("page");
+});
+
+it("edits a saved layout in place and protects it against stale edits", async () => {
+  const key = await pageLayoutKey(url);
+  await record();
+  const edited = { ...layout, name: "Edited" };
+  expect(await save({ id, layout: edited, expected: { ...layout, name: "Stale" }, appliesTo: "similar" }))
+    .toMatchObject({ ok: false, reason: expect.stringContaining("changed") });
+  expect(await save({ id, layout: edited, expected: layout, appliesTo: "similar" })).toEqual({ ok: true, id });
+  expect(entries()).toHaveLength(1);
+  expect(entries()[0]).toMatchObject({ id, appliesTo: "similar", layout: { name: "Edited" } });
+  expect(store[key + ":view"]).toEqual({ choice: "custom", paused: false, layout: id });
+  expect(await save({ id: "altview_layout:gone", layout: edited, expected: layout })).toMatchObject({ ok: false });
+  expect(await save({ id: "x", layout: edited, expected: layout })).toMatchObject({ ok: false });
+});
+
+it("limits how many layouts one website can hold", async () => {
+  for (let number = 0; number < 50; number++) await record({}, "altview_layout:n" + number);
+  expect(await save()).toMatchObject({ ok: false, reason: expect.stringContaining("too many") });
 });
 
 it("deleting an active custom layout falls back to the built-in view instead of pausing it", async () => {
   const key = await pageLayoutKey(url);
-  store[key] = layout;
-  store[key + ":view"] = { choice: "custom", paused: false };
-  expect(await send({ type: "ALTVIEW_LAYOUT_SETTINGS", action: "delete", key, expected: layout }, panel)).toEqual({ ok: true });
-  expect(store[key]).toBeNull();
+  await record();
+  store[key + ":view"] = { choice: "custom", paused: false, layout: id };
+  expect(await settings({ action: "delete", id, expected: layout })).toEqual({ ok: true });
   expect(store[key + ":view"]).toEqual({ choice: "built-in", paused: false });
 });
 
 it("deleting a layout keeps the original website when the user had chosen it", async () => {
   const key = await pageLayoutKey(url);
-  store[key] = layout;
+  await record();
   store[key + ":view"] = { choice: "custom", paused: true };
-  expect(await send({ type: "ALTVIEW_LAYOUT_SETTINGS", action: "delete", key, expected: layout }, panel)).toEqual({ ok: true });
+  expect(await settings({ action: "delete", id, expected: layout })).toEqual({ ok: true });
   expect(store[key + ":view"]).toEqual({ choice: "built-in", paused: true });
+});
+
+it("deleting one layout keeps the page's other layouts available", async () => {
+  const key = await pageLayoutKey(url);
+  await record();
+  await record({ appliesTo: "site" }, "altview_layout:site-1");
+  store[key + ":view"] = { choice: "custom", paused: false, layout: id };
+  expect(await settings({ action: "delete", id, expected: layout })).toEqual({ ok: true });
+  expect(store[key + ":view"]).toEqual({ choice: "custom", paused: false });
+  expect(readSiteIndex(store[siteIndexKey("example.com")]).map((entry) => entry.id)).toEqual(["altview_layout:site-1"]);
+});
+
+it("injects the editor with one storage read per navigation, on any website", async () => {
+  const navigate = async (to: string) => {
+    tabUrl = to;
+    executeScript.mockClear();
+    get.mockClear();
+    updated(5, { status: "complete" }, { url: to });
+    await vi.waitFor(() => expect(get).toHaveBeenCalled());
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    return get.mock.calls.length;
+  };
+  expect(await navigate(url)).toBe(1);
+  expect(executeScript).not.toHaveBeenCalled();
+
+  await record();
+  expect(await navigate(url)).toBe(1);
+  expect(executeScript).toHaveBeenCalledWith({ target: { tabId: 5 }, files: ["authoring.js"] });
+  // A page-only layout does not wake the editor on other pages...
+  expect(await navigate("https://example.com/other")).toBe(1);
+  expect(executeScript).not.toHaveBeenCalled();
+  // ...but a whole-site or look-alike layout does.
+  await record({ appliesTo: "site" }, "altview_layout:site-1");
+  expect(await navigate("https://example.com/other")).toBe(1);
+  expect(executeScript).toHaveBeenCalledTimes(1);
+  expect(await navigate("https://elsewhere.org/")).toBe(1);
+  expect(executeScript).not.toHaveBeenCalled();
+  await record({ appliesTo: "similar", enabled: false }, "altview_layout:site-1");
+  expect(await navigate("https://example.com/other")).toBe(1);
+  expect(executeScript).not.toHaveBeenCalled();
+});
+
+it("migrates older layouts when first needed and wakes the editor for one without a recorded address", async () => {
+  const key = await pageLayoutKey(url);
+  const old = await pageLayoutKey("https://example.com/old");
+  const feed = "altview_reddit_layout:webdev";
+  store = {
+    [key]: layout, [key + ":site"]: url, [key + ":view"]: { choice: "custom", paused: false },
+    [old]: { ...layout, name: "Old" }, [feed]: { ...layout, name: "Feed" }, [feed + ":original"]: true, [key + "x"]: null,
+  };
+  updated(5, { status: "complete" }, { url });
+  await vi.waitFor(() => expect(executeScript).toHaveBeenCalledTimes(1));
+  expect(store[MIGRATION_KEY]).toEqual({ version: 2, skipped: [old] });
+  expect(entries().map((item) => [item.layout.name, item.appliesTo, item.enabled])).toEqual([
+    ["Docs", "page", true], ["Feed", "similar", false],
+  ]);
+  expect(store[key]).toEqual(layout);
+
+  tabUrl = "https://example.com/old";
+  executeScript.mockClear();
+  updated(5, { status: "complete" }, { url: tabUrl });
+  await vi.waitFor(() => expect(executeScript).toHaveBeenCalledTimes(1));
+  await vi.waitFor(() => expect(entries().map((item) => item.layout.name)).toContain("Old"));
+  expect(store[MIGRATION_KEY]).toEqual({ version: 2, skipped: [] });
+});
+
+it("answers the editor's scope request after migrating, and only for its own tab", async () => {
+  const old = await pageLayoutKey(url);
+  store = { [old]: layout };
+  const sender = { id: "altview", url, frameId: 0, tab: { id: 5, windowId: 1 } };
+  expect(await send({ type: "ALTVIEW_AUTHORING_SCOPE", url }, sender)).toEqual({ key: old, legacyKey: null });
+  // The page's own older layout moves over as soon as the page asks.
+  expect(store[MIGRATION_KEY]).toEqual({ version: 2, skipped: [] });
+  expect(entries().map((item) => item.layout.name)).toEqual(["Docs"]);
+  expect(await send({ type: "ALTVIEW_AUTHORING_SCOPE", url: "https://example.com/else" }, sender)).toBeNull();
+  expect(await send({ type: "ALTVIEW_AUTHORING_SCOPE", url }, { ...sender, frameId: 2 })).toBeUndefined();
 });

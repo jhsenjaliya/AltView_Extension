@@ -62,6 +62,8 @@ export interface EditorStatus {
   original: boolean;
   preview: boolean;
   session: string;
+  /** Layouts of this website that match this page's structure, so the panel can pick the same one. */
+  similar?: string[];
 }
 
 export function authoringUrl(href: string): URL | null {

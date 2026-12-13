@@ -74,6 +74,12 @@ export function initializeLayoutAuthoring(activeTab?: () => { id: number; url: s
     // A message about the last editing session is stale once the editor closes.
     if (wasActive && !state?.active && !starting) show("");
     wasActive = !!state?.active;
+    // The library picks the same layout for this page as the editor does.
+    const similar = JSON.stringify(state?.similar ?? []);
+    if (start.dataset.similar !== similar) {
+      start.dataset.similar = similar;
+      notify();
+    }
     const editing = String(starting || !!state?.active);
     if (start.dataset.editing !== editing) {
       start.dataset.editing = editing;
@@ -130,6 +136,8 @@ export function initializeLayoutAuthoring(activeTab?: () => { id: number; url: s
   }
 
   start.addEventListener("click", async () => {
+    // "Edit on page" on a saved layout names it; the plain button always starts a new one.
+    const layout = start.dataset.editLayout || undefined;
     show("");
     starting = true;
     reflect();
@@ -146,7 +154,7 @@ export function initializeLayoutAuthoring(activeTab?: () => { id: number; url: s
       if (!await send("status")) {
         await chrome.scripting.executeScript({ target: { tabId }, files: ["authoring.js"] });
       }
-      const opened = await send("start", { url: tab.url });
+      const opened = await send("start", { url: tab.url, ...(layout ? { layout } : {}) });
       if (!opened?.ok) {
         show(opened?.reason ?? "Reload the page and try again.");
         return;

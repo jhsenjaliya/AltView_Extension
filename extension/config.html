@@ -273,6 +273,8 @@
       .layout-switch { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 112px), 1fr)); gap: 4px; }
       .layout-switch button[aria-pressed="true"] { color: #224da5; background: #e8f0ff; border-color: #a3bbe5; }
       .layout-switch .ghost-btn { min-width: 0; }
+      .layout-choices { display: contents; }
+      .layout-choice-list, .layout-applies { display: grid; gap: 4px; font-size: 12px; grid-column: 1 / -1; }
       .authoring-actions .ghost-btn, .layout-switch .ghost-btn, .layout-confirm .ghost-btn, .site-add .ghost-btn, .layout-review .ghost-btn { height: auto; min-height: 38px; padding-block: 8px; line-height: 1.2; white-space: normal; }
       .authoring-actions .ghost-btn.icon-action { height: 38px; padding: 0; }
       .layout-card { display: grid; gap: 7px; min-width: 0; padding: 12px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface); overflow-wrap: anywhere; }
@@ -759,9 +761,7 @@
                 <button type="button" class="ghost-btn" id="layoutUseOriginal" aria-pressed="false">
                   <svg class="layout-icon" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><use href="#icon-original"/></svg>Original website
                 </button>
-                <button type="button" class="ghost-btn" id="layoutUseAltView" aria-pressed="false">
-                  <svg class="layout-icon" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><use href="#icon-altview"/></svg>AltView
-                </button>
+                <span class="layout-choices" id="layoutChoices"></span>
               </div>
               <p class="hint" id="currentLayoutStatus" role="status"></p>
             </div>

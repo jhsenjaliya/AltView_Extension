@@ -1,8 +1,10 @@
-import { authoringUrl } from "../shared/layout-authoring";
+import { authoringUrl, legacyRedditLayoutKey, pageLayoutKey } from "../shared/layout-authoring";
 import { CONTRIBUTION_REPOSITORY, createLayoutContribution, githubContributionUrl } from "../shared/layout-contribution";
 import {
-  layoutSiteUrl, listSavedLayouts, loadSavedPage, type PageView, type SavedLayoutEntry,
-} from "../shared/saved-layouts";
+  appliesToLabel, APPLIES_TO, chooseLayout, layoutApplies, listLayoutEntries, MIGRATION_KEY, pageContext, readMigrationMarker,
+  type AppliesTo, type LayoutEntry, type PageContext,
+} from "../shared/layout-store";
+import { layoutSiteUrl, PAGE_VIEW_SUFFIX, readPageView, type PageView } from "../shared/saved-layouts";
 import { renderCreateStatus } from "./create-status";
 import type { SitePreferencesController } from "./site-preferences";
 
@@ -17,7 +19,7 @@ function tag(label: string, style = ""): HTMLSpanElement {
   return span;
 }
 
-function button(label: string, action: () => void, icon?: string): HTMLButtonElement {
+function button(label: string, action: () => void, icon?: string, iconOnly = true): HTMLButtonElement {
   const node = document.createElement("button");
   node.type = "button";
   node.className = "ghost-btn";
@@ -32,9 +34,13 @@ function button(label: string, action: () => void, icon?: string): HTMLButtonEle
     use.setAttribute("href", "#" + icon);
     svg.append(use);
     node.append(svg);
-    node.classList.add("icon-action");
-    node.title = label;
-    node.setAttribute("aria-label", label);
+    if (iconOnly) {
+      node.classList.add("icon-action");
+      node.title = label;
+      node.setAttribute("aria-label", label);
+    } else {
+      node.append(label);
+    }
   } else {
     node.append(label);
   }
@@ -43,14 +49,20 @@ function button(label: string, action: () => void, icon?: string): HTMLButtonEle
 }
 
 type ActiveTab = { id: number; url: string };
-type LoadedPage = Awaited<ReturnType<typeof loadSavedPage>>;
+interface LoadedPage {
+  tab: ActiveTab;
+  pageKey: string;
+  legacyKey: string | null;
+  view: PageView | null;
+}
 
 export class LayoutLibrary {
-  private entries: SavedLayoutEntry[] = [];
-  private current: (LoadedPage & { tab: ActiveTab }) | null = null;
+  private entries: LayoutEntry[] = [];
+  private current: LoadedPage | null = null;
   private generation = 0;
   private busy = false;
-  private reviewed: SavedLayoutEntry | null = null;
+  private migrationAsked = false;
+  private reviewed: LayoutEntry | null = null;
   private reviewTrigger: HTMLElement | null = null;
   private contributionPath = "";
   private renderedCards = "";
@@ -59,8 +71,7 @@ export class LayoutLibrary {
     private readonly sites: SitePreferencesController,
     private readonly activeTab: () => ActiveTab | null,
   ) {
-    element("layoutUseOriginal").onclick = () => void this.setView(this.choice, true);
-    element("layoutUseAltView").onclick = () => void this.setView(this.choice, false);
+    element("layoutUseOriginal").onclick = () => void this.setView(this.hasChoices ? this.current?.view?.choice ?? "custom" : "built-in", true);
     element("layoutChooseBuiltIn").onclick = () => void this.setView("built-in", false);
     element("contributionName").oninput = () => this.updateReview();
     element("contributionCopy").onclick = () => void this.copyContribution();
@@ -70,7 +81,8 @@ export class LayoutLibrary {
     });
     document.addEventListener("altview-editor-status", () => this.render());
     chrome.storage?.onChanged.addListener((changes, area) => {
-      if (area === "local" && Object.keys(changes).some((key) => /^altview_(url|reddit)_layout:/.test(key))) {
+      if (area === "local" && Object.keys(changes).some((key) => /^altview_(layout|site_layouts):/.test(key) ||
+          key === MIGRATION_KEY || key.endsWith(PAGE_VIEW_SUFFIX))) {
         void this.refresh();
       }
     });
@@ -80,25 +92,19 @@ export class LayoutLibrary {
     const generation = ++this.generation;
     const tab = this.activeTab();
     try {
-      const [values, page] = await Promise.all([
-        chrome.storage.local.get(null),
-        tab && authoringUrl(tab.url) ? loadSavedPage(tab.url) : null,
-      ]);
-      if (generation !== this.generation) return;
-      this.current = tab && page ? { ...page, tab } : null;
-      this.entries = listSavedLayouts(values);
-      if (tab && page?.layout && !this.entries.some((entry) => entry.key === page.key)) {
-        const address = layoutSiteUrl(tab.url);
-        const domain = this.sites.currentDomain;
-        if (address && domain) {
-          this.entries.push({ key: page.key, url: address.href, domain, layout: page.layout, enabled: page.customEnabled });
-          if (page.key === page.pageKey && !page.indexed) {
-            void chrome.runtime.sendMessage({
-              type: "ALTVIEW_LAYOUT_SETTINGS", action: "index", url: tab.url, tabId: tab.id,
-            }).catch(() => {});
-          }
-        }
+      let values = await chrome.storage.local.get(null);
+      // The background copies layouts saved by older versions the first time anything asks.
+      if (!readMigrationMarker(values[MIGRATION_KEY]) && !this.migrationAsked) {
+        this.migrationAsked = true;
+        await chrome.runtime.sendMessage({ type: "ALTVIEW_LAYOUT_SETTINGS", action: "migrate" }).catch(() => {});
+        values = await chrome.storage.local.get(null);
       }
+      const pageKey = tab && authoringUrl(tab.url) ? await pageLayoutKey(tab.url) : null;
+      if (generation !== this.generation) return;
+      this.current = tab && pageKey ? {
+        tab, pageKey, legacyKey: legacyRedditLayoutKey(tab.url), view: readPageView(values[pageKey + PAGE_VIEW_SUFFIX]),
+      } : null;
+      this.entries = listLayoutEntries(values);
       this.sites.setLayoutDomains(new Set(this.entries.map(({ domain }) => domain)));
       this.render();
     } catch {
@@ -106,15 +112,37 @@ export class LayoutLibrary {
     }
   }
 
+  /** Layouts of the page's structure that the page editor found, published with its status. */
+  private get similarIds(): Set<string> {
+    try {
+      return new Set(JSON.parse(element("createAltView").dataset.similar || "[]") as string[]);
+    } catch {
+      return new Set();
+    }
+  }
+
+  private pageContext(): PageContext | null {
+    if (!this.current) return null;
+    const similar = this.similarIds;
+    return pageContext(this.current.tab.url, this.current.pageKey, this.current.legacyKey, (entry) => similar.has(entry.id));
+  }
+
+  /** What the current page shows, and every layout that covers it, paused or not. */
+  private pageChoice() {
+    const ctx = this.pageContext();
+    if (!ctx) return { ordered: [] as LayoutEntry[], choice: "none" as const, entry: null, covering: new Set<string>() };
+    const shown = chooseLayout(this.entries, this.current?.view ?? null, ctx);
+    return { ...shown, covering: new Set(this.entries.filter((entry) => layoutApplies(entry, ctx)).map(({ id }) => id)) };
+  }
+
+  private get hasChoices(): boolean {
+    return this.pageChoice().ordered.length > 0;
+  }
+
   private get onCurrentDomain(): boolean {
     const tab = this.activeTab();
     return Boolean(this.current && tab?.id === this.current.tab.id && tab.url === this.current.tab.url &&
       this.sites.selectedDomain === this.sites.currentDomain);
-  }
-
-  private get choice(): PageView["choice"] {
-    if (!this.current?.layout) return "built-in";
-    return this.current.view?.choice ?? "custom";
   }
 
   /** The site-wide switch also governs saved layouts; a disabled switch means there is nothing to turn off. */
@@ -141,13 +169,13 @@ export class LayoutLibrary {
     const siteSwitch = element<HTMLInputElement>("siteAlternateViewEnabled");
     const builtInEnabled = siteSwitch.checked;
     const siteOn = this.siteOn;
-    const entries = this.entries.filter((entry) => entry.domain === selected ||
-      (current && entry.key === this.current?.key));
+    const page = this.pageChoice();
+    const entries = this.entries.filter((entry) => entry.domain === selected);
     const view = this.current?.view;
-    const customActive = siteOn && this.choice === "custom" && Boolean(this.current?.layout) && this.current?.customEnabled === true;
-    const bundledActive = builtIn && builtInEnabled && !view?.paused && (!view || this.choice === "built-in");
+    const customActive = siteOn && page.choice === "layout";
+    const bundledActive = builtIn && builtInEnabled && !view?.paused && page.choice !== "layout";
     const originalActive = !enabled || Boolean(view?.paused) || (!customActive && !bundledActive);
-    const hasChoice = Boolean(this.current?.layout || builtIn);
+    const hasChoice = Boolean(page.ordered.length || builtIn);
 
     element("layoutDomainBuiltIn").hidden = !builtIn;
     element("layoutDomainYours").hidden = !entries.length;
@@ -157,54 +185,84 @@ export class LayoutLibrary {
     element<HTMLButtonElement>("layoutChooseBuiltIn").disabled = this.busy || !enabled || this.editing;
     element("currentLayoutContext").hidden = !current || (!hasChoice && !view?.paused);
     element("layoutBrowsing").hidden = !this.current || current || !selected;
-    this.renderCreate(current, siteOn);
+    this.renderCreate(current, siteOn, page.ordered.length > 0);
 
     if (current && this.current) {
       const address = layoutSiteUrl(this.current.tab.url);
       element("currentLayoutAddress").textContent = address ? address.host + address.pathname : this.sites.currentDomain;
       const original = element<HTMLButtonElement>("layoutUseOriginal");
-      const altView = element<HTMLButtonElement>("layoutUseAltView");
       original.setAttribute("aria-pressed", String(originalActive && !this.editing));
-      altView.setAttribute("aria-pressed", String(!originalActive && !this.editing));
       original.disabled = this.busy || !enabled || this.editing;
-      altView.disabled = original.disabled || !siteOn || (this.choice === "built-in" && !builtInEnabled);
+      const locked = original.disabled || !siteOn;
+      this.renderChoices(page.ordered, customActive && !originalActive ? page.entry : null, locked);
       element("currentLayoutStatus").textContent = !enabled ? "AltView is disabled." : !siteOn ? "AltView is off for this website." : this.editing ?
         "Editing on the current page." : originalActive ? "Showing the original website." :
-        customActive ? "Showing " + this.current.layout?.name : "Showing the built-in view.";
+        customActive ? "Showing " + page.entry?.layout.name : "Showing the built-in view.";
     }
 
     const list = element("savedLayoutList");
     list.hidden = entries.length === 0;
     // Card buttons also depend on the site switch and on whether Create is blocked.
-    const signature = JSON.stringify([entries, current ? this.current?.key : null, customActive,
-      enabled, this.editing, this.busy, siteOn, element("createAltView").dataset.blocked ?? ""]);
+    const signature = JSON.stringify([entries, current ? [this.current?.pageKey, [...page.covering]] : null,
+      customActive ? page.entry?.id : null, enabled, this.editing, this.busy, siteOn,
+      element("createAltView").dataset.blocked ?? ""]);
     if (signature === this.renderedCards) return;
     this.renderedCards = signature;
     const focusedId = (document.activeElement as HTMLElement | null)?.dataset.layoutAction;
-    list.replaceChildren(...entries.map((entry) => this.card(entry, current && entry.key === this.current?.key, enabled && customActive)));
+    list.replaceChildren(...entries.map((entry) => this.card(
+      entry, current && page.covering.has(entry.id), enabled && customActive && page.entry?.id === entry.id,
+    )));
     if (focusedId) Array.from(list.querySelectorAll<HTMLButtonElement>("button"))
       .find((control) => control.dataset.layoutAction === focusedId)?.focus();
-    if (this.reviewed && !entries.some((entry) => entry.key === this.reviewed?.key &&
+    if (this.reviewed && !entries.some((entry) => entry.id === this.reviewed?.id &&
         JSON.stringify(entry.layout) === JSON.stringify(this.reviewed.layout))) this.closeReview();
   }
 
+  /** One button for each layout that can show on this page, or a list when there are several. */
+  private renderChoices(layouts: LayoutEntry[], active: LayoutEntry | null, locked: boolean): void {
+    const holder = element("layoutChoices");
+    const signature = JSON.stringify([layouts.map(({ id, layout }) => [id, layout.name]), active?.id, locked]);
+    if (holder.dataset.signature === signature) return;
+    holder.dataset.signature = signature;
+    if (layouts.length > 2) {
+      const label = document.createElement("label");
+      label.className = "layout-choice-list";
+      label.append("Layout on this page ");
+      const select = document.createElement("select");
+      select.className = "control";
+      select.disabled = locked;
+      select.append(new Option("Choose a layout", "", !active, !active));
+      for (const { id, layout } of layouts) select.append(new Option(layout.name, id, id === active?.id, id === active?.id));
+      select.onchange = () => { if (select.value) void this.setView("custom", false, select.value); };
+      label.append(select);
+      holder.replaceChildren(label);
+      return;
+    }
+    holder.replaceChildren(...layouts.map(({ id, layout }) => {
+      const control = button(layout.name, () => void this.setView("custom", false, id), "icon-altview", false);
+      control.setAttribute("aria-pressed", String(active?.id === id && !this.editing));
+      control.disabled = locked;
+      return control;
+    }));
+  }
+
   /**
-   * "Create a layout" is always visible. A page holds one saved layout (keyed by page), so on a page
-   * that already has one the button edits it rather than starting a second one.
+   * "Create layout" is always visible and always starts a new layout. Changing a saved one happens
+   * from its card ("Edit on page"), so a page can keep several.
    */
-  private renderCreate(onCurrentPage: boolean, siteOn: boolean): void {
+  private renderCreate(onCurrentPage: boolean, siteOn: boolean, hasLayouts: boolean): void {
     const start = element<HTMLButtonElement>("createAltView");
-    const hasLayout = onCurrentPage && Boolean(this.current?.layout);
     const reason = !this.current ? "Open a regular website to create a layout." :
       !onCurrentPage ? "Open a page on this site to create a layout." :
       !this.sites.enabled ? "Turn on AltView to create a layout." :
       !siteOn ? "AltView is off for this website. Turn it on in Site preferences to create a layout." : "";
-    const label = hasLayout ? "Edit this page’s layout" : "Create layout";
+    const label = "Create layout";
     // layout-authoring.ts reads these when it refreshes the button state.
     start.dataset.blocked = reason ? "true" : "";
     start.dataset.label = label;
-    // One status line: why the button is blocked, else a note about this page's layout.
-    start.dataset.status = reason || (hasLayout ? "This page already has a layout. This edits it; it does not add another." :
+    // One status line: why the button is blocked, else a note about this page's layouts.
+    start.dataset.status = reason || (onCurrentPage && hasLayouts ?
+      "This page already has a layout. Create layout adds another one; use Edit on page on a layout below to change it." :
       "Create a layout for this page.");
     if (!this.editing) {
       element("createAltViewLabel").textContent = label;
@@ -213,7 +271,7 @@ export class LayoutLibrary {
     renderCreateStatus();
   }
 
-  private card(entry: SavedLayoutEntry, isCurrent: boolean, currentActive: boolean): HTMLElement {
+  private card(entry: LayoutEntry, isCurrent: boolean, isActive: boolean): HTMLElement {
     const card = document.createElement("article");
     card.className = "layout-card";
     const title = document.createElement("h3");
@@ -224,26 +282,30 @@ export class LayoutLibrary {
     address.textContent = url.hostname + url.pathname;
     const tags = document.createElement("div");
     tags.className = "site-view-tags";
-    const scope = entry.key.startsWith("altview_reddit_layout:") ? "Reddit feed" : isCurrent ? "This page" : "Specific page";
-    tags.append(tag("Yours", "layout-tag-yours"), tag(scope));
-    card.dataset.active = String(isCurrent && currentActive && !this.editing);
+    tags.append(tag("Yours", "layout-tag-yours"), tag(appliesToLabel(entry.appliesTo, entry.domain)));
+    card.dataset.active = String(isActive && !this.editing);
     if (card.dataset.active === "true") tags.append(tag("Active", "layout-tag-active"));
-    if (!isCurrent && !entry.enabled) tags.append(tag("Paused"));
+    if (!entry.enabled) tags.append(tag("Paused"));
     card.append(title, address, tags);
     const actions = document.createElement("div");
     actions.className = "authoring-actions";
     const action = (id: string, label: string, run: () => void, icon?: string) => {
       const control = button(label, run, icon);
-      control.dataset.layoutAction = entry.key + id;
+      control.dataset.layoutAction = entry.id + id;
       return control;
     };
     if (isCurrent) {
-      if (!currentActive) {
-        const use = action("use", "Use this layout", () => void this.setView("custom", false), "icon-play");
+      if (!isActive) {
+        const use = action("use", "Use this layout", () => void this.setView("custom", false, entry.id), "icon-play");
         use.disabled = this.busy || !this.sites.enabled || !this.siteOn || this.editing;
         actions.append(use);
       }
-      const edit = action("edit", "Edit on page", () => element<HTMLButtonElement>("createAltView").click(), "icon-edit");
+      const edit = action("edit", "Edit on page", () => {
+        const start = element<HTMLButtonElement>("createAltView");
+        start.dataset.editLayout = entry.id;
+        start.click();
+        delete start.dataset.editLayout;
+      }, "icon-edit");
       edit.disabled = !this.sites.enabled || this.editing || element<HTMLButtonElement>("createAltView").dataset.blocked === "true";
       actions.append(edit);
     } else {
@@ -263,14 +325,36 @@ export class LayoutLibrary {
     rename.disabled = remove.disabled = this.busy || (isCurrent && this.editing);
     const extra = document.createElement("div");
     extra.className = "authoring-actions";
-    extra.append(rename, remove);
+    extra.append(this.appliesSelect(entry), rename, remove);
     more.append(summary, extra);
     actions.append(share, more);
     card.append(actions);
     return card;
   }
 
-  private showRename(card: HTMLElement, entry: SavedLayoutEntry): void {
+  /** Changes where a saved layout applies. */
+  private appliesSelect(entry: LayoutEntry): HTMLLabelElement {
+    const label = document.createElement("label");
+    label.className = "layout-applies";
+    label.append("Applies to ");
+    const select = document.createElement("select");
+    select.className = "control";
+    select.dataset.layoutAction = entry.id + "applies";
+    select.disabled = this.busy;
+    const names: Record<AppliesTo, string> = {
+      page: "This page only", similar: "Pages like this on " + entry.domain, site: "All of " + entry.domain,
+    };
+    for (const value of APPLIES_TO) {
+      const option = new Option(names[value], value, false, value === entry.appliesTo);
+      option.disabled = value === "page" && !entry.pageKey;
+      select.append(option);
+    }
+    select.onchange = () => void this.mutate(entry, "applies", { appliesTo: select.value });
+    label.append(select);
+    return label;
+  }
+
+  private showRename(card: HTMLElement, entry: LayoutEntry): void {
     card.querySelector(".layout-confirm")?.remove();
     const form = document.createElement("form");
     form.className = "layout-confirm layout-review";
@@ -295,7 +379,7 @@ export class LayoutLibrary {
     input.select();
   }
 
-  private showDelete(card: HTMLElement, entry: SavedLayoutEntry): void {
+  private showDelete(card: HTMLElement, entry: LayoutEntry): void {
     card.querySelector(".layout-confirm")?.remove();
     const box = document.createElement("div");
     box.className = "layout-confirm layout-review";
@@ -307,14 +391,14 @@ export class LayoutLibrary {
     cancel.focus();
   }
 
-  private async setView(choice: PageView["choice"], paused: boolean): Promise<void> {
+  private async setView(choice: PageView["choice"], paused: boolean, layout?: string): Promise<void> {
     if (!this.current || !this.onCurrentDomain || this.editing) return;
     const tab = this.current.tab;
-    await this.write({ action: "view", url: tab.url, tabId: tab.id, view: { choice, paused } });
+    await this.write({ action: "view", url: tab.url, tabId: tab.id, view: { choice, paused, ...(layout ? { layout } : {}) } });
   }
 
-  private async mutate(entry: SavedLayoutEntry, action: string, data = {}): Promise<void> {
-    await this.write({ action, key: entry.key, expected: entry.layout, ...data });
+  private async mutate(entry: LayoutEntry, action: string, data = {}): Promise<void> {
+    await this.write({ action, id: entry.id, expected: entry.layout, ...data });
   }
 
   private async write(message: Record<string, unknown>): Promise<void> {
@@ -334,7 +418,7 @@ export class LayoutLibrary {
     }
   }
 
-  private openReview(entry: SavedLayoutEntry, trigger: HTMLElement): void {
+  private openReview(entry: LayoutEntry, trigger: HTMLElement): void {
     this.reviewed = entry;
     this.reviewTrigger = trigger;
     this.contributionPath = "contributions/layouts/" + crypto.randomUUID() + ".json";

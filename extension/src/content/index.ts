@@ -1,6 +1,8 @@
 import { isLayoutEditorActive, watchLayoutEditor } from "./layout-editor-state";
-import { authoringUrl } from "../shared/layout-authoring";
-import { loadSavedPage, PAGE_VIEW_SUFFIX, readPageView, type PageView } from "../shared/saved-layouts";
+import { normalizeSiteDomain } from "../shared/domain-settings";
+import { authoringUrl, pageLayoutKey } from "../shared/layout-authoring";
+import { effectivePageView, readSiteIndex, siteIndexKey, type SiteIndexEntry } from "../shared/layout-store";
+import { PAGE_VIEW_SUFFIX, readPageView, type PageView } from "../shared/saved-layouts";
 import { detectWhitespaceCandidates, panelRectIsClear } from "./detector";
 import { getContentMap, invalidateContentMap } from "./content-map";
 import { extractPageContext } from "./context-extractor";
@@ -355,14 +357,21 @@ function rankCandidatesForSide(
   });
 }
 
-type PageSelection = { key: string; view: PageView | null } | null;
+type PageSelection = {
+  key: string; indexKey: string | null; stored: PageView | null; index: SiteIndexEntry[]; view: PageView | null;
+} | null;
 type StartupState = [UserPreferences, PagePanelOverride | null, PageSelection];
 
 async function loadPageSelection(href: string): Promise<PageSelection> {
   if (!authoringUrl(href) || !globalThis.crypto?.subtle || !globalThis.chrome?.storage?.local) return null;
   try {
-    const { pageKey, view, layout } = await loadSavedPage(href);
-    return { key: pageKey, view: view?.choice === "custom" && !layout && !view.paused ? null : view };
+    const key = await pageLayoutKey(href);
+    const domain = normalizeSiteDomain(new URL(href).hostname);
+    const indexKey = domain && siteIndexKey(domain);
+    const values = await chrome.storage.local.get(indexKey ? [key + PAGE_VIEW_SUFFIX, indexKey] : [key + PAGE_VIEW_SUFFIX]);
+    const stored = readPageView(values[key + PAGE_VIEW_SUFFIX]);
+    const index = indexKey ? readSiteIndex(values[indexKey]) : [];
+    return { key, indexKey: indexKey || null, stored, index, view: effectivePageView(stored, index, key) };
   } catch {
     return null;
   }
@@ -479,11 +488,16 @@ export class ContentRuntime {
 
     if (typeof chrome !== "undefined" && chrome.storage?.onChanged) {
       this.storageListener = (changes, areaName) => {
-        const key = this.layoutSelection?.key;
-        if (areaName === "local" && key && changes[key + PAGE_VIEW_SUFFIX] && !this.layoutRoutePending &&
+        const selected = this.layoutSelection;
+        if (areaName === "local" && selected && (changes[selected.key + PAGE_VIEW_SUFFIX] ||
+            (selected.indexKey && changes[selected.indexKey])) && !this.layoutRoutePending &&
             window.location.href === this.lastUrl) {
           this.layoutRouteGeneration++;
-          this.layoutSelection = { key, view: readPageView(changes[key + PAGE_VIEW_SUFFIX].newValue) };
+          const viewChange = changes[selected.key + PAGE_VIEW_SUFFIX];
+          const indexChange = selected.indexKey ? changes[selected.indexKey] : undefined;
+          const stored = viewChange ? readPageView(viewChange.newValue) : selected.stored;
+          const index = indexChange ? readSiteIndex(indexChange.newValue) : selected.index;
+          this.layoutSelection = { ...selected, stored, index, view: effectivePageView(stored, index, selected.key) };
           if (this.suppressesBundledLayout()) this.adapterRegistry.restoreActive();
           this.requestRunCycle(true);
           return;

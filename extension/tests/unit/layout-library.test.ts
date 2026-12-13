@@ -5,6 +5,7 @@ import { LayoutLibrary } from "../../src/settings/layout-library";
 import { initializeLayoutAuthoring } from "../../src/settings/layout-authoring";
 import { renderCreateStatus } from "../../src/settings/create-status";
 import { pageLayoutKey, type SavedLayout } from "../../src/shared/layout-authoring";
+import { MIGRATION_KEY, siteIndexKey, type LayoutRecord } from "../../src/shared/layout-store";
 
 const url = "https://example.com/docs";
 const layout: SavedLayout = { version: 1, name: "Docs", edits: [{ kind: "enhance", target: null, enhancement: { kind: "headings" } }] };
@@ -23,11 +24,18 @@ function sites() {
 }
 
 beforeEach(() => loadConfigPage());
+
+const done = { [MIGRATION_KEY]: { version: 2, skipped: [] } };
+
+async function saved(patch: Partial<LayoutRecord> = {}, name = "Docs"): Promise<LayoutRecord> {
+  return { layout: { ...layout, name }, url, domain: "example.com", appliesTo: "page", enabled: true, savedAt: 1,
+    pageKey: await pageLayoutKey(url), ...patch };
+}
 afterEach(() => vi.unstubAllGlobals());
 
 it("re-renders card buttons when only the site switch changes", async () => {
   const key = await pageLayoutKey(url);
-  const stored = { [key]: layout, [key + ":site"]: "https://example.com/docs", [key + ":view"]: { choice: "custom", paused: true } };
+  const stored = { ...done, "altview_layout:docs": await saved(), [key + ":view"]: { choice: "custom", paused: true } };
   vi.stubGlobal("chrome", {
     storage: { local: { get: vi.fn(async () => stored) }, onChanged: { addListener: vi.fn() } },
     runtime: { sendMessage: vi.fn(async () => ({ ok: true })) },
@@ -66,8 +74,7 @@ it("has one status line and no manual enhance, hint or back-to-page controls", (
 });
 
 it("shows one labelled button and one status for each page state", async () => {
-  const key = await pageLayoutKey(url);
-  const stored: Record<string, unknown> = {};
+  const stored: Record<string, unknown> = { ...done };
   vi.stubGlobal("chrome", {
     storage: { local: { get: vi.fn(async () => stored) }, onChanged: { addListener: vi.fn() } },
     runtime: { sendMessage: vi.fn(async () => ({ ok: true })) },
@@ -81,11 +88,13 @@ it("shows one labelled button and one status for each page state", async () => {
   expect(startButton().disabled).toBe(false);
   expect(status()).toBe("Create a layout for this page.");
 
-  Object.assign(stored, { [key]: layout, [key + ":site"]: url });
+  Object.assign(stored, { "altview_layout:docs": await saved(), [siteIndexKey("example.com")]: [] });
   await library.refresh();
-  expect(buttonLabel()).toBe("Edit this page’s layout");
+  // A page that has layouts still offers a new one; changing one happens from its card.
+  expect(buttonLabel()).toBe("Create layout");
   expect(startButton().disabled).toBe(false);
   expect(status()).toContain("This page already has a layout");
+  expect(status()).toContain("adds another");
 
   toggle.checked = false;
   library.render();
@@ -155,4 +164,98 @@ it("shows Apply to only while the page has a selection and focuses the prompt on
   await vi.waitFor(() => expect(document.activeElement).toBe(prompt), { timeout: 2000 });
   reply = state({ revision: 4, askRequest: 1 });
   await vi.waitFor(() => expect(field.hidden).toBe(true), { timeout: 2000 });
+});
+
+
+function cards(): string[] {
+  return Array.from(document.querySelectorAll(".layout-card"), (card) => card.textContent ?? "");
+}
+
+it("shows where each layout applies, and offers every layout that applies to the page", async () => {
+  const key = await pageLayoutKey(url);
+  const stored: Record<string, unknown> = {
+    ...done,
+    "altview_layout:a": await saved({ savedAt: 2 }, "Page layout"),
+    "altview_layout:b": await saved({ appliesTo: "site", savedAt: 3 }, "Site layout"),
+    "altview_layout:c": await saved({ appliesTo: "page", pageKey: await pageLayoutKey("https://example.com/else"), url: "https://example.com/else" }, "Elsewhere"),
+    [key + ":view"]: { choice: "custom", paused: false },
+  };
+  const send = vi.fn(async () => ({ ok: true }));
+  vi.stubGlobal("chrome", {
+    storage: { local: { get: vi.fn(async () => stored) }, onChanged: { addListener: vi.fn() } }, runtime: { sendMessage: send },
+  });
+  const toggle = document.getElementById("siteAlternateViewEnabled") as HTMLInputElement;
+  toggle.disabled = false;
+  toggle.checked = true;
+  const library = new LayoutLibrary(sites(), () => ({ id: 7, url }));
+  await library.refresh();
+
+  const list = cards();
+  expect(list).toHaveLength(3);
+  expect(list.find((text) => text.includes("Page layout"))).toContain("This page");
+  expect(list.find((text) => text.includes("Site layout"))).toContain("All of example.com");
+  const buttons = () => Array.from(document.querySelectorAll<HTMLButtonElement>("#layoutChoices button"), (node) => node.textContent?.trim());
+  // The newest layout of the same level is not preferred over the page's own layout.
+  expect(buttons()).toEqual(["Page layout", "Site layout"]);
+  expect(document.querySelector('#layoutChoices [aria-pressed="true"]')?.textContent).toContain("Page layout");
+
+  document.querySelectorAll<HTMLButtonElement>("#layoutChoices button")[1].click();
+  await vi.waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({
+    action: "view", view: { choice: "custom", paused: false, layout: "altview_layout:b" },
+  })));
+
+  // Changing where a layout applies goes through the same checked message.
+  const appliesSelect = () => document.querySelector<HTMLSelectElement>('[data-layout-action="altview_layout:aapplies"]')!;
+  await vi.waitFor(() => expect(appliesSelect().disabled).toBe(false));
+  const applies = appliesSelect();
+  expect(Array.from(applies.options, (option) => option.textContent)).toEqual(["This page only", "Pages like this on example.com", "All of example.com"]);
+  applies.value = "site";
+  applies.dispatchEvent(new Event("change"));
+  await vi.waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({
+    action: "applies", id: "altview_layout:a", appliesTo: "site",
+  })));
+});
+
+it("switches to a list when more than two layouts apply and names the one to edit on the page", async () => {
+  const stored: Record<string, unknown> = { ...done };
+  for (const [index, name] of ["One", "Two", "Three"].entries()) {
+    stored["altview_layout:l" + index] = await saved({ appliesTo: "site", savedAt: index }, name);
+  }
+  vi.stubGlobal("chrome", {
+    storage: { local: { get: vi.fn(async () => stored) }, onChanged: { addListener: vi.fn() } },
+    runtime: { sendMessage: vi.fn(async () => ({ ok: true })) },
+  });
+  const toggle = document.getElementById("siteAlternateViewEnabled") as HTMLInputElement;
+  toggle.disabled = false;
+  toggle.checked = true;
+  const library = new LayoutLibrary(sites(), () => ({ id: 7, url }));
+  await library.refresh();
+  const select = document.querySelector<HTMLSelectElement>("#layoutChoices select")!;
+  expect(Array.from(select.options, (option) => option.textContent)).toEqual(["Choose a layout", "Three", "Two", "One"]);
+  expect(select.selectedOptions[0].textContent).toBe("Three");
+
+  const start = document.getElementById("createAltView") as HTMLButtonElement;
+  let named: string | undefined;
+  start.addEventListener("click", () => { named = start.dataset.editLayout; });
+  document.querySelector<HTMLButtonElement>('[data-layout-action="altview_layout:l1edit"]')!.click();
+  expect(named).toBe("altview_layout:l1");
+  expect(start.dataset.editLayout).toBeUndefined();
+});
+
+it("removes the site from the dropdown when its last layout is gone, and asks for the older layouts once", async () => {
+  const stored: Record<string, unknown> = { "altview_layout:l": await saved() };
+  const send = vi.fn(async () => ({ ok: true }));
+  const setLayoutDomains = vi.fn();
+  vi.stubGlobal("chrome", {
+    storage: { local: { get: vi.fn(async () => stored) }, onChanged: { addListener: vi.fn() } }, runtime: { sendMessage: send },
+  });
+  const library = new LayoutLibrary({ ...(sites() as object), setLayoutDomains } as never, () => ({ id: 7, url }));
+  await library.refresh();
+  await library.refresh();
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(send).toHaveBeenCalledWith({ type: "ALTVIEW_LAYOUT_SETTINGS", action: "migrate" });
+  expect(setLayoutDomains).toHaveBeenLastCalledWith(new Set(["example.com"]));
+  delete stored["altview_layout:l"];
+  await library.refresh();
+  expect(setLayoutDomains).toHaveBeenLastCalledWith(new Set());
 });
