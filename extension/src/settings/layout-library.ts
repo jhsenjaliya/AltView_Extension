@@ -1,7 +1,7 @@
 import { authoringUrl, legacyRedditLayoutKey, pageLayoutKey } from "../shared/layout-authoring";
 import { CONTRIBUTION_REPOSITORY, createLayoutContribution, githubContributionUrl } from "../shared/layout-contribution";
 import {
-  appliesToLabel, APPLIES_TO, chooseLayout, layoutApplies, listLayoutEntries, MIGRATION_KEY, pageContext, readMigrationMarker,
+  appliesToLabel, APPLIES_TO, chooseLayout, isDeletedPage, layoutApplies, listLayoutEntries, MIGRATION_KEY, pageContext, readMigrationMarker,
   type AppliesTo, type LayoutEntry, type PageContext,
 } from "../shared/layout-store";
 import { layoutSiteUrl, PAGE_VIEW_SUFFIX, readPageView, type PageView } from "../shared/saved-layouts";
@@ -54,6 +54,8 @@ interface LoadedPage {
   pageKey: string;
   legacyKey: string | null;
   view: PageView | null;
+  /** Deleted on exactly this page by an older build: older feed layouts stay away. */
+  deleted: boolean;
 }
 
 export class LayoutLibrary {
@@ -103,6 +105,7 @@ export class LayoutLibrary {
       if (generation !== this.generation) return;
       this.current = tab && pageKey ? {
         tab, pageKey, legacyKey: legacyRedditLayoutKey(tab.url), view: readPageView(values[pageKey + PAGE_VIEW_SUFFIX]),
+        deleted: isDeletedPage(values, pageKey),
       } : null;
       this.entries = listLayoutEntries(values);
       this.sites.setLayoutDomains(new Set(this.entries.map(({ domain }) => domain)));
@@ -124,7 +127,7 @@ export class LayoutLibrary {
   private pageContext(): PageContext | null {
     if (!this.current) return null;
     const similar = this.similarIds;
-    return pageContext(this.current.tab.url, this.current.pageKey, this.current.legacyKey, (entry) => similar.has(entry.id));
+    return pageContext(this.current.tab.url, this.current.pageKey, this.current.legacyKey, (entry) => similar.has(entry.id), this.current.deleted);
   }
 
   /** What the current page shows, and every layout that covers it, paused or not. */
@@ -452,7 +455,7 @@ export class LayoutLibrary {
     if (data) link.href = githubContributionUrl(this.contributionPath);
     else link.removeAttribute("href");
     element("contributionNotice").textContent = !name.trim() ? "Enter a public layout name." :
-      !data ? "This layout has no shareable changes." : data.omittedNotes ? "Personal notes were removed from the public file." : "";
+      !data ? "This layout has no shareable changes." : data.omittedNotes ? "Your notes, replaced text and filter words were removed from the public file." : "";
   }
 
   private async copyContribution(): Promise<void> {

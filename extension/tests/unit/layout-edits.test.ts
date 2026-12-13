@@ -49,7 +49,83 @@ describe("readLayout for simple edits", () => {
   });
 });
 
+describe("readLayout for the move, pin, grid, filter and text edits", () => {
+  const container: LayoutAnchor = { tag: "aside", signature: "89abcdef.01234567" };
+
+  it("accepts relocate with two anchors and a child position", () => {
+    const edit = { kind: "relocate", source: target, container, index: 2 };
+    expect(layout(edit)?.edits).toEqual([edit]);
+    expect(layout({ ...edit, index: 0 })).not.toBeNull();
+    for (const bad of [
+      { index: -1 }, { index: 1.5 }, { index: 200 }, { index: "1" }, { index: undefined }, { container: undefined },
+      { source: { tag: "ARTICLE", signature: target.signature } }, { container: { tag: "aside", signature: "x" } },
+      { selector: "#a" },
+    ]) expect(layout({ ...edit, ...bad }), JSON.stringify(bad)).toBeNull();
+  });
+
+  it("accepts pin on the left or right only", () => {
+    for (const side of ["left", "right"]) expect(layout({ kind: "pin", target, side })?.edits).toEqual([{ kind: "pin", target, side }]);
+    for (const bad of [{ side: "top" }, { side: undefined }, { target: undefined }, { side: "left", css: "x" }]) {
+      expect(layout({ kind: "pin", target, side: "left", ...bad }), JSON.stringify(bad)).toBeNull();
+    }
+  });
+
+  it("accepts a grid of 2, 3 or auto columns", () => {
+    for (const columns of [2, 3, "auto"]) expect(layout({ kind: "grid", target, columns })?.edits).toEqual([{ kind: "grid", target, columns }]);
+    for (const columns of [1, 4, "2", "wide", null, undefined]) {
+      expect(layout({ kind: "grid", target, columns }), String(columns)).toBeNull();
+    }
+    expect(layout({ kind: "grid", target, columns: 2, gap: 4 })).toBeNull();
+  });
+
+  it("accepts a filter with 1 to 20 short words and hide or dim", () => {
+    const edit = { kind: "filter", target, keywords: ["Sponsored", " ad "], mode: "dim" };
+    expect(layout(edit)?.edits).toEqual([{ ...edit, keywords: ["Sponsored", "ad"] }]);
+    expect(layout({ ...edit, keywords: ["Ad", "AD"] })?.edits[0]).toMatchObject({ keywords: ["Ad"] });
+    expect(layout({ ...edit, keywords: Array.from({ length: 20 }, (_, i) => "w" + i) })).not.toBeNull();
+    expect(layout({ ...edit, keywords: ["x".repeat(40)] })).not.toBeNull();
+    for (const bad of [
+      { keywords: [] }, { keywords: Array.from({ length: 21 }, (_, i) => "w" + i) }, { keywords: ["x".repeat(41)] },
+      { keywords: ["  "] }, { keywords: [1] }, { keywords: "ad" }, { keywords: ["a\nb"] }, { mode: "remove" }, { mode: undefined },
+      { regex: "a" },
+    ]) expect(layout({ ...edit, ...bad }), JSON.stringify(bad)).toBeNull();
+  });
+
+  it("accepts replacement text of up to 320 plain characters", () => {
+    expect(layout({ kind: "text", target, text: "  Hello  " })?.edits).toEqual([{ kind: "text", target, text: "Hello" }]);
+    expect(layout({ kind: "text", target, text: "x".repeat(320) })).not.toBeNull();
+    for (const bad of ["", "   ", "x".repeat(321), "line\nbreak", "tab\there", 5, null, undefined]) {
+      expect(layout({ kind: "text", target, text: bad }), JSON.stringify(bad)).toBeNull();
+    }
+    expect(layout({ kind: "text", target, text: "ok", html: "<b>" })).toBeNull();
+  });
+
+  it("rejects the whole layout when any new edit is malformed", () => {
+    expect(layout({ kind: "hide", target }, { kind: "pin", target, side: "up" })).toBeNull();
+  });
+});
+
 describe("contributions", () => {
+  it("drop replaced text and filter words along with notes", () => {
+    const personal = [
+      { kind: "text", target, text: "My secret heading" },
+      { kind: "filter", target, keywords: ["my-employer"], mode: "hide" },
+      { kind: "enhance", target: null, enhancement: { kind: "note", text: "Private" } },
+    ];
+    const shared = [
+      { kind: "hide", target },
+      { kind: "pin", target, side: "left" },
+      { kind: "grid", target, columns: 3 },
+      { kind: "relocate", source: target, container: { tag: "aside", signature: "89abcdef.01234567" }, index: 1 },
+    ];
+    const contribution = createLayoutContribution("https://example.org/docs", "Shared", layout(...personal, ...shared)!)!;
+    expect(contribution.omittedNotes).toBe(3);
+    expect(contribution.layout.edits).toEqual(shared);
+    const json = JSON.stringify(contribution);
+    for (const secret of ["My secret heading", "my-employer", "Private"]) expect(json).not.toContain(secret);
+    expect(createLayoutContribution("https://example.org/docs", "Only personal", layout(...personal)!)).toBeNull();
+  });
+
   it("keep hide, collapse, style and page edits and drop personal notes", () => {
     const edits = [
       { kind: "hide", target },

@@ -4,7 +4,7 @@ import {
 } from "../shared/layout-authoring";
 import {
   APPLIES_TO, indexEntryFor, MAX_LAYOUTS_PER_SITE, MIGRATION_KEY, MIGRATION_VERSION, newLayoutId, planMigration,
-  planPageMigration, readLayoutRecord, readMigrationMarker, readSiteIndex, removeIndexEntry, shouldInjectAuthoring,
+  planPageMigration, readLayoutRecord, readMigrationMarker, isDeletedPage, readSiteIndex, removeIndexEntry, shouldInjectAuthoring,
   siteIndexKey, upsertIndexEntry, type AppliesTo, type LayoutEntry, type LayoutRecord,
 } from "../shared/layout-store";
 import { isLayoutId, layoutSiteUrl, PAGE_VIEW_SUFFIX, readPageView } from "../shared/saved-layouts";
@@ -81,7 +81,7 @@ export function installLayoutAuthoring(): void {
         values = await storage().get(keys);
       }
       const pending = readMigrationMarker(values[MIGRATION_KEY])?.skipped.includes(key) && readLayout(values[key]);
-      if (!shouldInjectAuthoring(readSiteIndex(values[siteIndexKey(domain)]), key) && !pending) return;
+      if (!shouldInjectAuthoring(readSiteIndex(values[siteIndexKey(domain)]), key, isDeletedPage(values, key)) && !pending) return;
       if ((await chrome.tabs.get(tabId)).url !== url.href) return;
       if (pending) await migratePage(url.href, key);
       if (url.origin + "/*" !== REDDIT_HOST_PERMISSION && !legacyRedditLayoutKey(url.href)) {

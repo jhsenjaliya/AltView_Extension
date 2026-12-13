@@ -1,14 +1,21 @@
 import { setLayoutEditorActive } from "./layout-editor-state";
+import { aiEditsToLayoutEdits, readAiEdits } from "../shared/layout-ai-edits";
 import { isLayoutId, layoutSiteUrl, PAGE_VIEW_SUFFIX, readPageView, type PageView } from "../shared/saved-layouts";
 import {
-  APPLIES_TO, chooseLayout, listLayoutEntries, pageContext, readSiteIndex, siteIndexKey, type AppliesTo, type LayoutEntry,
+  APPLIES_TO, chooseLayout, isDeletedPage, listLayoutEntries, pageContext, readSiteIndex, siteIndexKey, type AppliesTo, type LayoutEntry,
 } from "../shared/layout-store";
 import {
+  MAX_FILTER_WORDS,
+  MAX_FILTER_WORD_LENGTH,
   MAX_GEOMETRY_DELTA,
   MAX_LAYOUT_EDITS,
+  MAX_REPLACED_TEXT,
   readEnhancement,
   readGeometryDelta,
+  readKeywords,
   readLayout,
+  readReplacementText,
+  type GridColumns,
   authoringUrl,
   type EditorStatus,
   type Enhancement,
@@ -27,7 +34,9 @@ import { getUserPreferences, STORAGE_KEYS } from "../shared/storage";
 import type { Rect } from "../shared/types";
 import { TransactionLedger } from "./adapters/transaction-ledger";
 import {
-  adjustableBlock, anchorFor, applyEdit, canAdjustGeometry, EDITOR_HOST, elementDescription, isPageElement, movablePeers, pageParent, pageStructure, pageTarget,
+  adjustableBlock, anchorFor, applyEdit, canAdjustGeometry, canGrid, canPin, canRelocate, describeBlock, EDITOR_HOST,
+  elementDescription, insertionIndex, isPageElement, isPlainText, listItems, movablePeers, pageParent, pageStructure,
+  pageChildren, pageTarget, plainTextOf, relocationTargets,
 } from "./layout-dom";
 import { inspectGeometry, previewGeometry, type ElementGeometry } from "./layout-geometry";
 
@@ -98,6 +107,18 @@ const MARKUP = `
   .applies input { width:auto; margin:0; }
   input { font:inherit; color:inherit; width:12em; background:light-dark(#fff,#39313b); border:1px solid #8d7c87;
     border-radius:6px; padding:5px; }
+  .drop { position:fixed; box-sizing:border-box; pointer-events:none; z-index:2147483646; border:2px dashed #3a9a79;
+    background:#3a9a7914; border-radius:6px; }
+  .drop[data-active] { border-style:solid; background:#3a9a7936; }
+  .tool-form { flex-basis:100%; display:flex; flex-wrap:wrap; align-items:center; gap:5px; padding:3px 4px 4px; }
+  .tool-form input[type=text] { width:16em; max-width:100%; }
+  .tool-form label { display:inline-flex; align-items:center; gap:4px; }
+  .tool-form input[type=radio] { width:auto; margin:0; }
+  .tool-form .hint { flex-basis:100%; margin:0; color:light-dark(#685d66,#d8c7d0); }
+  .hidden-items { list-style:none; margin:0; padding:0; display:grid; gap:4px; max-height:40vh; overflow:auto; }
+  .hidden-items li { display:flex; align-items:center; gap:8px; justify-content:space-between; }
+  .hidden-items .what { overflow-wrap:anywhere; }
+  .hidden-items .how { color:light-dark(#685d66,#d8c7d0); }
   [hidden] { display:none !important; }
 </style>
 <div class="outline" hidden></div><div class="hover" hidden></div><div class="destination" hidden></div><div class="ghost" hidden></div>
@@ -109,6 +130,17 @@ const MARKUP = `
   <button type="button" data-action="down">Move later</button>
   <button type="button" data-action="hide" title="Hide this element on the page">Hide</button>
   <button type="button" data-action="collapse" title="Replace with a Show button">Collapse</button>
+  <button type="button" data-action="relocate" class="relocate"
+    title="Drag into another column, or click and then click where it should go">Move to…</button>
+  <select data-control="pin" aria-label="Pin to side" title="Keep this beside the page while you scroll">
+    <option value="">Pin: off</option><option value="left">Pin to left side</option><option value="right">Pin to right side</option>
+  </select>
+  <select data-control="grid" aria-label="Show as grid" title="Show this list in columns">
+    <option value="">Grid: off</option><option value="2">Grid: 2 columns</option><option value="3">Grid: 3 columns</option>
+    <option value="auto">Grid: auto columns</option>
+  </select>
+  <button type="button" data-action="filter" title="Hide or dim list items that mention a word">Hide items…</button>
+  <button type="button" data-action="text" title="Change the words in this element">Edit text</button>
   <button type="button" data-action="text-smaller" aria-label="Smaller text" title="Smaller text">A−</button>
   <button type="button" data-action="text-larger" aria-label="Larger text" title="Larger text">A+</button>
   <select data-control="width" aria-label="Width" title="Width">
@@ -121,6 +153,20 @@ const MARKUP = `
   <button type="button" data-action="main" data-advanced hidden>Select main section</button>
   <button type="button" class="reset-block" data-action="reset-block" hidden aria-label="Reset selected block"
     title="Reset this block’s edits">Reset</button>
+  <form class="tool-form filter-form" hidden aria-label="Word filter">
+    <label>Hide items containing <input type="text" class="words" placeholder="for example: sponsored, ad" autocomplete="off"></label>
+    <label><input type="radio" name="filter-mode" value="hide" checked> Hide</label>
+    <label><input type="radio" name="filter-mode" value="dim"> Dim</label>
+    <button type="submit" class="primary">Apply</button>
+    <button type="button" data-action="filter-remove">Remove filter</button>
+    <p class="hint">Separate words with commas, up to ${MAX_FILTER_WORDS} words. Capital letters don’t matter. Only you see this.</p>
+  </form>
+  <form class="tool-form text-form" hidden aria-label="Replace text">
+    <label>New text <input type="text" class="new-text" maxlength="${MAX_REPLACED_TEXT}" autocomplete="off"></label>
+    <button type="submit" class="primary">Replace</button>
+    <button type="button" data-action="text-remove">Restore original</button>
+    <p class="hint">Only you see this change.</p>
+  </form>
 </div>
 ${RESIZE_HANDLES.map(({ edge }) => `<button type="button" class="resize-handle" data-edge="${edge}" hidden
   aria-label="${edge === "bottom-right" ? "Resize selected element" : "Resize from " + edge.replace("-", " ")}"
@@ -136,7 +182,7 @@ ${RESIZE_HANDLES.map(({ edge }) => `<button type="button" class="resize-handle" 
     </label>
     <span class="add">
       <button type="button" data-action="add" aria-haspopup="true" aria-expanded="false">Add ▾</button>
-      <div class="menu" role="group" aria-label="Add to the page" hidden>
+      <div class="menu add-menu" role="group" aria-label="Add to the page" hidden>
         <p class="menu-target"></p>
         <button type="button" data-action="add-headings">Heading index</button>
         <button type="button" data-action="add-emphasis">Emphasize headings</button>
@@ -145,6 +191,13 @@ ${RESIZE_HANDLES.map(({ edge }) => `<button type="button" class="resize-handle" 
           <label>Note text <input maxlength="320" required></label>
           <button type="submit" class="primary">Add note</button>
         </form>
+      </div>
+    </span>
+    <span class="add">
+      <button type="button" data-action="hidden-list" aria-haspopup="true" aria-expanded="false" hidden>Hidden on this page</button>
+      <div class="menu hidden-menu" role="group" aria-label="Hidden on this page" hidden>
+        <p>Things you hid, collapsed, filtered or reworded here.</p>
+        <ul class="hidden-items"></ul>
       </div>
     </span>
     <button type="button" data-action="ask" title="Describe a change and preview it with on-device AI">Ask AI</button>
@@ -167,6 +220,8 @@ ${RESIZE_HANDLES.map(({ edge }) => `<button type="button" class="resize-handle" 
   </form>
 </section>
 `;
+
+const RELOCATE_HELP = "Drag to a highlighted column, or click one. Press Escape to cancel.";
 
 /** The element a click selects: its enclosing block when that can be adjusted, else the element itself. */
 function selectable(node: HTMLElement): HTMLElement | null {
@@ -201,6 +256,18 @@ interface GeometryDrag {
   base: ElementGeometry;
   preview: TransactionLedger;
   delta: GeometryDelta | null;
+}
+
+interface Relocation {
+  source: HTMLElement;
+  /** The pointer of an ongoing drag; null once the user is choosing a destination by clicking. */
+  pointer: number | null;
+  startX: number;
+  startY: number;
+  moved: boolean;
+  targets: { element: HTMLElement; outline: HTMLElement }[];
+  target: HTMLElement | null;
+  index: number;
 }
 
 interface AppliedEdit {
@@ -245,7 +312,9 @@ class LayoutEditor {
   private readonly undoHistory: LayoutEdit[][] = [];
   private retained: AppliedEdit[] = [];
   private readonly changed = new Map<HTMLElement, HTMLElement>();
-  private proposal: AppliedEdit | null = null;
+  private proposal: AppliedEdit[] = [];
+  private reloc: Relocation | null = null;
+  private deletedHere = false;
   private drag: Drag | null = null;
   private geometryDrag: GeometryDrag | null = null;
   private suppressDragClick = false;
@@ -259,6 +328,17 @@ class LayoutEditor {
     this.host.id = EDITOR_HOST;
     this.root.innerHTML = MARKUP;
     document.documentElement.append(this.host);
+    // The top layer sits outside the page's own filters, so a page theme never recolors the toolbar.
+    this.host.setAttribute("popover", "manual");
+    Object.assign(this.host.style, {
+      position: "fixed", inset: "0 auto auto 0", width: "0", height: "0", margin: "0", padding: "0", border: "0",
+      overflow: "visible", background: "transparent",
+    });
+    try {
+      this.host.showPopover();
+    } catch {
+      // Browsers without popovers keep the toolbar in the page.
+    }
     const { signal } = this.ui;
     this.root.addEventListener("click", (event) => this.action(event), { signal });
     this.element<HTMLFormElement>(".save").addEventListener("submit", (event) => {
@@ -278,6 +358,21 @@ class LayoutEditor {
       this.endDrag(true);
     }, { signal });
     this.element(".handle").addEventListener("lostpointercapture", () => this.endDrag(false), { signal });
+    const relocate = this.element<HTMLButtonElement>('[data-action="relocate"]');
+    relocate.addEventListener("pointerdown", (event) => this.startRelocate(event), { signal });
+    relocate.addEventListener("pointermove", (event) => this.moveRelocate(event), { signal });
+    relocate.addEventListener("pointerup", (event) => this.finishRelocate(event), { signal });
+    relocate.addEventListener("lostpointercapture", (event) => {
+      if (this.reloc?.pointer === event.pointerId) this.endRelocate();
+    }, { signal });
+    this.element<HTMLFormElement>(".filter-form").addEventListener("submit", (event) => {
+      event.preventDefault();
+      this.submitFilter();
+    }, { signal });
+    this.element<HTMLFormElement>(".text-form").addEventListener("submit", (event) => {
+      event.preventDefault();
+      this.submitText();
+    }, { signal });
     for (const mode of ["position", ...RESIZE_HANDLES] as const) {
       const handle = mode === "position" ? this.element(".position-handle") :
         this.element(`.resize-handle[data-edge="${mode.edge}"]`);
@@ -306,7 +401,9 @@ class LayoutEditor {
       if (!this.active || event.key !== "Escape") return;
       if (this.geometryDrag) this.endGeometryDrag(false);
       else if (this.drag) this.endDrag(false);
-      else if (!this.element(".menu").hidden) this.closeMenu();
+      else if (this.reloc) this.endRelocate();
+      else if (this.root.querySelector(".menu:not([hidden])")) this.closeMenu();
+      else if (!this.element(".filter-form").hidden || !this.element(".text-form").hidden) this.closeTools();
       else if (!this.element(".save").hidden) this.element(".save").hidden = true;
       else if (this.selected) this.startPicking();
       else if (this.picking) this.picking = false;
@@ -315,6 +412,7 @@ class LayoutEditor {
       event.preventDefault();
     }, { capture: true, signal });
     window.addEventListener("scroll", (event) => {
+      if (this.reloc) this.drawReloc();
       if (this.drag) this.endDrag(false);
       // Reallocating a clipped rail can cause an inner scroll event during a
       // preview. Only document scrolling changes the drag's viewport origin.
@@ -322,6 +420,7 @@ class LayoutEditor {
       this.drawSelection();
     }, { capture: true, passive: true, signal });
     window.addEventListener("resize", () => {
+      this.endRelocate();
       if (this.drag) this.endDrag(false);
       if (this.geometryDrag) this.endGeometryDrag(false);
       this.drawSelection();
@@ -364,6 +463,7 @@ class LayoutEditor {
     this.active = false;
     this.entries = [];
     this.view = null;
+    this.deletedHere = false;
     this.applied = null;
     this.editing = null;
     this.similarIds = new Set();
@@ -380,7 +480,7 @@ class LayoutEditor {
   private onStorage = (changes: { [key: string]: chrome.storage.StorageChange }, area: string): void => {
     const domain = normalizeSiteDomain(location.hostname);
     const relevant = area === "local" && Object.keys(changes).some((key) => isLayoutId(key) ||
-      (domain && key === siteIndexKey(domain)) || (this.key && key === this.key + PAGE_VIEW_SUFFIX));
+      (domain && key === siteIndexKey(domain)) || (this.key && (key === this.key + PAGE_VIEW_SUFFIX || key === this.key)));
     if (relevant || (area === "sync" && changes[STORAGE_KEYS.USER_PREFERENCES])) void this.loadScope();
   };
 
@@ -411,7 +511,7 @@ class LayoutEditor {
     const domain = normalizeSiteDomain(location.hostname);
     if (!domain) return;
     const [prefs, local] = await Promise.all([
-      getUserPreferences(), chrome.storage.local.get([siteIndexKey(domain), key + PAGE_VIEW_SUFFIX]),
+      getUserPreferences(), chrome.storage.local.get([siteIndexKey(domain), key + PAGE_VIEW_SUFFIX, key]),
     ]);
     if (generation !== this.scopeLoad || location.href !== href) return;
     // The per-site "AltView" switch also governs saved layouts; with it off the page stays original.
@@ -431,6 +531,7 @@ class LayoutEditor {
     if (generation !== this.scopeLoad || location.href !== href) return;
     this.entries = listLayoutEntries(records);
     this.view = readPageView(local[key + PAGE_VIEW_SUFFIX]);
+    this.deletedHere = isDeletedPage(local, key);
     if (!this.active) this.replaySaved(generation, 0);
     this.render();
   }
@@ -453,7 +554,7 @@ class LayoutEditor {
       saved: this.applied?.layout.name ?? null,
       original: this.original,
       similar: [...this.similarIds],
-      preview: this.proposal !== null,
+      preview: this.proposal.length > 0,
       session: this.session,
     };
   }
@@ -511,12 +612,13 @@ class LayoutEditor {
         reply({ ok: false, reason: "The edit or selection changed. Try the request again." });
       } else {
         const enhancement = readEnhancement(data.enhancement);
-        const ok = enhancement !== null && this.previewEnhancement(enhancement, data.scope === "page");
+        const ok = Array.isArray(data.edits) ? this.previewAiEdits(data.edits, data.scope === "page") :
+          enhancement !== null && this.previewEnhancement(enhancement, data.scope === "page");
         reply({ ok, reason: ok ? undefined : this.message, state: this.status() });
       }
     }
     if (data.command === "keep" || data.command === "revert") {
-      if (data.session !== this.session || data.revision !== this.revision || !this.proposal) {
+      if (data.session !== this.session || data.revision !== this.revision || !this.proposal.length) {
         reply({ ok: false, reason: "This preview is no longer active." });
         return false;
       }
@@ -577,6 +679,8 @@ class LayoutEditor {
     this.revision++;
     this.element(".save").hidden = true;
     this.closeMenu();
+    this.endRelocate();
+    this.closeTools();
   }
 
   private cancel(): void {
@@ -617,7 +721,7 @@ class LayoutEditor {
         pageStructure(entry.layout.edits) === entry.layout.structure;
       if (match) this.similarIds.add(entry.id);
       return match;
-    });
+    }, this.deletedHere);
     this.similarIds = new Set();
     if (!ctx) return 0;
     const { ordered, choice } = chooseLayout(this.entries, this.view, ctx);
@@ -707,8 +811,8 @@ class LayoutEditor {
   }
 
   private clearProposal(): void {
-    this.proposal?.ledger.restore();
-    this.proposal = null;
+    for (const { ledger } of this.proposal.reverse()) ledger.restore();
+    this.proposal = [];
   }
 
   private previewEnhancement(enhancement: Enhancement, wholePage: boolean): boolean {
@@ -726,18 +830,61 @@ class LayoutEditor {
       return false;
     }
     const edit: LayoutEdit = { kind: "enhance", target, enhancement };
-    this.proposal = this.tryEdit(edit);
-    const ok = this.proposal !== null;
+    const applied = this.tryEdit(edit);
+    this.proposal = applied ? [applied] : [];
+    const ok = applied !== null;
     this.message = ok ? "Enhancement preview. Keep it or revert it in the Configuration Center."
       : "That enhancement does not fit this selection.";
     this.render();
     return ok;
   }
 
+  /** The page's suggestions, all together or not at all: each is checked against this page before any is shown. */
+  private previewAiEdits(suggested: unknown[], wholePage: boolean): boolean {
+    this.clearProposal();
+    this.revision++;
+    const parsed = readAiEdits({ edits: suggested });
+    const selected = wholePage ? null : this.selected;
+    const target = selected && anchorFor(selected);
+    const list = selected && this.listContainer(selected);
+    const edits = "edits" in parsed ? aiEditsToLayoutEdits(parsed.edits, target, list && anchorFor(list)) : parsed;
+    if ("reason" in edits) {
+      this.message = edits.reason;
+      this.render();
+      return false;
+    }
+    if (this.draft.length + edits.edits.length > MAX_LAYOUT_EDITS) {
+      this.message = "This layout already has the maximum number of edits.";
+    } else if (edits.edits.some((edit) => edit.kind === "page") && this.pageEdit()) {
+      this.message = "Reader mode or a theme is already set. Change it from the toolbar.";
+    } else {
+      const applied: AppliedEdit[] = [];
+      for (const edit of edits.edits) {
+        const result = this.tryEdit(edit);
+        if (!result) break;
+        applied.push(result);
+      }
+      if (applied.length === edits.edits.length) {
+        this.proposal = applied;
+        this.message = "Previewing " + applied.length + (applied.length === 1 ? " change" : " changes") +
+          ". Keep them or revert them in the Configuration Center.";
+        this.render();
+        return true;
+      }
+      // One change does not fit: show none of them rather than part of the suggestion.
+      for (const { ledger } of applied.reverse()) ledger.restore();
+      this.message = "Part of that suggestion does not fit this " + (wholePage ? "page" : "selection") + ", so none of it was applied.";
+    }
+    this.render();
+    return false;
+  }
+
   private keepEnhancement(): void {
-    if (!this.proposal) return;
-    this.recordEdit(this.proposal);
-    this.proposal = null;
+    if (!this.proposal.length) return;
+    this.rememberDraft();
+    this.draft = [...this.draft, ...this.proposal.map(({ edit }) => edit)];
+    for (const applied of this.proposal) this.retain(applied);
+    this.proposal = [];
     this.message = "Kept in the draft.";
   }
 
@@ -752,6 +899,16 @@ class LayoutEditor {
       this.suppressDragClick = false;
       event.preventDefault();
       event.stopImmediatePropagation();
+      return;
+    }
+    if (this.reloc && this.reloc.pointer === null && this.active) {
+      // Choosing a destination: the click picks the column under the pointer.
+      if (event.composedPath().includes(this.host)) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      this.pointRelocate(event.clientX, event.clientY);
+      this.commitRelocate();
+      this.render();
       return;
     }
     if (!this.active || this.comparing || this.saving || (!this.picking && !this.selected)) return;
@@ -774,6 +931,7 @@ class LayoutEditor {
 
   private select(node: HTMLElement): void {
     this.clearProposal();
+    this.closeTools();
     this.pickedElement = node;
     this.selected = selectable(node);
     this.picking = !this.selected;
@@ -784,6 +942,7 @@ class LayoutEditor {
 
   private startPicking(): void {
     this.clearProposal();
+    this.closeTools();
     this.selected = this.pickedElement = this.hover = this.hoverSource = null;
     this.picking = true;
     this.revision++;
@@ -796,6 +955,10 @@ class LayoutEditor {
   }
 
   private hoverAt(event: PointerEvent): void {
+    if (this.reloc && this.reloc.pointer === null) {
+      this.pointRelocate(event.clientX, event.clientY);
+      return;
+    }
     if (!this.active || !this.picking || this.comparing || this.drag || this.geometryDrag) return;
     const node = this.pointTarget(event);
     if (node === this.hoverSource) return;
@@ -894,25 +1057,26 @@ class LayoutEditor {
       button("main").disabled = this.saving;
       button("undo").disabled = (!this.draft.length && !this.undoHistory.length) || this.saving;
       const page = this.pageEdit();
-      button("reader").disabled = busy || !!this.proposal;
+      button("reader").disabled = busy || this.proposal.length > 0;
       button("reader").setAttribute("aria-pressed", String(!!page?.reader));
       const theme = this.element<HTMLSelectElement>('[data-control="theme"]');
-      theme.disabled = busy || !!this.proposal;
+      theme.disabled = busy || this.proposal.length > 0;
       theme.value = page?.theme ?? "";
       const saveOpen = !this.element(".save").hidden && this.canSave();
       if (!this.canSave()) this.element(".save").hidden = true;
       button("save").hidden = saveOpen;
-      button("save").disabled = !this.canSave() || this.comparing || !!this.proposal || this.saving;
+      button("save").disabled = !this.canSave() || this.comparing || this.proposal.length > 0 || this.saving;
       this.element(".save button[type=submit]").toggleAttribute("disabled", this.saving);
       button("exit").disabled = this.saving;
-      button("add").disabled = busy || !!this.proposal;
+      button("add").disabled = busy || this.proposal.length > 0;
       if (button("add").disabled) this.closeMenu();
+      this.renderMoreControls(busy);
       button("ask").disabled = this.saving;
       button("original").setAttribute("aria-pressed", String(this.comparing));
       button("original").textContent = this.comparing ? "Show draft" : "Show original";
       const selected = elementDescription(this.selected);
       this.element(".menu-target").textContent = selected ? "Adds to the selected " + selected + "." : "Adds to the whole page.";
-      this.element(".meta").textContent = this.message || (this.comparing ? "Showing the original page." :
+      this.element(".meta").textContent = this.reloc ? RELOCATE_HELP : this.message || (this.comparing ? "Showing the original page." :
         this.picking && !selected ? "Click an element on the page to edit it. Press Escape to stop." :
           selected ? selected + " selected. Use the buttons beside it, or drag its handles." :
             "Pick an element, or use the toolbar for page-wide changes.");
@@ -921,17 +1085,26 @@ class LayoutEditor {
   }
 
   private closeMenu(): void {
-    this.element(".menu").hidden = true;
+    for (const menu of this.root.querySelectorAll<HTMLElement>(".menu")) menu.hidden = true;
     this.element(".note-form").hidden = true;
     this.element('[data-action="add"]').setAttribute("aria-expanded", "false");
+    this.element('[data-action="hidden-list"]').setAttribute("aria-expanded", "false");
+  }
+
+  private closeTools(): void {
+    this.element(".filter-form").hidden = true;
+    this.element(".text-form").hidden = true;
   }
 
   private action(event: Event): void {
     if (this.saving) return;
-    const action = (event.target as HTMLElement).closest<HTMLButtonElement>("button")?.dataset.action;
+    const button = (event.target as HTMLElement).closest<HTMLButtonElement>("button");
+    const action = button?.dataset.action;
     if (!action) return;
     this.message = "";
-    if (action !== "add" && action !== "add-note") this.closeMenu();
+    if (action !== "relocate") this.endRelocate();
+    if (action !== "add" && action !== "add-note" && action !== "hidden-list" && action !== "show-again") this.closeMenu();
+    if (action !== "filter" && action !== "text" && action !== "filter-remove" && action !== "text-remove") this.closeTools();
     switch (action) {
       case "ask":
         this.askRequest++;
@@ -939,11 +1112,30 @@ class LayoutEditor {
         void chrome.runtime.sendMessage({ type: "ALTVIEW_AUTHORING_OPEN_PANEL" }).catch(() => {});
         break;
       case "add": {
-        const menu = this.element(".menu");
-        menu.hidden = !menu.hidden;
-        this.element('[data-action="add"]').setAttribute("aria-expanded", String(!menu.hidden));
+        const menu = this.element(".add-menu");
+        const opening = menu.hidden;
+        this.closeMenu();
+        menu.hidden = !opening;
+        this.element('[data-action="add"]').setAttribute("aria-expanded", String(opening));
         break;
       }
+      case "hidden-list": {
+        const menu = this.element(".hidden-menu");
+        const opening = menu.hidden;
+        this.closeMenu();
+        menu.hidden = !opening;
+        this.element('[data-action="hidden-list"]').setAttribute("aria-expanded", String(opening));
+        break;
+      }
+      case "show-again": this.showAgain(Number(button?.dataset.edit)); break;
+      case "relocate":
+        // Pointer presses start the drag; a keyboard press goes straight to choosing a destination.
+        if (!this.reloc && event instanceof MouseEvent && event.detail === 0 && this.selected) this.beginRelocate(this.selected);
+        break;
+      case "filter": this.toggleFilterForm(); break;
+      case "filter-remove": this.removeFilter(); break;
+      case "text": this.toggleTextForm(); break;
+      case "text-remove": this.removeText(); break;
       case "add-headings": this.addEnhancement({ kind: "headings" }); break;
       case "add-emphasis": this.addEnhancement({ kind: "emphasis" }); break;
       case "add-note": {
@@ -1001,6 +1193,19 @@ class LayoutEditor {
       this.setStyle({ width: value === "narrow" || value === "wide" ? value : null });
     } else if (select.dataset.control === "spacing") {
       this.setStyle({ spacing: value === "compact" || value === "roomy" ? value : null });
+    } else if (select.dataset.control === "pin" && this.selected) {
+      const side = value === "left" || value === "right" ? value : null;
+      if (this.setSingleEdit("pin", this.selected, side && ((target) => ({ kind: "pin", target, side })),
+        "This can’t be pinned here. Try a card or column that sits beside the main content.")) {
+        this.message = side ? "Pinned to the " + side + ". It collapses back into the page on narrow screens." : "Unpinned.";
+      }
+    } else if (select.dataset.control === "grid") {
+      const list = this.listContainer(this.selected);
+      const columns: GridColumns | null = value === "2" ? 2 : value === "3" ? 3 : value === "auto" ? "auto" : null;
+      if (list && this.setSingleEdit("grid", list, columns && ((target) => ({ kind: "grid", target, columns })),
+        "This list can’t be shown as a grid here.")) {
+        this.message = columns ? "Showing the list as a grid." : "Grid off.";
+      }
     }
     this.render();
   }
@@ -1361,8 +1566,353 @@ class LayoutEditor {
     this.message = change + " Click another element to continue.";
   }
 
+  /** The list or feed a grid or filter applies to: the list the selection belongs to, else the selection itself. */
+  private listContainer(node: HTMLElement | null): HTMLElement | null {
+    if (!node) return null;
+    const parent = node.parentElement;
+    if (parent && canGrid(parent) && listItems(parent).includes(node)) return parent;
+    return canGrid(node) ? node : null;
+  }
+
+  private textTarget(): HTMLElement | null {
+    for (const node of [this.pickedElement, this.selected]) {
+      if (node && isPlainText(node) && (node === this.selected || !!this.selected?.contains(node))) return node;
+    }
+    return null;
+  }
+
+  /** The edit of one kind currently applied to a node, if any. Anchors change when an edit changes the node, so nodes are the key. */
+  private appliedFor(kind: LayoutEdit["kind"], node: HTMLElement | null): AppliedEdit | undefined {
+    return node ? this.retained.find((entry) => entry.node === node && entry.edit.kind === kind) : undefined;
+  }
+
+  /** Sets, replaces or removes the one edit of a kind that an element can have. */
+  private setSingleEdit(
+    kind: "pin" | "grid" | "filter" | "text", node: HTMLElement, make: ((target: LayoutAnchor) => LayoutEdit) | null, failure: string,
+  ): boolean {
+    const existing = this.appliedFor(kind, node);
+    const previous = existing && "target" in existing.edit ? existing.edit.target : null;
+    const target = previous ?? anchorFor(node);
+    if (!target) {
+      this.message = "AltView could not identify this element for future visits.";
+      return false;
+    }
+    const next = this.draft.slice();
+    const index = existing ? next.indexOf(existing.edit) : -1;
+    const edit = make ? make(target) : null;
+    if (index >= 0) {
+      if (edit) next[index] = edit;
+      else next.splice(index, 1);
+    } else if (edit) next.push(edit);
+    else return true;
+    return this.commitDraft(next, failure);
+  }
+
+  private renderMoreControls(busy: boolean): void {
+    const selected = this.selected;
+    const control = (name: string) => this.element<HTMLSelectElement>(`[data-control="${name}"]`);
+    const action = (name: string) => this.element<HTMLButtonElement>(`[data-action="${name}"]`);
+    const list = this.listContainer(selected);
+    action("relocate").hidden = !selected || !canRelocate(selected);
+    action("relocate").disabled = busy;
+    control("pin").hidden = !selected || !canPin(selected);
+    control("pin").disabled = busy;
+    const pinned = this.appliedFor("pin", selected)?.edit;
+    control("pin").value = pinned?.kind === "pin" ? pinned.side : "";
+    control("grid").hidden = !list;
+    control("grid").disabled = busy;
+    const grid = this.appliedFor("grid", list)?.edit;
+    control("grid").value = grid?.kind === "grid" ? String(grid.columns) : "";
+    action("filter").hidden = !list;
+    action("filter").disabled = busy;
+    action("text").hidden = !this.textTarget();
+    action("text").disabled = busy;
+    const rows = this.hiddenEntries();
+    const toggle = action("hidden-list");
+    toggle.hidden = !rows.length || this.comparing;
+    toggle.textContent = "Hidden on this page (" + rows.length + ")";
+    const signature = JSON.stringify(rows.map(({ name, how }) => [name, how]));
+    const items = this.element(".hidden-items");
+    if (items.dataset.signature !== signature) {
+      items.dataset.signature = signature;
+      items.replaceChildren(...rows.map(({ name, how }, index) => {
+        const row = document.createElement("li");
+        const what = document.createElement("span");
+        what.className = "what";
+        what.textContent = name;
+        const kind = document.createElement("span");
+        kind.className = "how";
+        kind.textContent = how;
+        const again = document.createElement("button");
+        again.type = "button";
+        again.dataset.action = "show-again";
+        again.dataset.edit = String(rows[index].index);
+        again.textContent = "Show again";
+        again.setAttribute("aria-label", "Show again: " + name);
+        row.append(what, kind, again);
+        return row;
+      }));
+    }
+    if (!rows.length || this.comparing) this.element(".hidden-menu").hidden = true;
+  }
+
+  /** Everything the user hid, collapsed, filtered or reworded, by a name they can recognise. */
+  private hiddenEntries(): { index: number; name: string; how: string }[] {
+    const rows: { index: number; name: string; how: string }[] = [];
+    this.draft.forEach((edit, index) => {
+      if (edit.kind !== "hide" && edit.kind !== "collapse" && edit.kind !== "filter" && edit.kind !== "text") return;
+      const node = this.retained.find((entry) => entry.edit === edit)?.node;
+      const name = node ? describeBlock(node) : "An item that isn’t on this page";
+      const how = edit.kind === "hide" ? "hidden" : edit.kind === "collapse" ? "collapsed" :
+        edit.kind === "filter" ? (edit.mode === "hide" ? "hiding items with " : "dimming items with ") + edit.keywords.join(", ") : "text replaced";
+      rows.push({ index, name, how });
+    });
+    return rows;
+  }
+
+  private showAgain(index: number): void {
+    if (!Number.isInteger(index) || index < 0 || index >= this.draft.length || this.comparing || this.saving) return;
+    if (this.commitDraft(this.draft.filter((_, position) => position !== index), "That can’t be shown again right now.")) {
+      this.message = "Shown again. Use Undo to hide it once more.";
+    }
+  }
+
+  private toggleFilterForm(): void {
+    const list = this.listContainer(this.selected);
+    const form = this.element<HTMLFormElement>(".filter-form");
+    const opening = form.hidden;
+    this.closeTools();
+    if (!opening || !list) return;
+    const existing = this.appliedFor("filter", list)?.edit;
+    const words = form.querySelector<HTMLInputElement>(".words")!;
+    words.value = existing?.kind === "filter" ? existing.keywords.join(", ") : "";
+    for (const radio of form.querySelectorAll<HTMLInputElement>('input[name="filter-mode"]')) {
+      radio.checked = radio.value === (existing?.kind === "filter" ? existing.mode : "hide");
+    }
+    this.element('[data-action="filter-remove"]').hidden = !existing;
+    form.hidden = false;
+    words.focus();
+  }
+
+  private submitFilter(): void {
+    const list = this.listContainer(this.selected);
+    if (!list || this.saving || this.comparing) return;
+    const form = this.element<HTMLFormElement>(".filter-form");
+    const entered = form.querySelector<HTMLInputElement>(".words")!.value.split(/[,\n]/).map((word) => word.trim()).filter(Boolean);
+    const keywords = readKeywords(entered);
+    if (!keywords) {
+      this.message = "Type 1 to " + MAX_FILTER_WORDS + " words separated by commas, each up to " + MAX_FILTER_WORD_LENGTH + " characters.";
+      this.render();
+      return;
+    }
+    const mode = form.querySelector<HTMLInputElement>('input[name="filter-mode"]:checked')?.value === "dim" ? "dim" : "hide";
+    this.message = "";
+    if (this.setSingleEdit("filter", list, (target) => ({ kind: "filter", target, keywords, mode }), "That filter does not fit this list.")) {
+      this.message = "Items that mention those words are " + (mode === "hide" ? "hidden" : "dimmed") + ", including ones that load later.";
+      this.closeTools();
+    }
+    this.render();
+  }
+
+  private removeFilter(): void {
+    const list = this.listContainer(this.selected);
+    if (list && this.setSingleEdit("filter", list, null, "That filter could not be removed.")) this.message = "Filter removed.";
+    this.closeTools();
+    this.render();
+  }
+
+  private toggleTextForm(): void {
+    const node = this.textTarget();
+    const form = this.element<HTMLFormElement>(".text-form");
+    const opening = form.hidden;
+    this.closeTools();
+    if (!opening || !node) return;
+    form.querySelector<HTMLInputElement>(".new-text")!.value = plainTextOf(node).slice(0, MAX_REPLACED_TEXT);
+    this.element('[data-action="text-remove"]').hidden = !this.appliedFor("text", node);
+    form.hidden = false;
+    form.querySelector<HTMLInputElement>(".new-text")!.select();
+  }
+
+  private submitText(): void {
+    const node = this.textTarget();
+    if (!node || this.saving || this.comparing) return;
+    const text = readReplacementText(this.element<HTMLInputElement>(".new-text").value);
+    this.message = "";
+    if (!text) {
+      this.message = "Type the new words on one line, up to " + MAX_REPLACED_TEXT + " characters.";
+    } else if (text === plainTextOf(node)) {
+      this.message = "That is already the text.";
+    } else if (this.setSingleEdit("text", node, (target) => ({ kind: "text", target, text }), "This text can’t be replaced here.")) {
+      this.message = "Text replaced. Only you see this change.";
+      this.closeTools();
+    }
+    this.render();
+  }
+
+  private removeText(): void {
+    const node = this.textTarget();
+    if (node && this.setSingleEdit("text", node, null, "The original text could not be restored.")) this.message = "Original text restored.";
+    this.closeTools();
+    this.render();
+  }
+
+  private beginRelocate(source: HTMLElement): boolean {
+    const targets = relocationTargets(source);
+    if (!targets.length || !anchorFor(source)) {
+      this.message = "There is no other column on this page to move this into.";
+      this.render();
+      return false;
+    }
+    this.closeMenu();
+    this.closeTools();
+    this.clearProposal();
+    this.reloc = {
+      source, pointer: null, startX: 0, startY: 0, moved: false, target: null, index: 0,
+      targets: targets.map((element) => {
+        const outline = document.createElement("div");
+        outline.className = "drop";
+        outline.setAttribute("aria-hidden", "true");
+        this.root.prepend(outline);
+        return { element, outline };
+      }),
+    };
+    this.drawReloc();
+    this.render();
+    return true;
+  }
+
+  private startRelocate(event: PointerEvent): void {
+    const source = this.selected;
+    if (!this.active || this.saving || this.comparing || !source || this.reloc || this.drag || this.geometryDrag || event.button !== 0) return;
+    if (!this.beginRelocate(source)) return;
+    const reloc = this.reloc as Relocation | null;
+    if (!reloc) return;
+    reloc.pointer = event.pointerId;
+    reloc.startX = event.clientX;
+    reloc.startY = event.clientY;
+    (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+    this.suppressDragClick = false;
+  }
+
+  private moveRelocate(event: PointerEvent): void {
+    const reloc = this.reloc;
+    if (!reloc || reloc.pointer !== event.pointerId) return;
+    if (!reloc.moved && Math.hypot(event.clientX - reloc.startX, event.clientY - reloc.startY) < 6) return;
+    reloc.moved = true;
+    const ghost = this.element(".ghost");
+    const rect = reloc.source.getBoundingClientRect();
+    ghost.hidden = false;
+    ghost.textContent = elementDescription(reloc.source);
+    Object.assign(ghost.style, {
+      left: event.clientX - 24 + "px", top: event.clientY - 14 + "px",
+      width: Math.min(rect.width, 160) + "px", height: Math.min(rect.height, 56) + "px",
+    });
+    this.pointRelocate(event.clientX, event.clientY);
+  }
+
+  private finishRelocate(event: PointerEvent): void {
+    const reloc = this.reloc;
+    if (!reloc || reloc.pointer !== event.pointerId) return;
+    reloc.pointer = null;
+    const button = event.currentTarget as HTMLElement;
+    if (button.hasPointerCapture(event.pointerId)) button.releasePointerCapture(event.pointerId);
+    this.element(".ghost").hidden = true;
+    if (reloc.moved) {
+      this.pointRelocate(event.clientX, event.clientY);
+      this.commitRelocate();
+    }
+    // Without a drag the highlighted columns stay, and the next click picks one.
+    this.render();
+  }
+
+  /** The smallest highlighted container under the pointer, and the child position it would get. */
+  private pointRelocate(x: number, y: number): void {
+    const reloc = this.reloc;
+    if (!reloc) return;
+    let best: HTMLElement | null = null;
+    let area = Infinity;
+    for (const { element } of reloc.targets) {
+      const rect = element.getBoundingClientRect();
+      if (x < rect.left || x > rect.right || y < rect.top || y > rect.bottom || rect.width * rect.height >= area) continue;
+      best = element;
+      area = rect.width * rect.height;
+    }
+    reloc.target = best;
+    reloc.index = best ? insertionIndex(best, x, y) : 0;
+    this.drawReloc();
+  }
+
+  private drawReloc(): void {
+    const reloc = this.reloc;
+    const line = this.element(".destination");
+    if (!reloc) {
+      line.hidden = true;
+      return;
+    }
+    for (const { element, outline } of reloc.targets) {
+      this.outline(outline, element.isConnected ? element.getBoundingClientRect() : undefined);
+      outline.toggleAttribute("data-active", element === reloc.target);
+    }
+    const target = reloc.target;
+    line.hidden = !target;
+    if (!target) return;
+    const children = pageChildren(target);
+    const box = target.getBoundingClientRect();
+    const next = children[reloc.index]?.getBoundingClientRect();
+    const last = children.at(-1)?.getBoundingClientRect();
+    const y = next ? next.top : last ? last.bottom : box.top + 4;
+    Object.assign(line.style, { left: box.left + "px", top: Math.min(Math.max(y, box.top), box.bottom) - 2 + "px", width: box.width + "px", height: "4px" });
+  }
+
+  private commitRelocate(): void {
+    const reloc = this.reloc;
+    if (!reloc) return;
+    const { source, target, index } = reloc;
+    this.endRelocate();
+    if (!target) {
+      this.message = "Drop it on a highlighted column.";
+      return;
+    }
+    this.recordRelocate(source, target, index);
+  }
+
+  private endRelocate(): void {
+    const reloc = this.reloc;
+    if (!reloc) return;
+    this.reloc = null;
+    for (const { outline } of reloc.targets) outline.remove();
+    this.element(".destination").hidden = true;
+    this.element(".ghost").hidden = true;
+    const button = this.element(".relocate");
+    for (const pointer of [reloc.pointer]) if (pointer !== null && button.hasPointerCapture(pointer)) button.releasePointerCapture(pointer);
+    this.drawSelection();
+  }
+
+  private recordRelocate(source: HTMLElement, container: HTMLElement, index: number): void {
+    if (this.draft.length >= MAX_LAYOUT_EDITS) {
+      this.message = "This layout already has the maximum number of edits.";
+      return;
+    }
+    // Both anchors are taken before the move: a replay finds them on the page as the site made it.
+    const sourceAnchor = anchorFor(source);
+    const containerAnchor = anchorFor(container);
+    if (!sourceAnchor || !containerAnchor) {
+      this.message = "That column can’t be recognized on a later visit. Try another one.";
+      return;
+    }
+    const applied = this.tryEdit({ kind: "relocate", source: sourceAnchor, container: containerAnchor, index });
+    if (!applied) {
+      this.message = "It does not fit there without breaking the page. Try another column.";
+      return;
+    }
+    this.recordEdit(applied);
+    this.revision++;
+    this.picking = true;
+    this.message = elementDescription(source) + " moved. Click another element to continue.";
+  }
+
   private async save(): Promise<void> {
-    if (this.saving || !this.active || this.comparing || !this.canSave() || this.proposal) return;
+    if (this.saving || !this.active || this.comparing || !this.canSave() || this.proposal.length) return;
     const layout = readLayout({ version: 1, name: this.element<HTMLInputElement>(".save .name").value, edits: this.draft });
     if (!layout) return;
     this.clearApplied();

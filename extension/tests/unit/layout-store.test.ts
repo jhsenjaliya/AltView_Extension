@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { SavedLayout } from "../../src/shared/layout-authoring";
 import {
-  chooseLayout, effectivePageView, layoutApplies, listLayoutEntries, MIGRATION_KEY, pageContext, planMigration,
+  chooseLayout, effectivePageView, indexEntryFor, isDeletedPage, layoutApplies, listLayoutEntries, MIGRATION_KEY, pageContext, planMigration,
   planPageMigration, readLayoutRecord, readSiteIndex, shouldInjectAuthoring, siteIndexKey, type LayoutEntry, type LayoutRecord,
 } from "../../src/shared/layout-store";
 
@@ -228,5 +228,55 @@ describe("migration from older storage", () => {
     const plan = planMigration(junk)!;
     expect(listLayoutEntries(apply(junk, plan.writes))).toEqual([]);
     expect(plan.invalid.sort()).toEqual([pageA, pageB, legacy("x1")].sort());
+  });
+});
+
+describe("a layout deleted on one page stays deleted there", () => {
+  const legacyKey = "altview_reddit_layout:webdev";
+  const webdev = (patch: Partial<LayoutRecord> = {}) => entry("webdev-feed", {
+    appliesTo: "similar", pageKey: undefined, legacyKey, url: "https://www.reddit.com/r/webdev/", domain: "reddit.com", ...patch,
+  });
+  // An older build deleted the feed layout on this exact address by writing null under the page's key.
+  const stored = { [pageB]: null, [pageB + ":site"]: null };
+  const page = (deleted: boolean, structureMatches = false) => pageContext(
+    "https://www.reddit.com/r/webdev/new/", pageB, legacyKey, () => structureMatches, deleted,
+  )!;
+
+  it("reads an older tombstone, and tells it from a page that never had one", () => {
+    expect(isDeletedPage(stored, pageB)).toBe(true);
+    expect(isDeletedPage({}, pageB)).toBe(false);
+    expect(isDeletedPage({ [pageB]: { version: 1 } }, pageB)).toBe(false);
+    expect(isDeletedPage(stored, pageA)).toBe(false);
+  });
+
+  it("does not show the migrated feed layout on the deleted page, even when the structure matches", () => {
+    const entries = [webdev()];
+    expect(chooseLayout(entries, null, page(false)).choice).toBe("layout");
+    for (const similar of [false, true]) {
+      expect(layoutApplies(entries[0], page(true, similar))).toBe(false);
+      expect(chooseLayout(entries, null, page(true, similar))).toMatchObject({ choice: "none", ordered: [] });
+    }
+  });
+
+  it("still shows it on the other pages of the feed, and shows layouts saved for the deleted page itself", () => {
+    const elsewhere = pageContext("https://www.reddit.com/r/webdev/top/", pageC, legacyKey, () => false, false)!;
+    expect(layoutApplies(webdev(), elsewhere)).toBe(true);
+    const own = entry("own", { pageKey: pageB, url: "https://www.reddit.com/r/webdev/new/", domain: "reddit.com" });
+    expect(layoutApplies(own, page(true))).toBe(true);
+    expect(layoutApplies(webdev({ pageKey: pageB }), page(true))).toBe(true);
+    // Whole-site layouts are unaffected.
+    expect(layoutApplies(entry("site", { appliesTo: "site", domain: "reddit.com" }), page(true))).toBe(true);
+  });
+
+  it("keeps the built-in view and the editor script away for a page whose only layout was deleted there", () => {
+    const index = readSiteIndex([indexEntryFor(webdev({ pageKey: undefined }) as LayoutEntry)]);
+    expect(index).toEqual([{ id: "altview_layout:webdev-feed", appliesTo: "similar", enabled: true, legacy: true }]);
+    expect(effectivePageView(null, index, pageB)).toEqual({ choice: "custom", paused: false });
+    expect(effectivePageView(null, index, pageB, true)).toBeNull();
+    expect(shouldInjectAuthoring(index, pageB)).toBe(true);
+    expect(shouldInjectAuthoring(index, pageB, true)).toBe(false);
+    // Other layouts of the site still count on that page.
+    const withSite = [...index, { id: "altview_layout:s", appliesTo: "site" as const, enabled: true }];
+    expect(shouldInjectAuthoring(withSite, pageB, true)).toBe(true);
   });
 });

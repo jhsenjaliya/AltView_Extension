@@ -4,6 +4,11 @@ export const REDDIT_HOST_PERMISSION = "https://www.reddit.com/*";
 export const REDDIT_SCRIPT_ID = "altview-reddit-editor";
 export const MAX_LAYOUT_EDITS = 60;
 export const MAX_GEOMETRY_DELTA = 480;
+export const MAX_FILTER_WORDS = 20;
+export const MAX_FILTER_WORD_LENGTH = 40;
+export const MAX_REPLACED_TEXT = 320;
+export const MAX_RELOCATE_INDEX = 199;
+export const MAX_AI_EDITS = 5;
 
 export interface LayoutAnchor {
   tag: string;
@@ -43,7 +48,19 @@ export type LayoutEdit =
   | { kind: "collapse"; target: LayoutAnchor }
   | { kind: "style"; target: LayoutAnchor; preset: StylePreset }
   /** Page-wide, at most one per layout. */
-  | { kind: "page"; reader?: true; theme?: PageTheme };
+  | { kind: "page"; reader?: true; theme?: PageTheme }
+  /** Moves a block into another container; `index` counts the container's own children. */
+  | { kind: "relocate"; source: LayoutAnchor; container: LayoutAnchor; index: number }
+  /** A sticky rail at one side; collapses back into the page on narrow screens. */
+  | { kind: "pin"; target: LayoutAnchor; side: "left" | "right" }
+  | { kind: "grid"; target: LayoutAnchor; columns: GridColumns }
+  /** Hides or dims the container's items whose text contains a word. */
+  | { kind: "filter"; target: LayoutAnchor; keywords: string[]; mode: "hide" | "dim" }
+  /** Replaces the plain text of one element. Personal: never contributed. */
+  | { kind: "text"; target: LayoutAnchor; text: string };
+
+export type GridColumns = 2 | 3 | "auto";
+export type FilterMode = "hide" | "dim";
 
 export interface SavedLayout {
   version: 1;
@@ -160,6 +177,45 @@ export function readStylePreset(value: unknown): StylePreset | null {
   return Object.keys(preset).length ? preset : null;
 }
 
+const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f]/;
+
+/** Plain text only: one line, no control characters, at most 320 characters. */
+export function readReplacementText(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const text = value.trim();
+  return text && text.length <= MAX_REPLACED_TEXT && !CONTROL_CHARACTERS.test(text) ? text : null;
+}
+
+/** A short, de-duplicated word list: 1 to 20 words of at most 40 characters each. */
+export function readKeywords(value: unknown): string[] | null {
+  if (!Array.isArray(value) || !value.length || value.length > MAX_FILTER_WORDS) return null;
+  const words: string[] = [];
+  for (const entry of value) {
+    if (typeof entry !== "string") return null;
+    const word = entry.trim();
+    if (!word || word.length > MAX_FILTER_WORD_LENGTH || CONTROL_CHARACTERS.test(word)) return null;
+    if (!words.some((other) => other.toLowerCase() === word.toLowerCase())) words.push(word);
+  }
+  return words;
+}
+
+export function readGridColumns(value: unknown): GridColumns | null {
+  return value === 2 || value === 3 || value === "auto" ? value : null;
+}
+
+/** Every anchor an edit depends on, so structure checks and previews can resolve them. */
+export function editAnchors(edit: LayoutEdit): LayoutAnchor[] {
+  if (edit.kind === "move") return [edit.source, edit.peer];
+  if (edit.kind === "relocate") return [edit.source, edit.container];
+  if (edit.kind === "page") return [];
+  return edit.target ? [edit.target] : [];
+}
+
+/** Edits that hold the user's own words; they stay on this device and are never contributed. */
+export function isPersonalEdit(edit: LayoutEdit): boolean {
+  return edit.kind === "text" || edit.kind === "filter" || (edit.kind === "enhance" && edit.enhancement.kind === "note");
+}
+
 export function readLayout(value: unknown): SavedLayout | null {
   if (!value || typeof value !== "object") return null;
   const { version, name, edits } = value as Partial<SavedLayout>;
@@ -177,6 +233,40 @@ export function readLayout(value: unknown): SavedLayout | null {
       const preset = anchor(edit.target) && Object.keys(edit).length === 3 ? readStylePreset(edit.preset) : null;
       if (!preset) return null;
       clean.push({ kind: "style", target: { tag: edit.target.tag, signature: edit.target.signature }, preset });
+      continue;
+    }
+    if (edit?.kind === "relocate") {
+      if (!anchor(edit.source) || !anchor(edit.container) || Object.keys(edit).length !== 4 ||
+          !Number.isInteger(edit.index) || edit.index < 0 || edit.index > MAX_RELOCATE_INDEX) return null;
+      clean.push({
+        kind: "relocate",
+        source: { tag: edit.source.tag, signature: edit.source.signature },
+        container: { tag: edit.container.tag, signature: edit.container.signature },
+        index: edit.index,
+      });
+      continue;
+    }
+    if (edit?.kind === "pin") {
+      if (!anchor(edit.target) || Object.keys(edit).length !== 3 || (edit.side !== "left" && edit.side !== "right")) return null;
+      clean.push({ kind: "pin", target: { tag: edit.target.tag, signature: edit.target.signature }, side: edit.side });
+      continue;
+    }
+    if (edit?.kind === "grid") {
+      const columns = readGridColumns(edit.columns);
+      if (!anchor(edit.target) || Object.keys(edit).length !== 3 || columns === null) return null;
+      clean.push({ kind: "grid", target: { tag: edit.target.tag, signature: edit.target.signature }, columns });
+      continue;
+    }
+    if (edit?.kind === "filter") {
+      const keywords = readKeywords(edit.keywords);
+      if (!anchor(edit.target) || Object.keys(edit).length !== 4 || !keywords || (edit.mode !== "hide" && edit.mode !== "dim")) return null;
+      clean.push({ kind: "filter", target: { tag: edit.target.tag, signature: edit.target.signature }, keywords, mode: edit.mode });
+      continue;
+    }
+    if (edit?.kind === "text") {
+      const text = readReplacementText(edit.text);
+      if (!anchor(edit.target) || Object.keys(edit).length !== 3 || !text) return null;
+      clean.push({ kind: "text", target: { tag: edit.target.tag, signature: edit.target.signature }, text });
       continue;
     }
     if (edit?.kind === "page") {

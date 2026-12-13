@@ -1,10 +1,7 @@
-import {
-  authoringUrl,
-  type EditorStatus,
-  type Enhancement,
-} from "../shared/layout-authoring";
+import { authoringUrl, type EditorStatus } from "../shared/layout-authoring";
+import { aiEditsToAnswer, type AiEdit } from "../shared/layout-ai-edits";
 import { renderCreateStatus } from "./create-status";
-import { aiAvailability, suggestEnhancement } from "./layout-ai";
+import { aiAvailability, suggestEdits } from "./layout-ai";
 
 interface Reply {
   ok: boolean;
@@ -170,9 +167,9 @@ export function initializeLayoutAuthoring(activeTab?: () => { id: number; url: s
     }
   });
 
-  async function preview(edit: Enhancement, origin: EditorStatus, target: number | null, scope: string): Promise<void> {
+  async function preview(edits: AiEdit[], origin: EditorStatus, target: number | null, scope: string): Promise<void> {
     const result = await send("preview", {
-      enhancement: edit, revision: origin.revision, session: origin.session, scope,
+      edits: aiEditsToAnswer(edits), revision: origin.revision, session: origin.session, scope,
     }, target);
     if (target !== tabId || tabUrl === undefined || state?.session !== origin.session) return;
     pickedPreview = result?.ok ? result.state : undefined;
@@ -191,15 +188,15 @@ export function initializeLayoutAuthoring(activeTab?: () => { id: number; url: s
     reflect();
     show("Preparing on-device AI…");
     try {
-      const result = await suggestEnhancement(
+      const result = await suggestEdits(
         prompt.value.trim().slice(0, 1000), scope === "selection" ? context.selection : null,
         controller.signal, (amount) => show("Downloading Chrome’s local model · " + amount + "%"),
       );
       if (controller.signal.aborted || target !== tabId || context.session !== state?.session) return;
-      if ("enhancement" in result) await preview(result.enhancement, context, target, scope);
+      if ("edits" in result) await preview(result.edits, context, target, scope);
       else show(result.reason);
     } catch {
-      if (!controller.signal.aborted) show("Chrome could not run on-device AI. Use the Add menu on the page instead.");
+      if (!controller.signal.aborted) show("Chrome could not run on-device AI. Use the toolbar on the page instead.");
     } finally {
       if (request === controller) request = null;
       reflect();

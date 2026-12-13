@@ -1,4 +1,7 @@
-import type { Enhancement, LayoutAnchor, LayoutEdit, PageTheme, StylePreset } from "../shared/layout-authoring";
+import {
+  editAnchors, type Enhancement, type GridColumns, type LayoutAnchor, type LayoutEdit, type PageTheme, type StylePreset,
+} from "../shared/layout-authoring";
+import { SEPIA_AMOUNT, SEPIA_COUNTER_ID, sepiaCounterSvg } from "../shared/theme-filters";
 import { TransactionLedger } from "./adapters/transaction-ledger";
 import { applyGeometry, inspectGeometry } from "./layout-geometry";
 
@@ -128,8 +131,7 @@ export function pageStructure(edits: LayoutEdit[]): string | undefined {
   }
   // A shared main region can contain very different grids and sidebars.
   for (const edit of edits) {
-    const anchors = edit.kind === "move" ? [edit.source, edit.peer] : edit.kind !== "page" && edit.target ? [edit.target] : [];
-    for (const anchor of anchors) {
+    for (const anchor of editAnchors(edit)) {
       const element = resolveAnchor(anchor);
       if (!element) return undefined;
       for (let node: HTMLElement | null = element; node && node !== target; node = node.parentElement) {
@@ -343,19 +345,29 @@ function applyStyle(ledger: TransactionLedger, target: HTMLElement, preset: Styl
 
 const THEME_FILTERS: Record<PageTheme, string> = {
   dark: "invert(1) hue-rotate(180deg)",
-  sepia: "sepia(0.4) saturate(0.95) brightness(0.97)",
+  sepia: "sepia(" + SEPIA_AMOUNT + ")",
   contrast: "contrast(1.4)",
 };
+const MEDIA = "html img, html video, html canvas, html iframe, html embed, html object";
 
 function applyTheme(ledger: TransactionLedger, theme: PageTheme): boolean {
   const style = document.createElement("style");
   style.dataset.altviewCreated = "";
   const filter = THEME_FILTERS[theme];
-  // Filters recolor the page but never turn photos and video negative: media is flipped back.
-  style.textContent = `html { filter: ${filter} !important; }` + (theme === "dark" ? `
-    html img, html picture, html video, html canvas, html iframe, html embed, html object { filter: ${filter} !important; }
-    html > #${EDITOR_HOST} { filter: ${filter} !important; }` : "") +
+  // Filters recolor the page, but photos and video keep their own colors: dark flips them back and
+  // sepia undoes its tint with the inverse color matrix. The editor's toolbar sits in the top layer, outside the filter.
+  style.textContent = `html { filter: ${filter} !important; }` +
+    (theme === "dark" ? `\n${MEDIA}, html picture { filter: ${filter} !important; }` : "") +
+    (theme === "sepia" ? `\n${MEDIA} { filter: url(#${SEPIA_COUNTER_ID}) !important; }` : "") +
     (theme === "contrast" ? " html a { text-decoration: underline !important; }" : "");
+  if (theme === "sepia") {
+    const holder = document.createElement("div");
+    holder.innerHTML = sepiaCounterSvg();
+    const svg = holder.firstElementChild as HTMLElement;
+    svg.dataset.altviewCreated = "";
+    document.documentElement.append(svg);
+    ledger.recordCreatedElement(svg);
+  }
   (document.head ?? document.documentElement).append(style);
   ledger.recordCreatedElement(style);
   return true;
@@ -392,6 +404,257 @@ function applyPage(ledger: TransactionLedger, edit: Extract<LayoutEdit, { kind: 
   return !edit.theme || applyTheme(ledger, edit.theme);
 }
 
+
+const HIDDEN_PARTS = OWNED + ", script, style, link, template, meta, noscript";
+const BLOCK_DISPLAYS = ["block", "flow-root", "flex", "grid"];
+
+/** The element children that belong to the page, in order; the editor's own hosts are not counted. */
+export function pageChildren(parent: Element): HTMLElement[] {
+  return Array.from(parent.children).filter((child): child is HTMLElement =>
+    child instanceof HTMLElement && !child.matches(HIDDEN_PARTS));
+}
+
+/** The repeated children of a list or feed: the most common tag, when at least two share it. */
+export function listItems(container: HTMLElement): HTMLElement[] {
+  const children = pageChildren(container).slice(0, 400);
+  const counts = new Map<string, number>();
+  for (const child of children) counts.set(child.localName, (counts.get(child.localName) ?? 0) + 1);
+  let tag = "";
+  for (const [name, count] of counts) if (count > (counts.get(tag) ?? 1)) tag = name;
+  return tag ? children.filter((child) => child.localName === tag) : [];
+}
+
+/** A short name for a block, for lists the user reads: its first heading or text, else "<tag> block". */
+export function describeBlock(node: HTMLElement): string {
+  const heading = node.matches(HEADINGS) ? node : node.querySelector(HEADINGS);
+  const text = (heading?.textContent || node.getAttribute("aria-label") || node.textContent || "")
+    .replace(/\s+/g, " ").trim();
+  return text ? (text.length > 44 ? text.slice(0, 44).trimEnd() + "…" : text) : node.localName + " block";
+}
+
+/** The part of the page that holds the main content and its neighbouring columns. */
+function layoutRoot(): HTMLElement | null {
+  const target = pageTarget();
+  if (!target) return null;
+  const main = target.closest<HTMLElement>("main, [role=main]") ?? target;
+  const parent = main.parentElement;
+  return parent && parent !== document.documentElement ? parent : document.body;
+}
+
+const NOT_RELOCATED = "a, button, summary, header, footer, nav, main, [role=main], tr, td, th, thead, tbody, tfoot, caption, dt, dd, option, legend, figcaption";
+
+export function canRelocate(node: HTMLElement): boolean {
+  const main = pageTarget();
+  return canMove(node) && node.getRootNode() === document && !node.matches(NOT_RELOCATED + ", " + MAIN_REGION) &&
+    !(main && node.contains(main)) && !node.closest("a, button");
+}
+
+/** Where a block may be dropped: a visible block container in the main layout, never inside a link, button or form. */
+export function canContain(container: HTMLElement, source: HTMLElement): boolean {
+  const root = layoutRoot();
+  if (!root || !root.contains(container) || !isPageElement(container) || container.getRootNode() !== document) return false;
+  if (container === source || source.contains(container) || container === source.parentElement) return false;
+  if (container.closest("a, button, summary, header, footer, [role=button], [aria-hidden=true]")) return false;
+  const list = container.matches("ul, ol, menu");
+  if (list !== source.matches("li")) return false;
+  if (!list && !container.matches("div, section, article, aside, main") && !container.localName.includes("-")) return false;
+  // A column holds blocks like this one (or nothing yet) and no loose text; a card with its own text is not a column.
+  const kids = pageChildren(container);
+  const loose = Array.from(container.childNodes).some((child) => child.nodeType === Node.TEXT_NODE && !!child.textContent?.trim());
+  if (loose || !(kids.some((kid) => kid.localName === source.localName) || (!kids.length && !container.textContent?.trim()))) return false;
+  return BLOCK_DISPLAYS.includes(getComputedStyle(container).display);
+}
+
+export function relocationTargets(source: HTMLElement): HTMLElement[] {
+  const root = layoutRoot();
+  if (!root || !canRelocate(source)) return [];
+  const found: HTMLElement[] = [];
+  for (const node of [root, ...Array.from(root.querySelectorAll<HTMLElement>("*")).slice(0, 1500)]) {
+    if (canContain(node, source)) found.push(node);
+    if (found.length >= 40) break;
+  }
+  return found;
+}
+
+/** Which child position a pointer at (x, y) means inside a container. */
+export function insertionIndex(container: HTMLElement, x: number, y: number): number {
+  const style = getComputedStyle(container);
+  const horizontal = style.display === "flex" && style.flexDirection.startsWith("row");
+  const children = pageChildren(container);
+  for (let index = 0; index < children.length; index++) {
+    const rect = children[index].getBoundingClientRect();
+    if (rect.width <= 0 && rect.height <= 0) continue;
+    if ((horizontal ? rect.left + rect.width / 2 : rect.top + rect.height / 2) > (horizontal ? x : y)) return Math.min(index, MAX_INDEX);
+  }
+  return Math.min(children.length, MAX_INDEX);
+}
+const MAX_INDEX = 199;
+
+function relocate(ledger: TransactionLedger, edit: Extract<LayoutEdit, { kind: "relocate" }>): HTMLElement | null {
+  const source = resolveAnchor(edit.source);
+  const container = resolveAnchor(edit.container);
+  if (!source || !container || !canRelocate(source) || !canContain(container, source)) return null;
+  const children = pageChildren(container);
+  const before = children[edit.index] ?? null;
+  const overflow = document.documentElement.scrollWidth;
+  // All or nothing: a move that does not fit is undone by the caller's ledger, never half kept.
+  // Plain insertion: Chrome's state-preserving move can crash the page when a block moves between columns and back.
+  if (!ledger.relocate(source, container, before, false) || source.parentElement !== container) return null;
+  const rect = source.getBoundingClientRect();
+  return rect.width > 0 && rect.height > 0 && getComputedStyle(source).display !== "none" &&
+    document.documentElement.scrollWidth <= Math.max(overflow, window.innerWidth) + 2 ? source : null;
+}
+
+function ownedStyle(ledger: TransactionLedger, css: string): void {
+  const style = document.createElement("style");
+  style.dataset.altviewCreated = "";
+  style.textContent = css;
+  (document.head ?? document.documentElement).append(style);
+  ledger.recordCreatedElement(style);
+}
+
+export function canPin(node: HTMLElement): boolean {
+  const main = pageTarget();
+  if (!isPageElement(node) || node.getRootNode() !== document || node.matches(MAIN_REGION + ", a, button, summary, header, footer, li, td, th, tr") ||
+      (main && node.contains(main)) || node.closest("a, button") || !node.parentElement) return false;
+  const style = getComputedStyle(node);
+  return ["static", "relative"].includes(style.position) && BLOCK_DISPLAYS.includes(style.display);
+}
+
+const PIN_WIDE = "(min-width: 900px)";
+
+/** A side rail: sticky, beside the content (floated, or placed by flex/grid), and back in the page flow on narrow screens. */
+function pin(ledger: TransactionLedger, target: HTMLElement, side: "left" | "right"): boolean {
+  if (!canPin(target)) return false;
+  ownedStyle(ledger, `@media ${PIN_WIDE} {
+    [data-altview-pin] { position: sticky !important; top: 12px !important; align-self: flex-start !important;
+      width: min(22rem, 30%) !important; max-height: calc(100vh - 24px); overflow: auto; box-sizing: border-box !important; }
+    [data-altview-pin=left] { float: left !important; margin: 0 16px 12px 0 !important; order: -1 !important; }
+    [data-altview-pin=right] { float: right !important; margin: 0 0 12px 16px !important; order: 999 !important; }
+  }`);
+  ledger.setAttribute(target, "data-altview-pin", side);
+  if (!window.matchMedia(PIN_WIDE).matches) return true;
+  const rect = target.getBoundingClientRect();
+  return rect.width > 0 && rect.height > 0 && rect.left >= -2 && rect.right <= window.innerWidth + 2 &&
+    getComputedStyle(target).position === "sticky";
+}
+
+export function canGrid(node: HTMLElement): boolean {
+  return isPageElement(node) && node.getRootNode() === document && !node.matches("table, thead, tbody, tfoot, tr, select, dl, a, button") &&
+    BLOCK_DISPLAYS.includes(getComputedStyle(node).display) && listItems(node).length >= 2;
+}
+
+function grid(ledger: TransactionLedger, target: HTMLElement, columns: GridColumns): boolean {
+  if (!canGrid(target)) return false;
+  const overflow = document.documentElement.scrollWidth;
+  ownedStyle(ledger, `[data-altview-grid] { display: grid !important; gap: 12px !important; align-items: start !important; }
+    [data-altview-grid="2"] { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+    [data-altview-grid="3"] { grid-template-columns: repeat(3, minmax(0, 1fr)) !important; }
+    [data-altview-grid="auto"] { grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr)) !important; }
+    @media (max-width: 560px) { [data-altview-grid] { grid-template-columns: minmax(0, 1fr) !important; } }`);
+  ledger.setAttribute(target, "data-altview-grid", String(columns));
+  if (getComputedStyle(target).display !== "grid") return false;
+  const [first, second] = listItems(target).map((item) => item.getBoundingClientRect());
+  const sideBySide = window.matchMedia("(max-width: 560px)").matches || second.left > first.left + 2;
+  return first.width > 0 && sideBySide && document.documentElement.scrollWidth <= Math.max(overflow, window.innerWidth) + 2;
+}
+
+/** Hides or dims list items that mention a word, and keeps doing so as the site adds more items. */
+function filter(ledger: TransactionLedger, target: HTMLElement, keywords: string[], mode: "hide" | "dim"): boolean {
+  if (!isPageElement(target) || target.getRootNode() !== document || listItems(target).length < 2) return false;
+  const words = keywords.map((word) => word.toLowerCase());
+  const property = mode === "hide" ? "display" : "opacity";
+  const value = mode === "hide" ? "none" : "0.3";
+  const originals = new Map<HTMLElement, { value: string; priority: string }>();
+  let timer = 0;
+  let stopped = false;
+  const run = () => {
+    timer = 0;
+    if (stopped || !target.isConnected) return;
+    for (const item of listItems(target)) {
+      const text = (item.textContent ?? "").slice(0, 6000).toLowerCase();
+      const match = words.some((word) => text.includes(word));
+      const marked = originals.get(item);
+      if (match && !marked) {
+        originals.set(item, { value: item.style.getPropertyValue(property), priority: item.style.getPropertyPriority(property) });
+        ledger.setStyle(item, property, value, "important");
+      } else if (!match && marked) {
+        originals.delete(item);
+        ledger.writeStyle(item, (declaration) => marked.value
+          ? declaration.setProperty(property, marked.value, marked.priority) : declaration.removeProperty(property));
+      }
+    }
+  };
+  // Feeds append items later: a throttled observer applies the same words to what arrives.
+  const observer = new MutationObserver(() => {
+    if (!timer && !stopped) timer = window.setTimeout(run, 250);
+  });
+  observer.observe(target, { childList: true, subtree: true, characterData: true });
+  ledger.onRestore(() => {
+    stopped = true;
+    observer.disconnect();
+    window.clearTimeout(timer);
+  });
+  run();
+  return true;
+}
+
+/** An element whose content is one plain text run: no child elements. */
+export function isPlainText(node: HTMLElement): boolean {
+  return isPageElement(node) && node.getRootNode() === document && !node.matches("button, option, textarea, input, select, svg, math") &&
+    node.childElementCount === 0 && node.childNodes.length > 0 &&
+    Array.from(node.childNodes).every((child) => child.nodeType === Node.TEXT_NODE || child.nodeType === Node.COMMENT_NODE) &&
+    !!node.textContent?.trim();
+}
+
+/** The text an element shows, for lists and forms. */
+export function plainTextOf(node: HTMLElement): string {
+  return (node.textContent ?? "").replace(/\s+/g, " ").trim();
+}
+
+/**
+ * Replaces an element's text and keeps it replaced when the site re-renders: the text is set
+ * again if the site changes it, and applied to the new element if the site swaps the element out.
+ */
+function replaceText(ledger: TransactionLedger, anchor: LayoutAnchor, target: HTMLElement, text: string): boolean {
+  if (!isPlainText(target)) return false;
+  let current = target;
+  let mine: Text | null = null;
+  let originals: Node[] = [];
+  let timer = 0;
+  let stopped = false;
+  const adopt = (node: HTMLElement) => {
+    current = node;
+    originals = Array.from(node.childNodes);
+    mine = document.createTextNode(text);
+    node.replaceChildren(mine);
+  };
+  const check = () => {
+    timer = 0;
+    if (stopped) return;
+    if (!current.isConnected) {
+      const next = resolveAnchor(anchor);
+      if (next && isPlainText(next)) adopt(next);
+    } else if (current.childNodes.length !== 1 || current.firstChild !== mine || mine?.data !== text) {
+      // A re-render that brings in other elements is the site's own content; leave it alone.
+      if (isPlainText(current)) adopt(current);
+    }
+  };
+  const observer = new MutationObserver(() => {
+    if (!timer && !stopped) timer = window.setTimeout(check, 120);
+  });
+  adopt(target);
+  observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+  ledger.onRestore(() => {
+    stopped = true;
+    observer.disconnect();
+    window.clearTimeout(timer);
+    // Put the site's own text back, unless the site has since written something else there.
+    if (current.isConnected && current.childNodes.length === 1 && current.firstChild === mine) current.replaceChildren(...originals);
+  });
+  return true;
+}
+
 export function applyEdit(ledger: TransactionLedger, edit: LayoutEdit): HTMLElement | null {
   if (edit.kind === "page") return applyPage(ledger, edit) ? document.body : null;
   if (edit.kind === "hide" || edit.kind === "collapse" || edit.kind === "style") {
@@ -402,6 +665,14 @@ export function applyEdit(ledger: TransactionLedger, edit: LayoutEdit): HTMLElem
     if (!canHide(target)) return null;
     ledger.setStyle(target, "display", "none", "important");
     return target;
+  }
+  if (edit.kind === "relocate") return relocate(ledger, edit);
+  if (edit.kind === "pin" || edit.kind === "grid" || edit.kind === "filter" || edit.kind === "text") {
+    const target = resolveAnchor(edit.target);
+    if (!target) return null;
+    const applied = edit.kind === "pin" ? pin(ledger, target, edit.side) : edit.kind === "grid" ? grid(ledger, target, edit.columns) :
+      edit.kind === "filter" ? filter(ledger, target, edit.keywords, edit.mode) : replaceText(ledger, edit.target, target, edit.text);
+    return applied ? target : null;
   }
   if (edit.kind === "geometry") {
     const target = resolveAnchor(edit.target);

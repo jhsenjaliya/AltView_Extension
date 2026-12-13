@@ -42,6 +42,8 @@ export interface SiteIndexEntry {
   appliesTo: AppliesTo;
   enabled: boolean;
   pageKey?: string;
+  /** Came from an older Reddit feed layout, which a page's deletion tombstone keeps hidden. */
+  legacy?: true;
 }
 
 export interface MigrationMarker {
@@ -85,6 +87,7 @@ export function readLayoutRecord(value: unknown): LayoutRecord | null {
 export function indexEntryFor(entry: LayoutEntry): SiteIndexEntry {
   const index: SiteIndexEntry = { id: entry.id, appliesTo: entry.appliesTo, enabled: entry.enabled };
   if (entry.pageKey) index.pageKey = entry.pageKey;
+  if (entry.legacyKey) index.legacy = true;
   return index;
 }
 
@@ -94,11 +97,12 @@ export function readSiteIndex(value: unknown): SiteIndexEntry[] {
   const entries: SiteIndexEntry[] = [];
   for (const item of value.slice(0, 200)) {
     if (!item || typeof item !== "object") continue;
-    const { id, appliesTo, enabled, pageKey } = item as Partial<SiteIndexEntry>;
+    const { id, appliesTo, enabled, pageKey, legacy } = item as Partial<SiteIndexEntry>;
     if (!isLayoutId(id) || seen.has(id) || !APPLIES_TO.includes(appliesTo as AppliesTo) || typeof enabled !== "boolean") continue;
     seen.add(id);
     const entry: SiteIndexEntry = { id, appliesTo: appliesTo as AppliesTo, enabled };
     if (typeof pageKey === "string" && PAGE_KEY.test(pageKey)) entry.pageKey = pageKey;
+    if (legacy === true) entry.legacy = true;
     entries.push(entry);
   }
   return entries;
@@ -133,14 +137,24 @@ export interface PageContext {
   domain: string;
   /** Same page structure as the layout was made on; needs the page, so callers without one say no. */
   similar: (entry: LayoutEntry) => boolean;
+  /** The user deleted an older Reddit feed layout on exactly this page; it must not come back here. */
+  deleted: boolean;
+}
+
+/**
+ * Older builds deleted a feed layout on one page by writing `null` under that page's key (a
+ * tombstone). Storage keeps it, so a missing value and a null value are different things.
+ */
+export function isDeletedPage(values: Record<string, unknown>, pageKey: string): boolean {
+  return Object.hasOwn(values, pageKey) && values[pageKey] === null;
 }
 
 export function pageContext(
-  href: string, pageKey: string, legacyKey: string | null, similar: PageContext["similar"] = () => false,
+  href: string, pageKey: string, legacyKey: string | null, similar: PageContext["similar"] = () => false, deleted = false,
 ): PageContext | null {
   const site = layoutSiteUrl(href);
   const domain = site && normalizeSiteDomain(site.hostname);
-  return site && domain ? { pageKey, legacyKey, url: site.href, origin: site.origin, domain, similar } : null;
+  return site && domain ? { pageKey, legacyKey, url: site.href, origin: site.origin, domain, similar, deleted } : null;
 }
 
 const LEVEL: Record<AppliesTo, number> = { page: 3, similar: 2, site: 1 };
@@ -150,6 +164,7 @@ export function layoutApplies(entry: LayoutEntry, ctx: PageContext): boolean {
   if (entry.appliesTo === "site") return entry.domain === ctx.domain;
   if (entry.appliesTo === "page") return entry.pageKey ? entry.pageKey === ctx.pageKey : entry.url === ctx.url;
   if (entry.pageKey && entry.pageKey === ctx.pageKey) return true;
+  if (entry.legacyKey && ctx.deleted) return false;
   if (entry.legacyKey && entry.legacyKey === ctx.legacyKey) return true;
   return new URL(entry.url).origin === ctx.origin && ctx.similar(entry);
 }
@@ -172,17 +187,25 @@ export function chooseLayout(entries: LayoutEntry[], view: PageView | null, ctx:
 }
 
 /** The editor script is needed when a layout could apply to the page; one index read decides it. */
-export function shouldInjectAuthoring(index: SiteIndexEntry[], pageKey: string): boolean {
-  return index.some((entry) => entry.enabled && (entry.appliesTo !== "page" || entry.pageKey === pageKey));
+export function shouldInjectAuthoring(index: SiteIndexEntry[], pageKey: string, deleted = false): boolean {
+  return couldShow(index, pageKey, deleted).length > 0;
+}
+
+/** Layouts that may show on a page: enabled, in scope, and not an older feed layout deleted here. */
+function couldShow(index: SiteIndexEntry[], pageKey: string, deleted: boolean): SiteIndexEntry[] {
+  return index.filter((entry) => entry.enabled && (entry.appliesTo !== "page" || entry.pageKey === pageKey) &&
+    !(deleted && entry.legacy && entry.pageKey !== pageKey));
 }
 
 /**
  * The page view the rest of the extension should assume (for example to hold back a built-in view).
  * A saved layout that could show on the page counts as a custom choice even before the user chose one.
  */
-export function effectivePageView(view: PageView | null, index: SiteIndexEntry[], pageKey: string): PageView | null {
+export function effectivePageView(
+  view: PageView | null, index: SiteIndexEntry[], pageKey: string, deleted = false,
+): PageView | null {
   if (view?.paused || view?.choice === "built-in") return view;
-  const candidates = index.filter((entry) => entry.enabled && (entry.appliesTo !== "page" || entry.pageKey === pageKey));
+  const candidates = couldShow(index, pageKey, deleted);
   if (view?.layout && candidates.some((entry) => entry.id === view.layout)) return view;
   if (candidates.length) return view ?? { choice: "custom", paused: false };
   return view?.choice === "custom" ? null : view;

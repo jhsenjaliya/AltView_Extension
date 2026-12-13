@@ -51,6 +51,8 @@ interface RelocationRecord {
   originalNext: Node | null;
   originalPrevious: Node | null;
   managedParent: Node;
+  /** False when the node must move by plain insertion, never by the browser's state-preserving move. */
+  preserveState: boolean;
 }
 
 function declarations(style: CSSStyleDeclaration): Map<string, Declaration> {
@@ -123,12 +125,12 @@ function restoreInteraction(state: InteractionState | null): void {
  * Moves a connected node, keeping focus and selection inside it. Uses the browser's
  * state-preserving move where it exists, which also keeps frames, media and animations running.
  */
-export function moveNode(node: Node, parent: Node, before: Node | null): void {
+export function moveNode(node: Node, parent: Node, before: Node | null, preserveState = true): void {
   const preserving = (parent as unknown as { moveBefore?: (node: Node, before: Node | null) => void }).moveBefore;
   // Chromium 153 leaves a <details> moved this way from a content script rendering closed after it
   // opens (its body keeps zero height), so a subtree holding one is moved by plain insertion.
   const holdsDetails = node instanceof Element && (node.matches("details") || node.querySelector("details") !== null);
-  if (typeof preserving === "function" && node.isConnected && parent.isConnected && !holdsDetails) {
+  if (preserveState && typeof preserving === "function" && node.isConnected && parent.isConnected && !holdsDetails) {
     try {
       preserving.call(parent, node, before);
       return;
@@ -147,6 +149,15 @@ export class TransactionLedger {
   private relocations: RelocationRecord[] = [];
   private createdElements: HTMLElement[] = [];
   private protectedNodes: Node[] = [];
+  private cleanups: (() => void)[] = [];
+
+  /**
+   * Runs `undo` when this ledger is restored, before any other inverse operation. For writes the
+   * ledger cannot record itself, such as replaced text, and for observers that keep an edit applied.
+   */
+  onRestore(undo: () => void): void {
+    this.cleanups.push(undo);
+  }
 
   /** Applies style writes to an element and takes ownership of every property they changed. */
   writeStyle(element: HTMLElement, write: (style: CSSStyleDeclaration) => void): void {
@@ -212,7 +223,7 @@ export class TransactionLedger {
    * Moves a native node and records where it came from and where the adapter put it. A move that
    * would carry a protected node is refused and reported as `false`; the page stays as it was.
    */
-  relocate(node: Node, parent: Node, before: Node | null = null): boolean {
+  relocate(node: Node, parent: Node, before: Node | null = null, preserveState = true): boolean {
     if (this.wouldMoveProtected(node)) return false;
     const originalParent = node.parentNode;
     if (originalParent === parent && node.nextSibling === before) return true;
@@ -223,9 +234,10 @@ export class TransactionLedger {
         originalNext: node.nextSibling,
         originalPrevious: node.previousSibling,
         managedParent: parent,
+        preserveState,
       });
     }
-    moveNode(node, parent, before);
+    moveNode(node, parent, before, preserveState);
     return true;
   }
 
@@ -240,7 +252,7 @@ export class TransactionLedger {
 
   isActive(): boolean {
     return this.styles.size > 0 || this.attributes.length > 0 ||
-      this.relocations.length > 0 || this.createdElements.length > 0;
+      this.relocations.length > 0 || this.createdElements.length > 0 || this.cleanups.length > 0;
   }
 
   /**
@@ -259,6 +271,9 @@ export class TransactionLedger {
         failures += 1;
       }
     };
+
+    // 0. Observers and other writes the ledger cannot record, latest first.
+    while (this.cleanups.length > 0) attempt(() => { this.cleanups.pop()!(); return true; });
 
     // 1. Relocated nodes, latest first, so earlier anchors are back in place when needed.
     while (this.relocations.length > 0) {
@@ -310,7 +325,7 @@ export class TransactionLedger {
   }
 
   private restorePlacement(record: RelocationRecord): boolean {
-    const { node, originalParent, originalNext, originalPrevious, managedParent } = record;
+    const { node, originalParent, originalNext, originalPrevious, managedParent, preserveState } = record;
     if (node.parentNode === originalParent && node.nextSibling === originalNext) return true;
     if (node.parentNode !== managedParent) {
       // The site detached the node (nothing to bring back) or moved it somewhere of its own.
@@ -320,16 +335,16 @@ export class TransactionLedger {
     // the exact inverse, and the node then shares the fate the site chose for its subtree. The
     // detached parent itself is never reattached.
     if (originalNext === null) {
-      moveNode(node, originalParent, null);
+      moveNode(node, originalParent, null, preserveState);
       return true;
     }
     if (originalNext.parentNode === originalParent) {
-      moveNode(node, originalParent, originalNext);
+      moveNode(node, originalParent, originalNext, preserveState);
       return true;
     }
     // The anchor is gone: use the nearest surviving neighbor and report that order may differ.
     const after = originalPrevious?.parentNode === originalParent ? originalPrevious.nextSibling : null;
-    moveNode(node, originalParent, after);
+    moveNode(node, originalParent, after, preserveState);
     return false;
   }
 

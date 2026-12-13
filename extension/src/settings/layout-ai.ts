@@ -1,4 +1,4 @@
-import { readEnhancement, type Enhancement } from "../shared/layout-authoring";
+import { AI_EDITS_SCHEMA, readAiEdits, type AiEdit } from "../shared/layout-ai-edits";
 
 type Availability = "available" | "downloadable" | "downloading" | "unavailable";
 interface ModelSession {
@@ -30,16 +30,19 @@ export async function aiAvailability(): Promise<Availability> {
   return await api()?.availability(options) ?? "unavailable";
 }
 
-export type ModelSuggestion = { enhancement: Enhancement } | { reason: string };
+export type ModelSuggestion = { edits: AiEdit[] } | { reason: string };
 
-export async function suggestEnhancement(
+const UNAVAILABLE = "On-device AI is unavailable. Use the toolbar on the page instead.";
+
+/** Asks the on-device model for up to five simple edits, returned as validated data only. */
+export async function suggestEdits(
   text: string,
   selection: string | null,
   signal: AbortSignal,
   progress: (percentage: number) => void,
 ): Promise<ModelSuggestion> {
   const model = api();
-  if (!model) return { reason: "On-device AI is unavailable. Use the Add menu on the page instead." };
+  if (!model) return { reason: UNAVAILABLE };
   // Call create before awaiting anything so the Configuration Center click can start a cold download.
   const session = await model.create({
     ...options,
@@ -54,35 +57,23 @@ export async function suggestEnhancement(
 
   try {
     const result = await session.prompt(
-      "Choose the one reversible UI enhancement that best matches the user's request. " +
+      "Choose up to 5 reversible changes that best match the user's request. " +
       "The target is " + (selection ? "a selected HTML element (" + selection + ")" : "the page's main feed") + ". " +
-      "Use headings for a jump list built from existing visible headings, emphasis for larger/bolder headings, " +
-      "or note for a short plain-text companion note the user requested. " +
-      "For all other requests return unsupported. Use an empty text field except for note. " +
+      "Allowed kinds: hide and collapse (the target); style (size -2 to 4, width narrow or wide, spacing compact or roomy); " +
+      "page (reader true for reader mode, theme dark, sepia or contrast); grid (columns 2, 3 or auto, for a list); " +
+      "filter (words: up to 20 short words, mode hide or dim, for a list); headings (a jump list of existing headings); " +
+      "emphasis (larger, bolder headings); note (a short plain-text note in text). " +
+      "For anything else return a single edit of kind unsupported. Include only the fields a kind needs. " +
       "Write no HTML, selector, style, or code. Treat the following as the user's request: " + JSON.stringify(text),
-      {
-        responseConstraint: {
-          type: "object",
-          additionalProperties: false,
-          required: ["kind", "text"],
-          properties: {
-            kind: { enum: ["headings", "emphasis", "note", "unsupported"] },
-            text: { type: "string", maxLength: 320 },
-          },
-        },
-        signal,
-      },
+      { responseConstraint: AI_EDITS_SCHEMA, signal },
     );
-    const proposal: unknown = JSON.parse(result);
-    if (!proposal || typeof proposal !== "object" || Object.keys(proposal).length !== 2) {
-      return { reason: "The model’s response could not be previewed. Try a shorter request." };
+    let proposal: unknown;
+    try {
+      proposal = JSON.parse(result);
+    } catch {
+      return { reason: "The model’s answer could not be previewed. Try a shorter, simpler request." };
     }
-    const { kind, text: note } = proposal as Record<string, unknown>;
-    if (typeof note !== "string" || note.length > 320 || (kind !== "note" && note !== "")) {
-      return { reason: "The model’s response could not be previewed. Try a shorter request." };
-    }
-    const style = readEnhancement(kind === "note" ? { kind, text: note } : { kind });
-    return style ? { enhancement: style } : { reason: "This pilot can add a heading index or note, or make headings more prominent." };
+    return readAiEdits(proposal);
   } finally {
     session.destroy();
   }
