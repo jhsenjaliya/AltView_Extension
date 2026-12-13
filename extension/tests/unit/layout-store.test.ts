@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { SavedLayout } from "../../src/shared/layout-authoring";
 import {
   chooseLayout, effectivePageView, indexEntryFor, isDeletedPage, layoutApplies, listLayoutEntries, MIGRATION_KEY, pageContext, planMigration,
-  planPageMigration, readLayoutRecord, readSiteIndex, shouldInjectAuthoring, siteIndexKey, type LayoutEntry, type LayoutRecord,
+  planPageMigration, readLayoutRecord, readSiteIndex, shouldInjectAuthoring, siteIndexKey, MAX_LAYOUTS_PER_SITE, upsertIndexEntry, withoutGhostIds, type LayoutEntry, type LayoutRecord,
 } from "../../src/shared/layout-store";
 
 const layout = (name: string, structure?: string): SavedLayout => ({
@@ -278,5 +278,28 @@ describe("a layout deleted on one page stays deleted there", () => {
     // Other layouts of the site still count on that page.
     const withSite = [...index, { id: "altview_layout:s", appliesTo: "site" as const, enabled: true }];
     expect(shouldInjectAuthoring(withSite, pageB, true)).toBe(true);
+  });
+});
+
+describe("index size and repair", () => {
+  const ids = Array.from({ length: 60 }, (_, n) => ({ id: "altview_layout:n" + n, appliesTo: "site", enabled: true }));
+
+  it("keeps the newest entries when an index is over the cap, and never grows past it", () => {
+    const index = readSiteIndex(ids);
+    expect(index).toHaveLength(MAX_LAYOUTS_PER_SITE);
+    expect(index[index.length - 1].id).toBe("altview_layout:n59");
+    expect(upsertIndexEntry(index, { id: "altview_layout:new", appliesTo: "site", enabled: true })).toHaveLength(MAX_LAYOUTS_PER_SITE);
+  });
+
+  it("drops index ids without a record", () => {
+    const record = { layout: layout("A"), url: "https://a.com/", domain: "a.com", appliesTo: "site", enabled: true, savedAt: 1 };
+    const index = [{ id: "altview_layout:live", appliesTo: "site" as const, enabled: true }, { id: "altview_layout:ghost", appliesTo: "site" as const, enabled: true }];
+    expect(withoutGhostIds(index, { "altview_layout:live": record }).map((entry) => entry.id)).toEqual(["altview_layout:live"]);
+  });
+
+  it("migration adds an already stored record to a missing index", () => {
+    const record = { layout: { version: 1, name: "A", edits: [{ kind: "enhance", target: null, enhancement: { kind: "headings" } }] }, url: "https://a.com/", domain: "a.com", appliesTo: "site", enabled: true, savedAt: 1 };
+    const plan = planMigration({ "altview_layout:kept": record });
+    expect(plan?.writes[siteIndexKey("a.com")]).toEqual([{ id: "altview_layout:kept", appliesTo: "site", enabled: true }]);
   });
 });

@@ -311,7 +311,7 @@ test("replaces text for the user only, puts it back when the site re-renders it,
   const blurb = page.locator(".blurb");
   await choose(blurb);
   await editor.getByRole("button", { name: "Edit text" }).click();
-  await expect(editor.getByText("Only you see this change.")).toBeVisible();
+  await expect(editor.getByText("Only you see this change; the site itself is not edited.")).toBeVisible();
   await editor.getByLabel("New text").fill("");
   await editor.getByRole("button", { name: "Replace" }).click();
   await expect(editor.getByRole("status")).toContainText("one line");

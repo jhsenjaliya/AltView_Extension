@@ -95,10 +95,11 @@ it("renames, pauses and resumes a stored layout", async () => {
   expect(await settings({ action: "rename", id, expected: layout, name: " Renamed " })).toEqual({ ok: true });
   expect(entries()[0].layout.name).toBe("Renamed");
   const renamed = entries()[0].layout;
+  store[key + ":view"] = { choice: "custom", paused: false, layout: id };
   await settings({ action: "enabled", id, expected: renamed, enabled: false });
   expect(entries()[0].enabled).toBe(false);
   expect(readSiteIndex(store[siteIndexKey("example.com")])[0].enabled).toBe(false);
-  // A layout made for one page also pauses that page.
+  // The page's view that points at this layout is paused with it.
   expect(store[key + ":view"]).toEqual({ choice: "custom", paused: true, layout: id });
   await settings({ action: "enabled", id, expected: renamed, enabled: true });
   expect(entries()[0].enabled).toBe(true);
@@ -226,7 +227,7 @@ it("deleting one layout keeps the page's other layouts available", async () => {
   expect(readSiteIndex(store[siteIndexKey("example.com")]).map((entry) => entry.id)).toEqual(["altview_layout:site-1"]);
 });
 
-it("injects the editor with one storage read per navigation, on any website", async () => {
+it("injects the editor with one storage read per navigation (two when a layout may apply), on any website", async () => {
   const navigate = async (to: string) => {
     tabUrl = to;
     executeScript.mockClear();
@@ -240,14 +241,15 @@ it("injects the editor with one storage read per navigation, on any website", as
   expect(executeScript).not.toHaveBeenCalled();
 
   await record();
-  expect(await navigate(url)).toBe(1);
+  // One more read, only when a layout may apply, confirms its record still exists.
+  expect(await navigate(url)).toBe(2);
   expect(executeScript).toHaveBeenCalledWith({ target: { tabId: 5 }, files: ["authoring.js"] });
   // A page-only layout does not wake the editor on other pages...
   expect(await navigate("https://example.com/other")).toBe(1);
   expect(executeScript).not.toHaveBeenCalled();
   // ...but a whole-site or look-alike layout does.
   await record({ appliesTo: "site" }, "altview_layout:site-1");
-  expect(await navigate("https://example.com/other")).toBe(1);
+  expect(await navigate("https://example.com/other")).toBe(2);
   expect(executeScript).toHaveBeenCalledTimes(1);
   expect(await navigate("https://elsewhere.org/")).toBe(1);
   expect(executeScript).not.toHaveBeenCalled();
@@ -290,4 +292,36 @@ it("answers the editor's scope request after migrating, and only for its own tab
   expect(entries().map((item) => item.layout.name)).toEqual(["Docs"]);
   expect(await send({ type: "ALTVIEW_AUTHORING_SCOPE", url: "https://example.com/else" }, sender)).toBeNull();
   expect(await send({ type: "ALTVIEW_AUTHORING_SCOPE", url }, { ...sender, frameId: 2 })).toBeUndefined();
+});
+
+it("deleting writes the index before removing the record, and ghost index ids do not count or inject", async () => {
+  await record();
+  const order: string[] = [];
+  const local = chrome.storage.local as unknown as { set: (v: object) => Promise<void>; remove: (k: string) => Promise<void> };
+  const set = local.set, remove = local.remove;
+  local.set = async (values) => { order.push("set:" + Object.keys(values).join(",")); await set(values); };
+  local.remove = async (key) => { order.push("remove:" + key); await remove(key); };
+  await settings({ action: "delete", id, expected: layout });
+  expect(order.findIndex((entry) => entry.startsWith("remove:" + siteIndexKey("example.com")))).toBeLessThan(order.indexOf("remove:" + id));
+
+  // 50 ghost ids with no records: the website is not "full", and no editor is injected.
+  store[siteIndexKey("example.com")] = Array.from({ length: 50 }, (_, n) => ({ id: "altview_layout:ghost" + n, appliesTo: "site", enabled: true }));
+  executeScript.mockClear();
+  updated(5, { status: "complete" }, { url });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(executeScript).not.toHaveBeenCalled();
+  expect(await save()).toMatchObject({ ok: true });
+  expect(readSiteIndex(store[siteIndexKey("example.com")])).toHaveLength(1);
+});
+
+it("pausing a layout leaves a built-in or other-layout page view alone", async () => {
+  const key = await pageLayoutKey(url);
+  await record();
+  await record({ appliesTo: "site" }, "altview_layout:site-1");
+  store[key + ":view"] = { choice: "built-in", paused: false };
+  await settings({ action: "enabled", id, expected: layout, enabled: false });
+  expect(store[key + ":view"]).toEqual({ choice: "built-in", paused: false });
+  store[key + ":view"] = { choice: "custom", paused: false, layout: "altview_layout:site-1" };
+  await settings({ action: "enabled", id, expected: layout, enabled: true });
+  expect(store[key + ":view"]).toEqual({ choice: "custom", paused: false, layout: "altview_layout:site-1" });
 });

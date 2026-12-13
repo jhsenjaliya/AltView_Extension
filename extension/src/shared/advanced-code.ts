@@ -30,14 +30,43 @@ export function readSiteCode(value: unknown, maxBytes: number): SiteCode | null 
   return { code, enabled };
 }
 
+/**
+ * Common multi-part public suffixes. A single label is always a suffix (except localhost), so this
+ * list only needs the two-label ones; it is deliberately compact, not the full Public Suffix List.
+ */
+const PUBLIC_SUFFIXES = new Set([
+  "co.uk", "org.uk", "ac.uk", "gov.uk", "me.uk", "ltd.uk", "plc.uk", "net.uk", "sch.uk",
+  "com.au", "net.au", "org.au", "edu.au", "gov.au", "co.nz", "org.nz", "net.nz", "co.jp", "ne.jp", "or.jp", "ac.jp",
+  "co.in", "net.in", "org.in", "co.za", "org.za", "com.br", "net.br", "org.br", "com.mx", "com.ar", "com.cn", "net.cn",
+  "org.cn", "com.tw", "com.hk", "com.sg", "com.tr", "co.kr", "co.il", "com.my", "com.ph", "com.vn", "com.ua", "com.pl",
+  "com.es", "com.pt", "com.ru", "co.id", "co.th", "com.co", "com.pe", "com.ng", "co.ke",
+  "github.io", "gitlab.io", "pages.dev", "workers.dev", "vercel.app", "netlify.app", "herokuapp.com",
+  "blogspot.com", "appspot.com", "web.app", "firebaseapp.com", "azurewebsites.net", "cloudfront.net",
+]);
+
+/** A bare suffix such as "com" or "co.uk" is not a website: code saved for it would run on every site under it. */
+export function isPublicSuffix(domain: string): boolean {
+  const host = normalizeSiteDomain(domain);
+  if (!host) return false;
+  return host.includes(".") ? PUBLIC_SUFFIXES.has(host) : host !== "localhost";
+}
+
+/** The site a piece of custom code may be saved for: a real site, not a public suffix. */
+export function normalizeCodeDomain(value: string): string | null {
+  const domain = normalizeSiteDomain(value);
+  return domain && !isPublicSuffix(domain) ? domain : null;
+}
+
 /** The domains whose code can apply to a host: the host itself and its parents ("a.b.c.com" → b.c.com, c.com). */
 export function domainCandidates(hostname: string): string[] {
   const host = normalizeSiteDomain(hostname);
   if (!host) return [];
   const labels = host.split(".");
-  if (labels.length === 1) return [host];
   const result: string[] = [];
-  for (let start = 0; start <= labels.length - 2; start++) result.push(labels.slice(start).join("."));
+  for (let start = 0; start < labels.length; start++) {
+    const candidate = labels.slice(start).join(".");
+    if (!isPublicSuffix(candidate)) result.push(candidate);
+  }
   return result;
 }
 
@@ -63,6 +92,8 @@ export function desiredCss(hostname: string, prefs: UserPreferences, stored: Rec
 export interface PlannedScript {
   id: string;
   matches: string[];
+  /** Subdomains whose own AltView switch is off, so the script must not run there. */
+  excludeMatches: string[];
   code: string;
 }
 
@@ -72,23 +103,38 @@ export function userScriptMatches(domain: string): string[] {
   return ["*://" + domain + "/*", "*://*." + domain + "/*"];
 }
 
+/** Subdomains of `domain` that have a per-site setting turning AltView off. */
+function disabledSubdomains(domain: string, prefs: UserPreferences): string[] {
+  const result: string[] = [];
+  for (const key of Object.keys(prefs.domainSettings ?? {})) {
+    const sub = normalizeSiteDomain(key);
+    if (sub && sub.endsWith("." + domain) && !advancedCodeAllowed(sub, prefs)) result.push(sub);
+  }
+  return [...new Set(result)].sort();
+}
+
 /** Which scripts should be registered right now, given every stored value. */
 export function planUserScripts(prefs: UserPreferences, stored: Record<string, unknown>): PlannedScript[] {
   const plan: PlannedScript[] = [];
   for (const [key, value] of Object.entries(stored)) {
     if (!key.startsWith(SITE_JS_PREFIX)) continue;
-    const domain = normalizeSiteDomain(key.slice(SITE_JS_PREFIX.length));
+    const domain = normalizeCodeDomain(key.slice(SITE_JS_PREFIX.length));
     const entry = readSiteCode(value, MAX_SITE_JS_BYTES);
     if (!domain || !entry || !entry.enabled || !entry.code.trim() || !advancedCodeAllowed(domain, prefs)) continue;
-    plan.push({ id: userScriptId(domain), matches: userScriptMatches(domain), code: entry.code });
+    plan.push({
+      id: userScriptId(domain), matches: userScriptMatches(domain), code: entry.code,
+      excludeMatches: disabledSubdomains(domain, prefs).flatMap(userScriptMatches),
+    });
   }
   return plan.sort((a, b) => a.id.localeCompare(b.id));
 }
 
 export interface UserScriptsApi {
-  getScripts(filter?: { ids?: string[] }): Promise<{ id: string; matches?: string[]; js?: { code?: string }[] }[]>;
+  getScripts(filter?: { ids?: string[] }): Promise<{ id: string; matches?: string[]; excludeMatches?: string[]; js?: { code?: string }[] }[]>;
   register(scripts: unknown[]): Promise<void>;
   unregister(filter?: { ids?: string[] }): Promise<void>;
+  /** Present from Chrome 133, the same release that documents `worldId`. */
+  getWorldConfigurations?(): Promise<unknown>;
 }
 
 export type UserScriptsState = "ready" | "needs-permission" | "needs-toggle";
@@ -114,29 +160,41 @@ export async function userScriptsState(host: UserScriptsHost = chrome as unknown
   }
 }
 
+export interface UserScriptsSync {
+  /** False when the API is not usable (permission missing or Chrome's switch is off). */
+  available: boolean;
+  /** Script ids that Chrome refused to register; the others are in place. */
+  failed: string[];
+}
+
+const sameList = (a: string[] | undefined, b: string[]) => JSON.stringify(a ?? []) === JSON.stringify(b);
+
 /**
- * Makes the registered scripts match the plan, touching Chrome only when something differs.
- * Returns false when the API is not usable (permission missing or the switch is off).
+ * Makes the registered scripts match the plan, touching Chrome only when something differs. Each
+ * script is registered on its own, so one that Chrome rejects never takes the others down.
  */
-export async function syncUserScripts(api: UserScriptsApi | undefined, plan: PlannedScript[]): Promise<boolean> {
-  if (!api) return false;
+export async function syncUserScripts(api: UserScriptsApi | undefined, plan: PlannedScript[]): Promise<UserScriptsSync> {
+  if (!api) return { available: false, failed: [] };
   try {
     const ours = (await api.getScripts()).filter(({ id }) => id.startsWith(USER_SCRIPT_ID_PREFIX));
-    const same = ours.length === plan.length && plan.every((script) => {
-      const existing = ours.find(({ id }) => id === script.id);
-      return existing && existing.js?.[0]?.code === script.code &&
-        JSON.stringify(existing.matches) === JSON.stringify(script.matches);
-    });
-    if (same) return true;
-    if (ours.length) await api.unregister({ ids: ours.map(({ id }) => id) });
-    if (plan.length) {
-      await api.register(plan.map((script) => ({
-        id: script.id, matches: script.matches, js: [{ code: script.code }],
-        runAt: "document_idle", world: "USER_SCRIPT", allFrames: false,
-      })));
+    const current = (script: PlannedScript) => ours.some((existing) => existing.id === script.id &&
+      existing.js?.[0]?.code === script.code && sameList(existing.matches, script.matches) &&
+      sameList(existing.excludeMatches, script.excludeMatches));
+    const stale = ours.filter((existing) => !plan.some((script) => script.id === existing.id && current(script)));
+    if (stale.length) await api.unregister({ ids: stale.map(({ id }) => id) });
+    // USER_SCRIPT is the default world; naming it needs a Chrome that documents the property.
+    const named = typeof api.getWorldConfigurations === "function";
+    const failed: string[] = [];
+    for (const script of plan.filter((candidate) => !current(candidate))) {
+      const registration: Record<string, unknown> = {
+        id: script.id, matches: script.matches, js: [{ code: script.code }], runAt: "document_idle", allFrames: false,
+      };
+      if (script.excludeMatches.length) registration.excludeMatches = script.excludeMatches;
+      if (named) registration.world = "USER_SCRIPT";
+      try { await api.register([registration]); } catch { failed.push(script.id); }
     }
-    return true;
+    return { available: true, failed };
   } catch {
-    return false;
+    return { available: false, failed: [] };
   }
 }

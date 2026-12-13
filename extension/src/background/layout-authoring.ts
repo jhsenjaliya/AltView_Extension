@@ -5,7 +5,7 @@ import {
 import {
   APPLIES_TO, indexEntryFor, MAX_LAYOUTS_PER_SITE, MIGRATION_KEY, MIGRATION_VERSION, newLayoutId, planMigration,
   planPageMigration, readLayoutRecord, readMigrationMarker, isDeletedPage, readSiteIndex, removeIndexEntry, shouldInjectAuthoring,
-  siteIndexKey, upsertIndexEntry, type AppliesTo, type LayoutEntry, type LayoutRecord,
+  siteIndexKey, upsertIndexEntry, withoutGhostIds, type AppliesTo, type LayoutEntry, type LayoutRecord, type SiteIndexEntry,
 } from "../shared/layout-store";
 import { isLayoutId, layoutSiteUrl, PAGE_VIEW_SUFFIX, readPageView } from "../shared/saved-layouts";
 import { getUserPreferences } from "../shared/storage";
@@ -23,9 +23,15 @@ export function installLayoutAuthoring(): void {
 
   const storage = () => chrome.storage.local;
 
+  /** A site's index without ids whose record is gone (an interrupted delete); the next write drops them. */
+  async function liveIndex(key: string): Promise<SiteIndexEntry[]> {
+    const index = readSiteIndex((await storage().get(key))[key]);
+    return index.length ? withoutGhostIds(index, await storage().get(index.map(({ id }) => id))) : index;
+  }
+
   async function writeRecord(id: string, record: LayoutRecord, extra: Record<string, unknown> = {}): Promise<void> {
     const key = siteIndexKey(record.domain);
-    const index = readSiteIndex((await storage().get(key))[key]);
+    const index = await liveIndex(key);
     await storage().set({
       [id]: record, [key]: upsertIndexEntry(index, indexEntryFor({ id, ...record })), ...extra,
     });
@@ -81,7 +87,14 @@ export function installLayoutAuthoring(): void {
         values = await storage().get(keys);
       }
       const pending = readMigrationMarker(values[MIGRATION_KEY])?.skipped.includes(key) && readLayout(values[key]);
-      if (!shouldInjectAuthoring(readSiteIndex(values[siteIndexKey(domain)]), key, isDeletedPage(values, key)) && !pending) return;
+      const index = readSiteIndex(values[siteIndexKey(domain)]);
+      const deleted = isDeletedPage(values, key);
+      if (!pending) {
+        if (!shouldInjectAuthoring(index, key, deleted)) return;
+        // Only now check that the indexed layouts still exist; an interrupted delete can leave an id behind.
+        const live = withoutGhostIds(index, await storage().get(index.map(({ id }) => id)));
+        if (!shouldInjectAuthoring(live, key, deleted)) return;
+      }
       if ((await chrome.tabs.get(tabId)).url !== url.href) return;
       if (pending) await migratePage(url.href, key);
       if (url.origin + "/*" !== REDDIT_HOST_PERMISSION && !legacyRedditLayoutKey(url.href)) {
@@ -126,7 +139,7 @@ export function installLayoutAuthoring(): void {
     }
     const entry: LayoutEntry = { id, ...record };
     const indexKey = siteIndexKey(record.domain);
-    const index = readSiteIndex((await storage().get(indexKey))[indexKey]);
+    const index = await liveIndex(indexKey);
     const viewKey = record.pageKey && record.pageKey + PAGE_VIEW_SUFFIX;
     const pageView = viewKey ? readPageView((await storage().get(viewKey))[viewKey]) : null;
 
@@ -143,18 +156,24 @@ export function installLayoutAuthoring(): void {
         const others = rest.some((other) => other.enabled && (other.appliesTo !== "page" || other.pageKey === record.pageKey));
         changes[viewKey] = { choice: others ? pageView.choice : "built-in", paused: pageView.paused };
       }
-      await storage().remove(id);
+      // The index goes first: if the worker dies in between, the record is still listed and can be
+      // deleted again, whereas an index id without a record would count against the cap forever.
       if (rest.length) await storage().set({ ...changes, [indexKey]: rest });
       else {
         await storage().remove(indexKey);
         if (Object.keys(changes).length) await storage().set(changes);
       }
+      await storage().remove(id);
     } else if (action === "enabled" && typeof message.enabled === "boolean") {
       const changes: Record<string, unknown> = {
         [id]: { ...record, enabled: message.enabled }, [indexKey]: upsertIndexEntry(index, { ...indexEntryFor(entry), enabled: message.enabled }),
       };
-      // A layout made for one page also pauses and resumes that page's own view.
-      if (viewKey && record.appliesTo === "page") changes[viewKey] = { choice: "custom", paused: !message.enabled, layout: id };
+      // Pausing or resuming a layout the page's own view points at (or one made for this page, when the
+      // view names none) pauses and resumes that view. A built-in choice or another layout stays as chosen.
+      if (viewKey && pageView?.choice === "custom" &&
+          (pageView.layout === id || (!pageView.layout && record.appliesTo === "page"))) {
+        changes[viewKey] = { ...pageView, paused: !message.enabled };
+      }
       await storage().set(changes);
     } else if (action === "applies" && APPLIES_TO.includes(message.appliesTo as AppliesTo)) {
       const appliesTo = message.appliesTo as AppliesTo;
@@ -232,7 +251,7 @@ export function installLayoutAuthoring(): void {
         return { ok: false, reason: "The saved layout changed in another tab. Reopen the editor to use that version." };
       }
       const indexKey = siteIndexKey(domain);
-      if (!editing && readSiteIndex((await storage().get(indexKey))[indexKey]).length >= MAX_LAYOUTS_PER_SITE) {
+      if (!editing && (await liveIndex(indexKey)).length >= MAX_LAYOUTS_PER_SITE) {
         return { ok: false, reason: "This website has too many layouts. Delete one first." };
       }
       const record: LayoutRecord = {

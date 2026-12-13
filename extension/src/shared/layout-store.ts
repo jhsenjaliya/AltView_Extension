@@ -95,7 +95,9 @@ export function readSiteIndex(value: unknown): SiteIndexEntry[] {
   if (!Array.isArray(value)) return [];
   const seen = new Set<string>();
   const entries: SiteIndexEntry[] = [];
-  for (const item of value.slice(0, 200)) {
+  // Writes never grow the index past the cap, so a longer one came from elsewhere; keep the newest
+  // (the end). Layouts dropped here still exist as records, so the library can list and delete them.
+  for (const item of value.slice(-MAX_LAYOUTS_PER_SITE)) {
     if (!item || typeof item !== "object") continue;
     const { id, appliesTo, enabled, pageKey, legacy } = item as Partial<SiteIndexEntry>;
     if (!isLayoutId(id) || seen.has(id) || !APPLIES_TO.includes(appliesTo as AppliesTo) || typeof enabled !== "boolean") continue;
@@ -109,7 +111,12 @@ export function readSiteIndex(value: unknown): SiteIndexEntry[] {
 }
 
 export function upsertIndexEntry(index: SiteIndexEntry[], entry: SiteIndexEntry): SiteIndexEntry[] {
-  return [...index.filter(({ id }) => id !== entry.id), entry];
+  return [...index.filter(({ id }) => id !== entry.id), entry].slice(-MAX_LAYOUTS_PER_SITE);
+}
+
+/** Drops index ids whose record is gone (for example after an interrupted delete). */
+export function withoutGhostIds(index: SiteIndexEntry[], values: Record<string, unknown>): SiteIndexEntry[] {
+  return index.filter(({ id }) => readLayoutRecord(values[id]) !== null);
 }
 
 export function removeIndexEntry(index: SiteIndexEntry[], id: string): SiteIndexEntry[] {
@@ -269,7 +276,7 @@ export function planMigration(values: Record<string, unknown>): MigrationPlan | 
       continue;
     }
     const id = migratedId(key);
-    if (values[id] !== undefined) continue;
+    if (values[id] !== undefined) continue; // the index repair below covers a record that is already there
     const record: LayoutRecord = {
       layout, url: site.href, domain, appliesTo: legacy ? "similar" : "page",
       enabled: legacy ? values[key + ":original"] !== true : pageEnabled(values, key), savedAt: 0,
@@ -280,6 +287,15 @@ export function planMigration(values: Record<string, unknown>): MigrationPlan | 
     writes[siteIndexKey(domain)] = upsertIndexEntry(index(domain), indexEntryFor({ id, ...record }));
     indexes.set(domain, writes[siteIndexKey(domain)] as SiteIndexEntry[]);
     migrated.push(key);
+  }
+  // A record that exists but is missing from its site's index (an interrupted write) is listed again.
+  for (const id of Object.keys(values).sort()) {
+    if (!isLayoutId(id)) continue;
+    const record = readLayoutRecord(values[id]);
+    if (!record || index(record.domain).some((entry) => entry.id === id)) continue;
+    const next = upsertIndexEntry(index(record.domain), indexEntryFor({ id, ...record }));
+    writes[siteIndexKey(record.domain)] = next;
+    indexes.set(record.domain, next);
   }
   const previous = readMigrationMarker(values[MIGRATION_KEY]);
   writes[MIGRATION_KEY] = { version: MIGRATION_VERSION, skipped: [...new Set([...skipped.filter((key) => key.startsWith("altview_url_layout:")), ...(previous?.skipped ?? [])])] };
@@ -302,12 +318,13 @@ export function planPageMigration(
   const writes: Record<string, unknown> = {
     [MIGRATION_KEY]: { version: marker.version, skipped: marker.skipped.filter((key) => key !== pageKey) },
   };
-  if (values[id] === undefined) {
-    const record: LayoutRecord = {
-      layout, url: site.href, domain, appliesTo: "page", enabled: pageEnabled(values, pageKey), savedAt: 0, pageKey,
-    };
-    writes[id] = record;
-    writes[siteIndexKey(domain)] = upsertIndexEntry(readSiteIndex(values[siteIndexKey(domain)]), indexEntryFor({ id, ...record }));
+  const record: LayoutRecord | null = values[id] === undefined ? {
+    layout, url: site.href, domain, appliesTo: "page", enabled: pageEnabled(values, pageKey), savedAt: 0, pageKey,
+  } : readLayoutRecord(values[id]);
+  if (record) {
+    if (values[id] === undefined) writes[id] = record;
+    const index = readSiteIndex(values[siteIndexKey(record.domain)]);
+    if (!index.some((entry) => entry.id === id)) writes[siteIndexKey(record.domain)] = upsertIndexEntry(index, indexEntryFor({ id, ...record }));
   }
   return writes;
 }

@@ -1,5 +1,5 @@
 import {
-  MAX_SITE_CSS_BYTES, MAX_SITE_JS_BYTES, byteLength, readSiteCode, siteCssKey, siteScriptKey, userScriptsState,
+  MAX_SITE_CSS_BYTES, MAX_SITE_JS_BYTES, byteLength, isPublicSuffix, readSiteCode, siteCssKey, siteScriptKey, userScriptId, userScriptsState,
   type SiteCode, type UserScriptsState,
 } from "../shared/advanced-code";
 
@@ -93,6 +93,11 @@ export class SiteCodeController {
     const domain = this.shown;
     const { code: field, enabled: toggle, note } = this.fields(kind);
     if (!domain) return;
+    if (isPublicSuffix(domain)) {
+      note.textContent = "Code can’t be saved for “" + domain + "” because it covers many unrelated sites. Pick a specific site.";
+      toggle.checked = this.saved[kind].enabled;
+      return;
+    }
     if (byteLength(code) > this.max(kind)) {
       note.textContent = "Too large to save.";
       toggle.checked = this.saved[kind].enabled;
@@ -128,10 +133,20 @@ export class SiteCodeController {
 
   private async refreshScriptState(): Promise<void> {
     if (!this.shown) return;
+    // Turning Chrome's switch on fires no event, so ask the worker to bring registrations up to date.
+    try { await chrome.runtime.sendMessage({ type: "ALTVIEW_USER_SCRIPTS_RESYNC" }); } catch { /* worker unavailable */ }
     const state = await userScriptsState();
+    let failed = false;
+    if (state === "ready") {
+      try {
+        const stored = (await chrome.storage.session?.get("altview_user_script_failures"))?.altview_user_script_failures;
+        failed = Array.isArray(stored) && stored.includes(userScriptId(this.shown));
+      } catch { /* no failure information */ }
+    }
     const notice = element<HTMLElement>("siteJsState");
-    notice.hidden = state === "ready";
-    notice.textContent = state === "ready" ? "" : STATE_COPY[state];
+    notice.hidden = state === "ready" && !failed;
+    notice.textContent = state !== "ready" ? STATE_COPY[state] :
+      failed ? "Chrome refused to register this script, so it is not running. Check the code and save it again." : "";
     notice.dataset.state = state;
     element<HTMLButtonElement>("siteJsGrant").hidden = state !== "needs-permission";
   }

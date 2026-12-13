@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   MAX_SITE_CSS_BYTES, MAX_SITE_JS_BYTES, desiredCss, domainCandidates, planUserScripts, readSiteCode, siteCssKey,
-  siteScriptKey, syncUserScripts, userScriptsState, type UserScriptsApi,
+  siteScriptKey, syncUserScripts, isPublicSuffix, normalizeCodeDomain, userScriptsState, type UserScriptsApi,
 } from "../../src/shared/advanced-code";
 import { DEFAULT_PREFERENCES } from "../../src/shared/constants";
 
@@ -53,10 +53,36 @@ describe("user script plan", () => {
   it("covers the domain and its subdomains, only when allowed", () => {
     const prefs = { ...on, domainSettings: { "paused.com": { alternateViewEnabled: false } } };
     expect(planUserScripts(prefs, stored)).toEqual([
-      { id: "altview-user-script:example.com", matches: ["*://example.com/*", "*://*.example.com/*"], code: "1" },
+      { id: "altview-user-script:example.com", matches: ["*://example.com/*", "*://*.example.com/*"], excludeMatches: [], code: "1" },
     ]);
     expect(planUserScripts(DEFAULT_PREFERENCES, stored)).toEqual([]);
     expect(planUserScripts({ ...on, enabled: false }, stored)).toEqual([]);
+  });
+});
+
+describe("subdomain switches and public suffixes", () => {
+  it("excludes subdomains whose own AltView switch is off", () => {
+    const prefs = { ...on, domainSettings: { "sub.example.com": { alternateViewEnabled: false }, "ok.example.com": { alternateViewEnabled: true } } };
+    const [script] = planUserScripts(prefs, { [siteScriptKey("example.com")]: { code: "1", enabled: true } });
+    expect(script.excludeMatches).toEqual(["*://sub.example.com/*", "*://*.sub.example.com/*"]);
+  });
+
+  it("treats single labels and common multi-part suffixes as public suffixes", () => {
+    for (const suffix of ["com", "uk", "co.uk", "com.au", "github.io"]) expect(isPublicSuffix(suffix)).toBe(true);
+    for (const site of ["localhost", "example.com", "bbc.co.uk", "me.github.io"]) expect(isPublicSuffix(site)).toBe(false);
+    expect(normalizeCodeDomain("co.uk")).toBeNull();
+    expect(normalizeCodeDomain("www.Example.com")).toBe("example.com");
+  });
+
+  it("never plans a script, or finds CSS, for a public suffix", () => {
+    const stored = {
+      [siteScriptKey("com")]: { code: "1", enabled: true }, [siteScriptKey("co.uk")]: { code: "1", enabled: true },
+      [siteScriptKey("localhost")]: { code: "1", enabled: true },
+    };
+    expect(planUserScripts(on, stored).map((s) => s.id)).toEqual(["altview-user-script:localhost"]);
+    expect(domainCandidates("a.bbc.co.uk")).toEqual(["a.bbc.co.uk", "bbc.co.uk"]);
+    const css = { [siteCssKey("com")]: { code: "x{}", enabled: true } };
+    expect(desiredCss("example.com", on, css)).toBe("");
   });
 });
 
@@ -73,12 +99,13 @@ function fakeApi(existing: { id: string; matches?: string[]; js?: { code?: strin
 }
 
 describe("syncUserScripts", () => {
-  const plan = [{ id: "altview-user-script:a.com", matches: ["*://a.com/*", "*://*.a.com/*"], code: "go()" }];
+  const plan = [{ id: "altview-user-script:a.com", matches: ["*://a.com/*", "*://*.a.com/*"], excludeMatches: [] as string[], code: "go()" }];
 
-  it("registers in the user script world and leaves foreign scripts alone", async () => {
+  it("registers without naming the world on older Chrome and leaves foreign scripts alone", async () => {
     const { api, scripts, mock } = fakeApi([{ id: "other" }]);
-    expect(await syncUserScripts(api, plan)).toBe(true);
-    expect(mock.register).toHaveBeenCalledWith([expect.objectContaining({ id: plan[0].id, world: "USER_SCRIPT", js: [{ code: "go()" }] })]);
+    expect(await syncUserScripts(api, plan)).toEqual({ available: true, failed: [] });
+    expect(mock.register).toHaveBeenCalledWith([expect.objectContaining({ id: plan[0].id, js: [{ code: "go()" }] })]);
+    expect(mock.register.mock.calls[0][0][0]).not.toHaveProperty("world");
     expect(scripts.map((s) => s.id)).toEqual(["other", plan[0].id]);
   });
 
@@ -95,14 +122,33 @@ describe("syncUserScripts", () => {
     expect(mock.register).toHaveBeenCalledTimes(1);
   });
 
+  it("names the user script world only where Chrome documents it", async () => {
+    const { api, mock } = fakeApi();
+    (api as unknown as { getWorldConfigurations: () => Promise<unknown[]> }).getWorldConfigurations = async () => [];
+    await syncUserScripts(api, plan);
+    expect(mock.register).toHaveBeenCalledWith([expect.objectContaining({ world: "USER_SCRIPT" })]);
+  });
+
   it("reports an unavailable API without throwing", async () => {
-    expect(await syncUserScripts(undefined, plan)).toBe(false);
+    expect(await syncUserScripts(undefined, plan)).toEqual({ available: false, failed: [] });
     const { api, mock } = fakeApi();
     mock.getScripts.mockRejectedValueOnce(new Error("Developer mode off"));
-    expect(await syncUserScripts(api, plan)).toBe(false);
-    const failing = fakeApi();
-    failing.mock.register.mockRejectedValueOnce(new Error("no"));
-    expect(await syncUserScripts(failing.api, plan)).toBe(false);
+    expect((await syncUserScripts(api, plan)).available).toBe(false);
+  });
+
+  it("registers each script on its own, so one rejected script keeps the others and is reported", async () => {
+    const good = { ...plan[0], id: "altview-user-script:b.com", matches: ["*://b.com/*"] };
+    const { api, mock, scripts } = fakeApi();
+    mock.register.mockImplementationOnce(async () => { throw new Error("bad"); });
+    expect(await syncUserScripts(api, [plan[0], good])).toEqual({ available: true, failed: [plan[0].id] });
+    expect(scripts.map((s) => s.id)).toEqual([good.id]);
+  });
+
+  it("re-registers when the excluded subdomains change", async () => {
+    const { api, mock } = fakeApi([{ id: plan[0].id, matches: plan[0].matches, js: [{ code: "go()" }] }]);
+    await syncUserScripts(api, [{ ...plan[0], excludeMatches: ["*://s.a.com/*"] }]);
+    expect(mock.unregister).toHaveBeenCalledWith({ ids: [plan[0].id] });
+    expect(mock.register).toHaveBeenCalledWith([expect.objectContaining({ excludeMatches: ["*://s.a.com/*"] })]);
   });
 });
 

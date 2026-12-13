@@ -31,18 +31,25 @@ export function installAdvancedCode(): void {
     } catch { /* the in-memory copy still works while this worker lives */ }
   }
 
-  /** Brings one tab's custom CSS in line with the stored settings; `fresh` means a new document. */
-  function syncTabCss(tabId: number, url: string | undefined, fresh = false): Promise<void> {
+  const hostOf = (url: string | undefined): string => {
+    try { return url && /^https?:/.test(url) ? new URL(url).hostname : ""; } catch { return ""; }
+  };
+
+  /**
+   * Brings one tab's custom CSS in line with the stored settings. `fresh` means a new document;
+   * `committed` means the page finished loading, so the CSS is re-applied to whatever document the
+   * tab now holds (an insert during "loading" can land in the document being replaced).
+   */
+  function syncTabCss(tabId: number, url: string | undefined, fresh = false, committed = false): Promise<void> {
     return queue(async () => {
-      let host = "";
-      try { host = url && /^https?:/.test(url) ? new URL(url).hostname : ""; } catch { /* no host */ }
+      const host = hostOf(url);
       const previous = fresh ? "" : await appliedCss(tabId);
       let css = "";
       if (host) {
         const [prefs, stored] = await Promise.all([getUserPreferences(), local().get(cssKeysFor(host))]);
         css = desiredCss(host, prefs, stored);
       }
-      if (css === previous) {
+      if (css === previous && !(committed && css)) {
         if (fresh) await remember(tabId, css);
         return;
       }
@@ -51,6 +58,14 @@ export function installAdvancedCode(): void {
         try { await chrome.scripting.insertCSS({ target: { tabId }, css }); } catch { css = ""; }
       }
       await remember(tabId, css);
+      if (!css) return;
+      // The tab may have moved to another site while the CSS was going in; take that CSS back out.
+      const now = await chrome.tabs.get(tabId).then((tab) => tab.url, () => undefined);
+      if (now !== undefined && hostOf(now) !== host) {
+        await chrome.scripting.removeCSS({ target: { tabId }, css }).catch(() => {});
+        await remember(tabId, "");
+        void syncTabCss(tabId, now, true);
+      }
     }).catch(() => {});
   }
 
@@ -59,22 +74,45 @@ export function installAdvancedCode(): void {
     await Promise.all(tabs.map((tab) => tab.id === undefined ? undefined : syncTabCss(tab.id, tab.url)));
   }
 
+  const FAILED_KEY = "altview_user_script_failures";
+  // Until a sync has succeeded the registered scripts may be stale (for example Chrome's "Allow User
+  // Scripts" switch was off), so a page load retries; after that it costs nothing.
+  let scriptsPending = true;
+
   function syncScripts(): Promise<boolean> {
     return queue(async () => {
       const api = (chrome as unknown as { userScripts?: UserScriptsApi }).userScripts;
-      if (!api) return false;
+      if (!api) { scriptsPending = true; return false; }
       const [prefs, stored] = await Promise.all([getUserPreferences(), local().get(null)]);
-      return syncUserScripts(api, planUserScripts(prefs, stored));
-    }).catch(() => false);
+      const result = await syncUserScripts(api, planUserScripts(prefs, stored));
+      scriptsPending = !result.available;
+      try {
+        if (result.failed.length) await chrome.storage.session?.set({ [FAILED_KEY]: result.failed });
+        else await chrome.storage.session?.remove(FAILED_KEY);
+      } catch { /* the failure is only informational */ }
+      return result.available;
+    }).catch(() => { scriptsPending = true; return false; });
   }
 
   const syncEverything = () => { void syncAllTabs(); void syncScripts(); };
 
   chrome.tabs.onUpdated?.addListener((tabId, change, tab) => {
-    if (change.status === "loading") void syncTabCss(tabId, change.url ?? tab.url, true);
-    else if (change.url || change.status === "complete") void syncTabCss(tabId, change.url ?? tab.url);
+    if (change.status === "loading") {
+      void syncTabCss(tabId, change.url ?? tab.url, true);
+      if (scriptsPending && (chrome as unknown as { userScripts?: unknown }).userScripts) void syncScripts();
+    } else if (change.status === "complete") void syncTabCss(tabId, change.url ?? tab.url, false, true);
+    else if (change.url) void syncTabCss(tabId, change.url);
   });
   chrome.tabs.onRemoved?.addListener((tabId) => { void remember(tabId, ""); });
+
+  // The Configuration Center asks for a resync when it opens or regains focus, because turning
+  // Chrome's switch on fires no event.
+  chrome.runtime.onMessage?.addListener((message, sender, reply) => {
+    if (message?.type !== "ALTVIEW_USER_SCRIPTS_RESYNC" ||
+        sender.url?.split(/[?#]/, 1)[0] !== chrome.runtime.getURL("config.html")) return false;
+    void syncScripts().then((ok) => reply({ ok }), () => reply({ ok: false }));
+    return true;
+  });
 
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area === "sync" && changes[STORAGE_KEYS.USER_PREFERENCES]) syncEverything();

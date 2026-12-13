@@ -166,7 +166,7 @@ const MARKUP = `
     <label>New text <input type="text" class="new-text" maxlength="${MAX_REPLACED_TEXT}" autocomplete="off"></label>
     <button type="submit" class="primary">Replace</button>
     <button type="button" data-action="text-remove">Restore original</button>
-    <p class="hint">Only you see this change.</p>
+    <p class="hint">Only you see this change; the site itself is not edited.</p>
   </form>
 </div>
 ${RESIZE_HANDLES.map(({ edge }) => `<button type="button" class="resize-handle" data-edge="${edge}" hidden
@@ -288,6 +288,12 @@ class LayoutEditor {
   private readonly host = document.createElement("div");
   private readonly root = this.host.attachShadow({ mode: "open" });
   private readonly ui = new AbortController();
+  /**
+   * The editor's shadow root is open (tests and assistive tools reach in), so a page script could
+   * dispatch clicks or submits at it. Actions therefore need a real user input: a click or key the
+   * browser itself produced, inside the editor, shortly before a submit.
+   */
+  private lastUserInput = -Infinity;
   private key: string | null = null;
   private legacyKey: string | null = null;
   private lastUrl = location.href;
@@ -348,14 +354,17 @@ class LayoutEditor {
       // Browsers without popovers keep the toolbar in the page.
     }
     const { signal } = this.ui;
+    for (const type of ["pointerdown", "click", "keydown"]) {
+      this.root.addEventListener(type, (event) => { if (event.isTrusted) this.lastUserInput = performance.now(); }, { capture: true, signal });
+    }
     this.root.addEventListener("click", (event) => this.action(event), { signal });
     this.element<HTMLFormElement>(".save").addEventListener("submit", (event) => {
       event.preventDefault();
-      void this.save();
+      if (this.userInitiated(event)) void this.save();
     }, { signal });
     this.element<HTMLFormElement>(".note-form").addEventListener("submit", (event) => {
       event.preventDefault();
-      this.addNote();
+      if (this.userInitiated(event)) this.addNote();
     }, { signal });
     this.root.addEventListener("change", (event) => this.control(event), { signal });
     this.element(".handle").addEventListener("pointerdown", (event: PointerEvent) => this.startDrag(event), { signal });
@@ -375,11 +384,11 @@ class LayoutEditor {
     }, { signal });
     this.element<HTMLFormElement>(".filter-form").addEventListener("submit", (event) => {
       event.preventDefault();
-      this.submitFilter();
+      if (this.userInitiated(event)) this.submitFilter();
     }, { signal });
     this.element<HTMLFormElement>(".text-form").addEventListener("submit", (event) => {
       event.preventDefault();
-      this.submitText();
+      if (this.userInitiated(event)) this.submitText();
     }, { signal });
     for (const mode of ["position", ...RESIZE_HANDLES] as const) {
       const handle = mode === "position" ? this.element(".position-handle") :
@@ -1105,8 +1114,12 @@ class LayoutEditor {
     this.element(".text-form").hidden = true;
   }
 
+  private userInitiated(event: Event): boolean {
+    return event.isTrusted && (event.type !== "submit" || performance.now() - this.lastUserInput < 2000);
+  }
+
   private action(event: Event): void {
-    if (this.saving) return;
+    if (this.saving || !event.isTrusted) return;
     const button = (event.target as HTMLElement).closest<HTMLButtonElement>("button");
     const action = button?.dataset.action;
     if (!action) return;
@@ -1804,7 +1817,7 @@ class LayoutEditor {
     } else if (text === plainTextOf(node)) {
       this.message = "That is already the text.";
     } else if (this.setSingleEdit("text", node, (target) => ({ kind: "text", target, text }), "This text can’t be replaced here.")) {
-      this.message = "Text replaced. Only you see this change.";
+      this.message = "Text replaced. Only you see this change; the site itself is not edited.";
       this.closeTools();
     }
     this.render();
