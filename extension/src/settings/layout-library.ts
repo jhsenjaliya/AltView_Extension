@@ -116,6 +116,12 @@ export class LayoutLibrary {
     return this.current.view?.choice ?? "custom";
   }
 
+  /** The site-wide switch also governs saved layouts; a disabled switch means there is nothing to turn off. */
+  private get siteOn(): boolean {
+    const toggle = element<HTMLInputElement>("siteAlternateViewEnabled");
+    return toggle.disabled || toggle.checked;
+  }
+
   private get editing(): boolean {
     return element("createAltView").dataset.editing === "true";
   }
@@ -131,11 +137,13 @@ export class LayoutLibrary {
     const current = this.onCurrentDomain;
     const builtIn = this.sites.supportsBuiltIn;
     const enabled = this.sites.enabled;
-    const builtInEnabled = element<HTMLInputElement>("siteAlternateViewEnabled").checked;
+    const siteSwitch = element<HTMLInputElement>("siteAlternateViewEnabled");
+    const builtInEnabled = siteSwitch.checked;
+    const siteOn = this.siteOn;
     const entries = this.entries.filter((entry) => entry.domain === selected ||
       (current && entry.key === this.current?.key));
     const view = this.current?.view;
-    const customActive = this.choice === "custom" && Boolean(this.current?.layout) && this.current?.customEnabled === true;
+    const customActive = siteOn && this.choice === "custom" && Boolean(this.current?.layout) && this.current?.customEnabled === true;
     const bundledActive = builtIn && builtInEnabled && !view?.paused && (!view || this.choice === "built-in");
     const originalActive = !enabled || Boolean(view?.paused) || (!customActive && !bundledActive);
     const hasChoice = Boolean(this.current?.layout || builtIn);
@@ -148,9 +156,7 @@ export class LayoutLibrary {
     element<HTMLButtonElement>("layoutChooseBuiltIn").disabled = this.busy || !enabled || this.editing;
     element("currentLayoutContext").hidden = !current || (!hasChoice && !view?.paused);
     element("layoutBrowsing").hidden = !this.current || current || !selected;
-    document.getElementById("createAltViewHeading")?.closest("section")?.toggleAttribute(
-      "hidden", Boolean(this.current && (!current || (this.current.layout && !this.editing))),
-    );
+    this.renderCreate(current, siteOn);
 
     if (current && this.current) {
       const address = layoutSiteUrl(this.current.tab.url);
@@ -160,16 +166,17 @@ export class LayoutLibrary {
       original.setAttribute("aria-pressed", String(originalActive && !this.editing));
       altView.setAttribute("aria-pressed", String(!originalActive && !this.editing));
       original.disabled = this.busy || !enabled || this.editing;
-      altView.disabled = original.disabled || (this.choice === "built-in" && !builtInEnabled);
-      element("currentLayoutStatus").textContent = !enabled ? "AltView is disabled." : this.editing ?
+      altView.disabled = original.disabled || !siteOn || (this.choice === "built-in" && !builtInEnabled);
+      element("currentLayoutStatus").textContent = !enabled ? "AltView is disabled." : !siteOn ? "AltView is off for this website." : this.editing ?
         "Editing on the current page." : originalActive ? "Showing the original website." :
         customActive ? "Showing " + this.current.layout?.name : "Showing the built-in view.";
     }
 
     const list = element("savedLayoutList");
     list.hidden = entries.length === 0;
+    // Card buttons also depend on the site switch and on whether Create is blocked.
     const signature = JSON.stringify([entries, current ? this.current?.key : null, customActive,
-      enabled, this.editing, this.busy]);
+      enabled, this.editing, this.busy, siteOn, element("createAltView").dataset.blocked ?? ""]);
     if (signature === this.renderedCards) return;
     this.renderedCards = signature;
     const focusedId = (document.activeElement as HTMLElement | null)?.dataset.layoutAction;
@@ -178,6 +185,32 @@ export class LayoutLibrary {
       .find((control) => control.dataset.layoutAction === focusedId)?.focus();
     if (this.reviewed && !entries.some((entry) => entry.key === this.reviewed?.key &&
         JSON.stringify(entry.layout) === JSON.stringify(this.reviewed.layout))) this.closeReview();
+  }
+
+  /**
+   * "Create a layout" is always visible. A page holds one saved layout (keyed by page), so on a page
+   * that already has one the button edits it rather than starting a second one.
+   */
+  private renderCreate(onCurrentPage: boolean, siteOn: boolean): void {
+    const start = element<HTMLButtonElement>("createAltView");
+    const hint = element("createAltViewHint");
+    const hasLayout = onCurrentPage && Boolean(this.current?.layout);
+    const reason = !this.current ? "Open a regular website to create a layout." :
+      !onCurrentPage ? "Open a page on this site to create a layout." :
+      !this.sites.enabled ? "Turn on AltView to create a layout." :
+      !siteOn ? "AltView is off for this website. Turn it on in Site preferences to create a layout." : "";
+    const label = hasLayout ? "Edit this page’s layout" : "Create AltView";
+    // layout-authoring.ts reads these when it refreshes the button state.
+    start.dataset.blocked = reason ? "true" : "";
+    start.dataset.label = label;
+    if (!this.editing) {
+      start.title = label;
+      start.setAttribute("aria-label", label);
+      start.disabled = Boolean(reason);
+    }
+    const text = reason || (hasLayout ? "This page already has a layout. This edits it; it does not add another." : "");
+    hint.textContent = text;
+    hint.hidden = !text;
   }
 
   private card(entry: SavedLayoutEntry, isCurrent: boolean, currentActive: boolean): HTMLElement {
@@ -207,11 +240,11 @@ export class LayoutLibrary {
     if (isCurrent) {
       if (!currentActive) {
         const use = action("use", "Use this layout", () => void this.setView("custom", false), "icon-play");
-        use.disabled = this.busy || !this.sites.enabled || this.editing;
+        use.disabled = this.busy || !this.sites.enabled || !this.siteOn || this.editing;
         actions.append(use);
       }
       const edit = action("edit", "Edit on page", () => element<HTMLButtonElement>("createAltView").click(), "icon-edit");
-      edit.disabled = !this.sites.enabled || this.editing;
+      edit.disabled = !this.sites.enabled || this.editing || element<HTMLButtonElement>("createAltView").dataset.blocked === "true";
       actions.append(edit);
     } else {
       const use = action("use", entry.enabled ? "Pause layout" : "Resume layout", () => void this.mutate(entry, "enabled", {

@@ -59,8 +59,8 @@ export function initializeLayoutAuthoring(activeTab?: () => { id: number; url: s
     pickedPreview = state?.preview ? state : undefined;
     keep.hidden = !pickedPreview;
     suggest.disabled = !modelReady || !!request || !prompt.value.trim() || !!pickedPreview;
-    start.disabled = starting || !!state?.active;
-    start.title = state?.active ? "Creation mode is on" : "Create AltView";
+    start.disabled = starting || !!state?.active || start.dataset.blocked === "true";
+    start.title = state?.active ? "Creation mode is on" : start.dataset.label || "Create AltView";
     start.setAttribute("aria-label", start.title);
     const editing = String(starting || !!state?.active);
     if (start.dataset.editing !== editing) {
@@ -150,9 +150,13 @@ export function initializeLayoutAuthoring(activeTab?: () => { id: number; url: s
   });
 
   back.addEventListener("click", async () => {
-    const selected = activeTab?.();
-    const tab = selected ? await chrome.tabs.get(selected.id) : (await chrome.tabs.query({ active: true, currentWindow: true }))[0];
-    if (tab?.id === tabId) await closeConfiguration(tab.windowId);
+    try {
+      const selected = activeTab?.();
+      const tab = selected ? await chrome.tabs.get(selected.id) : (await chrome.tabs.query({ active: true, currentWindow: true }))[0];
+      if (tab?.id === tabId) await closeConfiguration(tab.windowId);
+    } catch {
+      // The tab closed since the last refresh; the next refresh clears the editor state.
+    }
   });
 
   mode.addEventListener("click", async () => {

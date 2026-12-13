@@ -6,6 +6,7 @@ import {
   supportsAlternateSiteView, type SiteViewConfiguration,
 } from "../shared/site-view-catalog";
 import { saveUserPreferences } from "../shared/storage";
+import { listedSiteDomains, pruneDomainSettings } from "./site-list";
 import type { DomainSettings, UserPreferences } from "../shared/types";
 
 function element<T extends HTMLElement>(id: string): T {
@@ -19,7 +20,7 @@ export class SitePreferencesController {
   private draft: Record<string, DomainSettings> = {};
   private catalog: SiteViewConfiguration[] = BUNDLED_SITE_VIEW_CATALOG;
   private selected = "";
-  private knownSites = new Set<string>(["google.com"]);
+  private added = new Set<string>();
   private layoutDomains = new Set<string>();
   private selectionTouched = false;
   private loaded = false;
@@ -130,15 +131,24 @@ export class SitePreferencesController {
   private resolveListedDomain(hostname: string): string {
     const domain = normalizeSiteDomain(hostname);
     if (!domain) return "";
-    if (this.knownSites.has(domain) || this.layoutDomains.has(domain)) return domain;
-    const match = Array.from(new Set([...this.knownSites, ...this.layoutDomains]))
+    const listed = this.listedDomains();
+    if (listed.has(domain)) return domain;
+    const match = Array.from(listed)
       .filter((known) => matchesDomain(domain, known))
       .sort((a, b) => b.length - a.length)[0];
     if (match) return match;
-    if (/(^|\.)google\.[a-z.]+$/.test(domain) && this.knownSites.has("google.com")) {
+    if (/(^|\.)google\.[a-z.]+$/.test(domain) && listed.has("google.com")) {
       return "google.com";
     }
     return domain;
+  }
+
+  /** Websites worth listing, not counting the current tab's domain. */
+  private listedDomains(): Set<string> {
+    return listedSiteDomains({
+      catalog: this.catalog.map((entry) => entry.domain), layoutDomains: this.layoutDomains,
+      added: this.added, draft: this.draft, prefs: this.prefs,
+    });
   }
 
   get currentDomain(): string { return this.resolveListedDomain(this.lastActiveHostname); }
@@ -149,26 +159,35 @@ export class SitePreferencesController {
   }
 
   setLayoutDomains(domains: Set<string>): void {
+    const emptied = [...this.layoutDomains].filter((domain) => !domains.has(domain));
     this.layoutDomains = domains;
+    // A site whose last layout is gone loses the switch it only had for those layouts.
+    let draft = this.draft;
+    for (const domain of emptied) {
+      if (supportsAlternateSiteView(getSiteViewConfiguration(domain, this.catalog))) continue;
+      draft = pruneDomainSettings(draft, domain, this.added.has(domain));
+    }
+    const pruned = draft !== this.draft;
+    this.draft = draft;
+    if (this.selected && !this.listedDomains().has(this.selected) && this.selected !== this.currentDomain) {
+      this.selected = "";
+      this.selectionTouched = false;
+    }
     if (!this.selectionTouched) this.selected = this.currentDomain;
     this.render(false);
+    if (pruned && this.loaded && this.validate()) void this.persistDomainSettings();
   }
 
   load(prefs: UserPreferences, activeHostname: string): void {
     this.prefs = prefs;
     this.aiOverviewSide = prefs.googleSearchAiOverviewSide;
     this.draft = structuredClone(prefs.domainSettings);
-    for (const domain of [...Object.keys(this.draft), ...prefs.allowedDomains, ...prefs.blockedDomains, ...prefs.siteViewsExcludedDomains]) {
-      const normalized = normalizeSiteDomain(domain);
-      if (normalized) this.knownSites.add(normalized);
-    }
     this.lastActiveHostname = activeHostname || this.lastActiveHostname;
     this.loaded = true;
     this.selectActiveDomain(this.lastActiveHostname);
     this.render();
     void loadSiteViewCatalog().then((catalog) => {
       this.catalog = catalog;
-      catalog.forEach((entry) => this.knownSites.add(entry.domain));
       this.selectActiveDomain(this.lastActiveHostname);
       // Refresh copy without discarding the selected site or unsaved permission edits.
       this.render(false);
@@ -180,10 +199,6 @@ export class SitePreferencesController {
     this.prefs = prefs;
     this.aiOverviewSide = prefs.googleSearchAiOverviewSide;
     this.draft = structuredClone(prefs.domainSettings);
-    for (const domain of [...Object.keys(this.draft), ...prefs.allowedDomains, ...prefs.blockedDomains, ...prefs.siteViewsExcludedDomains]) {
-      const normalized = normalizeSiteDomain(domain);
-      if (normalized) this.knownSites.add(normalized);
-    }
     const editingInvalid = Boolean(this.patternError()) || (typeof document !== "undefined" && document.activeElement === this.patterns);
     this.render(!editingInvalid);
   }
@@ -260,7 +275,7 @@ export class SitePreferencesController {
     const domain = normalizeSiteDomain(input.value);
     input.setCustomValidity(domain ? "" : "Enter a domain, such as example.com.");
     if (!domain) { input.reportValidity(); return; }
-    this.knownSites.add(domain);
+    this.added.add(domain);
     this.selected = domain;
     this.selectionTouched = true;
     this.draft[domain] ??= {};
@@ -278,9 +293,13 @@ export class SitePreferencesController {
     emptyOption.value = "";
     emptyOption.textContent = "Select a website";
     const current = this.currentDomain;
-    const domains = new Set([...this.knownSites, ...this.layoutDomains]);
+    const domains = this.listedDomains();
     if (current) domains.add(current);
-    if (this.selected) domains.add(this.selected);
+    if (this.selected && !domains.has(this.selected)) {
+      // The selected site stopped qualifying (for example its last layout was deleted).
+      this.selected = current;
+      this.selectionTouched = false;
+    }
     const makeOption = (domain: string) => {
       const option = document.createElement("option");
       option.value = domain;
@@ -320,21 +339,26 @@ export class SitePreferencesController {
     }
 
     const configuration = getSiteViewConfiguration(this.selected, this.catalog);
-    const preferences = getDomainPreferences(this.selected, { ...this.prefs, domainSettings: this.draft }, configuration.alternateView.adapterIds);
     const supported = supportsAlternateSiteView(configuration);
+    // The switch is site-wide: it covers the built-in view and the user's saved layouts.
+    const hasLayouts = this.layoutDomains.has(this.selected);
+    const switchable = supported || hasLayouts;
+    const preferences = getDomainPreferences(this.selected, { ...this.prefs, domainSettings: this.draft },
+      supported ? configuration.alternateView.adapterIds : []);
     const google = configuration.alternateView.adapterIds.includes("google-search-ai-overview");
     const name = document.getElementById("builtInLayoutName");
-    if (name) name.textContent = supported ? google ? "Search split view" : "Verse study" : "Alternate site view";
+    if (name) name.textContent = supported ? google ? "Search split view" : "Verse study" : hasLayouts ? "AltView for this site" : "Alternate site view";
     this.boxes.disabled = false;
     element<HTMLDivElement>("siteViewDescription").textContent = supported
-      ? configuration.alternateView.description
+      ? configuration.alternateView.description + (hasLayouts ? " Also applies your saved layouts." : "")
+      : hasLayouts ? "Apply your saved layouts on this site."
       : configuration.alternateView.adapterIds.length ? "This alternate view requires a supported extension adapter." : configuration.alternateView.description;
     element<HTMLDivElement>("siteViewTags").replaceChildren(...configuration.alternateView.tags.map((text) => {
       const tag = document.createElement("span"); tag.className = "site-view-tag"; tag.textContent = text; return tag;
     }));
     element<HTMLDivElement>("contentBoxDescription").textContent = configuration.contentBoxes.description;
-    alternate.disabled = !supported;
-    alternate.checked = supported && preferences.alternateViewEnabled;
+    alternate.disabled = !switchable;
+    alternate.checked = switchable && preferences.alternateViewEnabled;
     element<HTMLDivElement>("googleSearchLayout").hidden = !supported || !google;
 
     const sideContainer = element<HTMLElement>("googleSearchAiOverviewSide");
@@ -356,13 +380,13 @@ export class SitePreferencesController {
     maximizeToggle.checked = this.prefs.googleSearchMaximizeContentSpace;
     maximizeToggle.disabled = !alternate.checked;
     if (updateControls || selectedBefore !== this.selected) {
-      alternate.checked = supported && preferences.alternateViewEnabled;
+      alternate.checked = switchable && preferences.alternateViewEnabled;
       this.boxes.checked = preferences.contentBoxesEnabled;
       this.scope.value = preferences.contentBoxUrlPatterns.length ? "matching" : "all";
       this.patterns.value = preferences.contentBoxUrlPatterns.join("\n");
       element<HTMLDivElement>("siteRuleError").textContent = "";
     }
-    if (!supported) alternate.checked = false;
+    if (!switchable) alternate.checked = false;
     const contentBoxesRow = document.getElementById("siteContentBoxesRow");
     const contentBoxesVisible = !contentBoxesRow || !contentBoxesRow.hidden;
     const showContentControls = contentBoxesVisible && this.boxes.checked;

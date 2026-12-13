@@ -37,7 +37,7 @@
       body {
         margin: 0;
         width: 100%;
-        min-width: 320px;
+        min-width: 240px;
         max-width: 100%;
         height: 100%;
         min-height: 100vh;
@@ -76,7 +76,7 @@
       .header {
         position: relative;
         padding: 14px 14px 10px;
-        padding-right: 96px;
+        padding-right: 84px;
         border-bottom: 1px solid var(--line);
         background: linear-gradient(180deg, #ffffff, #f6f9ff);
         flex-shrink: 0;
@@ -160,6 +160,7 @@
       }
 
       .title {
+        overflow-wrap: anywhere;
         margin: 6px 0 0;
         font-size: 19px;
         line-height: 1.2;
@@ -229,6 +230,7 @@
 
       .toggle-field {
         display: flex;
+        flex-wrap: wrap;
         align-items: center;
         justify-content: space-between;
         gap: 10px;
@@ -268,9 +270,11 @@
       }
 
       .layout-context { position: sticky; top: 0; z-index: 1; display: grid; gap: 8px; margin: 6px 0 14px; padding: 12px; background: var(--surface-soft); border-radius: var(--radius-sm); }
-      .layout-switch { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+      .layout-switch { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 112px), 1fr)); gap: 4px; }
       .layout-switch button[aria-pressed="true"] { color: #224da5; background: #e8f0ff; border-color: #a3bbe5; }
       .layout-switch .ghost-btn { min-width: 0; }
+      .authoring-actions .ghost-btn, .layout-switch .ghost-btn, .layout-confirm .ghost-btn, .site-add .ghost-btn, .layout-review .ghost-btn { height: auto; min-height: 38px; padding-block: 8px; line-height: 1.2; white-space: normal; }
+      .authoring-actions .ghost-btn.icon-action { height: 38px; padding: 0; }
       .layout-card { display: grid; gap: 7px; min-width: 0; padding: 12px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface); overflow-wrap: anywhere; }
       .layout-card[data-active="true"] { border-color: #a8bee8; background: #f7faff; }
       .layout-card h3, .layout-review h3 { font-size: 14px; margin: 0; }
@@ -285,10 +289,10 @@
       .layout-review code { overflow-wrap: anywhere; }
       .layout-card summary { color: var(--brand); cursor: pointer; font-size: 12px; }
       .layout-icon { width: 15px; height: 15px; vertical-align: -3px; margin-right: 4px; }
-      .layout-site-label { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+      .layout-site-label { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
       .site-picker #siteDomain { grid-column: 1 / -1; }
-      .layout-editor { margin-top: 10px; }
-      .layout-editor > h2 { display: none; }
+      .layout-editor { display: grid; gap: 8px; }
+      .layout-editor .hint { margin: 0; }
 
       .site-preferences { background: var(--surface); }
       .site-picker { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 8px; margin: 12px 0; }
@@ -312,7 +316,8 @@
         color: var(--brand);
         vertical-align: middle;
       }
-      .site-add { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
+      .site-add { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
+      .site-add .control { flex: 1 1 120px; width: auto; }
       .site-preference-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 13px 0; border-top: 1px solid var(--line); }
       .site-preference-row > label { min-width: 0; flex: 1; }
       .site-description { font-size: 12px; line-height: 1.45; color: var(--muted); margin-top: 3px; overflow-wrap: anywhere; }
@@ -398,7 +403,7 @@
 
       .size-stats {
         display: grid;
-        grid-template-columns: 1fr 1fr;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 130px), 1fr));
         gap: 6px;
         font-size: 11px;
         color: var(--muted);
@@ -414,11 +419,11 @@
       }
 
       .tile-grid.five-col {
-        grid-template-columns: repeat(5, minmax(0, 1fr));
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 48px), 1fr));
       }
 
       .tile-grid.three-col {
-        grid-template-columns: repeat(3, minmax(0, 1fr));
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 72px), 1fr));
       }
 
       .tile-btn {
@@ -426,6 +431,8 @@
         background: #fff;
         border-radius: 12px;
         min-height: 56px;
+        min-width: 0;
+        overflow-wrap: anywhere;
         padding: 8px;
         display: grid;
         place-items: center;
@@ -559,7 +566,7 @@
       }
 
       .ghost-btn {
-        min-width: 76px;
+        min-width: min(76px, 100%);
         height: 38px;
         border-radius: 11px;
         border: 1px solid #c8d6ef;
@@ -580,7 +587,7 @@
         font-weight: 700;
         font-size: 14px;
         padding: 10px 16px;
-        min-width: 112px;
+        min-width: min(112px, 100%);
         cursor: pointer;
       }
 
@@ -690,6 +697,43 @@
         <p class="hint" id="adapterSafetyStatus" role="status" hidden></p>
 
         <section class="form">
+          <section class="section layout-editor" aria-labelledby="createAltViewHeading">
+            <h2 class="section-title" id="createAltViewHeading">Create a layout</h2>
+            <div class="authoring-actions">
+              <button class="ghost-btn icon-action" id="createAltView" type="button" aria-label="Create AltView" title="Create AltView">
+                <svg class="layout-icon" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><use href="#icon-edit"/></svg>
+              </button>
+            </div>
+            <p class="hint" id="createAltViewStatus" role="status">Create a layout for the current page.</p>
+    <p class="hint" id="createAltViewHint" role="status" hidden></p>
+            <div class="authoring-actions" id="createAltViewManage" hidden>
+              <button class="ghost-btn" id="createAltViewEnhanceMode" type="button" hidden>Enhance</button>
+              <button class="ghost-btn" id="createAltViewBackToPage" type="button" hidden>Back to page</button>
+            </div>
+            <div class="authoring-enhance" id="createAltViewEnhance" hidden>
+              <label class="label" for="createAltViewScope">Apply to</label>
+              <select class="control" id="createAltViewScope">
+                <option value="selection" disabled>Pick an element on the page</option>
+                <option value="page" selected>Whole page</option>
+              </select>
+              <label class="label" for="createAltViewPrompt">What would you like to add or improve?</label>
+              <textarea id="createAltViewPrompt" maxlength="1000" rows="3" placeholder="Add a jump list of the page headings."></textarea>
+              <p class="hint" id="createAltViewAIStatus"></p>
+              <div class="authoring-actions">
+                <button class="ghost-btn" id="createAltViewSuggest" type="button" disabled>Preview with on-device AI</button>
+              </div>
+              <div class="authoring-actions" id="createAltViewReview" hidden>
+                <button class="ghost-btn" id="createAltViewKeep" type="button">Keep change</button>
+                <button class="ghost-btn" id="createAltViewRevert" type="button">Revert preview</button>
+              </div>
+              <div class="authoring-actions" aria-label="Manual enhancements">
+                <button class="ghost-btn" id="createAltViewIndex" type="button">Add heading index</button>
+                <button class="ghost-btn" id="createAltViewEmphasis" type="button">Emphasize headings</button>
+                <button class="ghost-btn" id="createAltViewNote" type="button">Add text as note</button>
+              </div>
+            </div>
+          </section>
+
           <section class="section site-preferences" aria-labelledby="sitePreferencesHeading">
             <h2 class="section-title" id="sitePreferencesHeading">Site preferences</h2>
             <div class="site-picker">
@@ -791,41 +835,6 @@
               <p class="hint">Paste the JSON into GitHub’s new-file editor, propose the file on a new branch, then open a draft pull request.</p>
               <details><summary>File path on GitHub</summary><code id="contributionFile"></code></details>
             </section>
-          <section class="layout-editor" aria-labelledby="createAltViewHeading">
-            <h2 class="section-title" id="createAltViewHeading">Create a layout</h2>
-            <div class="authoring-actions">
-              <button class="ghost-btn icon-action" id="createAltView" type="button" aria-label="Create AltView" title="Create AltView">
-                <svg class="layout-icon" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><use href="#icon-edit"/></svg>
-              </button>
-            </div>
-            <p class="hint" id="createAltViewStatus" role="status">Create a layout for the current page.</p>
-            <div class="authoring-actions" id="createAltViewManage" hidden>
-              <button class="ghost-btn" id="createAltViewEnhanceMode" type="button" hidden>Enhance</button>
-              <button class="ghost-btn" id="createAltViewBackToPage" type="button" hidden>Back to page</button>
-            </div>
-            <div class="authoring-enhance" id="createAltViewEnhance" hidden>
-              <label class="label" for="createAltViewScope">Apply to</label>
-              <select class="control" id="createAltViewScope">
-                <option value="selection" disabled>Pick an element on the page</option>
-                <option value="page" selected>Whole page</option>
-              </select>
-              <label class="label" for="createAltViewPrompt">What would you like to add or improve?</label>
-              <textarea id="createAltViewPrompt" maxlength="1000" rows="3" placeholder="Add a jump list of the page headings."></textarea>
-              <p class="hint" id="createAltViewAIStatus"></p>
-              <div class="authoring-actions">
-                <button class="ghost-btn" id="createAltViewSuggest" type="button" disabled>Preview with on-device AI</button>
-              </div>
-              <div class="authoring-actions" id="createAltViewReview" hidden>
-                <button class="ghost-btn" id="createAltViewKeep" type="button">Keep change</button>
-                <button class="ghost-btn" id="createAltViewRevert" type="button">Revert preview</button>
-              </div>
-              <div class="authoring-actions" aria-label="Manual enhancements">
-                <button class="ghost-btn" id="createAltViewIndex" type="button">Add heading index</button>
-                <button class="ghost-btn" id="createAltViewEmphasis" type="button">Emphasize headings</button>
-                <button class="ghost-btn" id="createAltViewNote" type="button">Add text as note</button>
-              </div>
-            </div>
-          </section>
             <div class="site-preference-row" id="siteContentBoxesRow" data-feature-stage="beta" hidden>
               <label for="siteContentBoxesEnabled">
                 <span class="label">Show my content <span class="beta-badge">Beta</span></span>

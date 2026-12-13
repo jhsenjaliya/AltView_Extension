@@ -13,6 +13,7 @@ import {
   type LayoutEdit,
   type SavedLayout,
 } from "../shared/layout-authoring";
+import { isAlternateSiteViewEnabled } from "../shared/domain-settings";
 import { getUserPreferences, STORAGE_KEYS } from "../shared/storage";
 import type { Rect } from "../shared/types";
 import { TransactionLedger } from "./adapters/transaction-ledger";
@@ -162,6 +163,7 @@ class LayoutEditor {
   private replayTimer = 0;
   private resizeTimer = 0;
   private enabled = false;
+  private siteOff = false;
   private picking = false;
   private comparing = false;
   private selected: HTMLElement | null = null;
@@ -302,7 +304,16 @@ class LayoutEditor {
     if (changed || libraryChanged || (area === "sync" && changes[STORAGE_KEYS.USER_PREFERENCES])) void this.loadScope();
   };
 
+  /** Never rejects: the background worker or storage can be unreachable (for example after an extension reload). */
   private async loadScope(): Promise<void> {
+    try {
+      await this.loadScopeUnsafe();
+    } catch {
+      // The next route, storage or pageshow event retries.
+    }
+  }
+
+  private async loadScopeUnsafe(): Promise<void> {
     const generation = ++this.scopeLoad;
     window.clearTimeout(this.replayTimer);
     const href = this.lastUrl;
@@ -321,7 +332,9 @@ class LayoutEditor {
     const keys = pageLayoutStorageKeys(key, legacy);
     const [prefs, values] = await Promise.all([getUserPreferences(), chrome.storage.local.get(keys)]);
     if (generation !== this.scopeLoad || location.href !== href) return;
-    this.enabled = prefs.enabled;
+    // The per-site "AltView" switch also governs saved layouts; with it off the page stays original.
+    this.siteOff = !isAlternateSiteViewEnabled(location.hostname, prefs, []);
+    this.enabled = prefs.enabled && !this.siteOff;
     if (!this.enabled) {
       this.active = false;
       this.resetDraft();
@@ -390,12 +403,16 @@ class LayoutEditor {
     }
     if (data.command === "start") {
       void this.loadScope().then(() => {
-        if (data.url !== location.href || !this.key) {
+        if (data.url !== location.href) {
           reply({ ok: false, reason: "The URL changed. Try Create AltView again on the new page." });
           return;
         }
+        if (!this.key) {
+          reply({ ok: false, reason: "AltView could not load this page’s layout settings. Reload the page and try again." });
+          return;
+        }
         if (!this.enabled) {
-          reply({ ok: false, reason: "Turn on AltView to create a layout." });
+          reply({ ok: false, reason: this.siteOff ? "AltView is off for this website. Turn it on in Site preferences to create a layout." : "Turn on AltView to create a layout." });
           return;
         }
         if (!pageTarget()) {
