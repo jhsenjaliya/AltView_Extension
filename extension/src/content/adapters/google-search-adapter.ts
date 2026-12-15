@@ -6,6 +6,7 @@ import { GoogleEdgePanel, HOVER_CLOSE_DELAY_MS } from "./google-edge-panel";
 import { AiOverviewExpander, GOOGLE_AI_ANSWER_EXPANDER } from "./google-ai-expansion";
 import { AiOverviewPin, PINNED_ATTRIBUTE } from "./google-ai-pin";
 import { findSideSections, hasRenderedContent } from "./google-sections";
+import { LEGACY_COLUMN_PLAN, nativeStartLine, planColumns, type ColumnPlan } from "./google-grid-plan";
 import {
   attachGoogleToolbarControl,
   canPlaceGoogleToolbar,
@@ -154,6 +155,8 @@ export class GoogleSearchAdapter implements SiteAdapter {
   readonly version = 1;
   private readonly ledger = new TransactionLedger();
   private transformed = false;
+  /** Grid lines for the panes, resolved from the page's own tracks before the first write. */
+  private columnPlan: ColumnPlan | null = null;
   private currentTarget: HTMLElement | null = null;
   // Expands Google's collapsed AI Overview once the layout is active (google-ai-expansion.ts).
   private readonly expander = new AiOverviewExpander();
@@ -475,6 +478,13 @@ export class GoogleSearchAdapter implements SiteAdapter {
         : "";
     const isGrid = computedDisplay === "grid";
     const isFlex = computedDisplay === "flex" || computedDisplay === "inline-flex";
+    // Read from the page's own tracks before any write below changes them.
+    const plan = isGrid ? this.resolveColumnPlan(rcnt, centerCol) : LEGACY_COLUMN_PLAN;
+    if (!plan) {
+      this.abortReason = "INSUFFICIENT_LAYOUT_SPACE";
+      return false;
+    }
+    this.columnPlan = plan;
 
     // Allow main results container to leverage available viewport width
     if (!keepNativeResults && rcnt !== doc.body) {
@@ -584,7 +594,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
         this.ledger.setStyle(centerCol, "display", "block", "important");
         this.ledger.setStyle(centerCol, "visibility", "visible", "important");
         this.ledger.setStyle(centerCol, "opacity", "1", "important");
-        this.ledger.setStyle(centerCol, "grid-column", "2 / span 12", "important");
+        this.ledger.setStyle(centerCol, "grid-column", plan.results, "important");
         this.ledger.setStyle(centerCol, "grid-row", paneRow, "important");
         this.ledger.setStyle(centerCol, "align-self", "start", "important");
         this.ledger.setStyle(centerCol, "float", "left", "important");
@@ -604,7 +614,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
       this.ledger.setStyle(aiUnit, "display", "block", "important");
       this.ledger.setStyle(aiUnit, "visibility", "visible", "important");
       this.ledger.setStyle(aiUnit, "opacity", "1", "important");
-      this.ledger.setStyle(aiUnit, "grid-column", "14 / -1", "important");
+      this.ledger.setStyle(aiUnit, "grid-column", plan.rail, "important");
       this.ledger.setStyle(aiUnit, "grid-row", paneRow, "important");
       this.ledger.setStyle(aiUnit, "align-self", "start", "important");
       this.ledger.setStyle(aiUnit, "float", "left", "important");
@@ -674,7 +684,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
         this.ledger.setStyle(centerCol, "display", "block", "important");
         this.ledger.setStyle(centerCol, "visibility", "visible", "important");
         this.ledger.setStyle(centerCol, "opacity", "1", "important");
-        this.ledger.setStyle(centerCol, "grid-column", "2 / span 12", "important");
+        this.ledger.setStyle(centerCol, "grid-column", plan.results, "important");
         this.ledger.setStyle(centerCol, "grid-row", paneRow, "important");
         this.ledger.setStyle(centerCol, "align-self", "start", "important");
         this.ledger.setStyle(centerCol, "float", "left", "important");
@@ -692,7 +702,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
       this.ledger.setStyle(rhs, "display", "block", "important");
       this.ledger.setStyle(rhs, "visibility", "visible", "important");
       this.ledger.setStyle(rhs, "opacity", "1", "important");
-      this.ledger.setStyle(rhs, "grid-column", "14 / -1", "important");
+      this.ledger.setStyle(rhs, "grid-column", plan.rail, "important");
       this.ledger.setStyle(rhs, "grid-row", paneRow);
       this.ledger.setStyle(rhs, "align-self", "start");
       this.ledger.setStyle(rhs, "float", "left");
@@ -882,6 +892,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
     this.timeFilterHost = null;
     const outcome = this.restoreContent();
     this.transformed = false;
+    this.columnPlan = null;
     this.currentTarget = null;
     this.mode = null;
     this.panes = null;
@@ -1242,6 +1253,16 @@ export class GoogleSearchAdapter implements SiteAdapter {
   private attachSideHost(doc: Document): HTMLElement | null {
     if (this.sideHost?.isConnected) return this.sideHost;
     if (this.nativeSidePanel(doc)) return null;
+    // Resolved before the host exists or anything is written, from the page's untouched tracks.
+    const gridRcnt = doc.getElementById("rcnt");
+    const gridCenter = doc.getElementById("center_col");
+    this.columnPlan = null;
+    if (gridRcnt && gridCenter && this.layoutParent(gridCenter) === gridRcnt &&
+      doc.defaultView?.getComputedStyle(gridRcnt).display === "grid") {
+      const plan = this.resolveColumnPlan(gridRcnt, gridCenter);
+      if (!plan) return null; // No grid lines fit two columns: the caller declines.
+      this.columnPlan = plan;
+    }
     const host = this.createSideColumn(doc);
     if (!host) return null;
     this.sideActive = true;
@@ -1258,6 +1279,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
       this.layoutParent(host) === rcnt &&
       win?.getComputedStyle(rcnt).display === "grid"
     ) {
+      const plan = this.columnPlan ?? LEGACY_COLUMN_PLAN;
       if (rcnt !== doc.body) {
         this.ledger.setAttribute(rcnt, "data-myspace-managed", "true");
         this.ledger.setStyle(rcnt, "width", "100%", "important");
@@ -1266,11 +1288,11 @@ export class GoogleSearchAdapter implements SiteAdapter {
       }
       const paneRow = String(this.paneRow(rcnt, centerCol, host));
       this.ledger.setAttribute(centerCol, "data-myspace-managed", "true");
-      this.ledger.setStyle(centerCol, "grid-column", "2 / span 12", "important");
+      this.ledger.setStyle(centerCol, "grid-column", plan.results, "important");
       this.ledger.setStyle(centerCol, "grid-row", paneRow, "important");
       this.ledger.setStyle(centerCol, "align-self", "start", "important");
       this.ledger.setAttribute(host, "data-myspace-managed", "true");
-      this.ledger.setStyle(host, "grid-column", "14 / -1", "important");
+      this.ledger.setStyle(host, "grid-column", plan.rail, "important");
       this.ledger.setStyle(host, "grid-row", paneRow, "important");
       this.ledger.setStyle(host, "align-self", "start", "important");
       this.ledger.setStyle(host, "min-width", "0", "important");
@@ -1542,8 +1564,9 @@ export class GoogleSearchAdapter implements SiteAdapter {
     if (!isGrid && !isFlex && overview.nextElementSibling !== results && !this.ledger.relocate(overview, rcnt, results)) {
       return false; // The overview holds a protected root: keep Google's order rather than style a no-op layout.
     }
-    this.ledger.setStyle(overview, "grid-column", "2 / span 12", "important");
-    this.ledger.setStyle(results, "grid-column", "14 / -1", "important");
+    const plan = this.columnPlan ?? LEGACY_COLUMN_PLAN;
+    this.ledger.setStyle(overview, "grid-column", plan.results, "important");
+    this.ledger.setStyle(results, "grid-column", plan.rail, "important");
     for (const property of ["background-image", "background-repeat", "background-position", "background-size"]) {
       this.ledger.setStyle(results, property, overview.style.getPropertyValue(property), "important");
       this.ledger.removeStyle(overview, property);
@@ -1571,6 +1594,20 @@ export class GoogleSearchAdapter implements SiteAdapter {
       }
     }
     return true;
+  }
+
+  /**
+   * Grid lines for the results and the rail, from the tracks Google resolved for #rcnt. Reused
+   * while the layout is applied, because the panes' own writes change what the page reports.
+   * Null when the grid has no room for two columns.
+   */
+  private resolveColumnPlan(rcnt: HTMLElement, centerCol: HTMLElement | null): ColumnPlan | null {
+    if (this.transformed && this.columnPlan) return this.columnPlan;
+    const win = rcnt.ownerDocument.defaultView;
+    if (!win) return LEGACY_COLUMN_PLAN;
+    const grid = win.getComputedStyle(rcnt);
+    const start = centerCol ? nativeStartLine(win.getComputedStyle(centerCol).gridColumnStart) : null;
+    return planColumns(parsePxTracks(grid.gridTemplateColumns), start, Number.parseFloat(grid.columnGap) || 0);
   }
 
   private layoutParent(element: HTMLElement): HTMLElement | null {
@@ -2503,13 +2540,10 @@ export class GoogleSearchAdapter implements SiteAdapter {
     const rcntStyle = rcnt ? doc.defaultView?.getComputedStyle(rcnt) : undefined;
     if (rcnt && centerCol && rcntStyle?.display === "grid" && this.layoutParent(centerCol) === rcnt) {
       // On Google's page grid #center_col can span the full width, so measure the tracks the
-      // column takes (grid-column 14 / -1) rather than the space beside the results.
-      const tracks = parsePxTracks(rcntStyle.gridTemplateColumns);
-      if (!tracks || tracks.length < 14) return true; // Unresolved tracks: no measurement to refuse on.
-      const gap = Number.parseFloat(rcntStyle.columnGap) || 0;
-      const columnTracks = tracks.slice(13);
-      const area = columnTracks.reduce((sum, track) => sum + track, 0) + gap * (columnTracks.length - 1);
-      return area >= minWidthPx;
+      // column takes (the rail's grid lines) rather than the space beside the results.
+      const plan = this.resolveColumnPlan(rcnt, centerCol);
+      if (!plan) return false;
+      return plan.railPx === null || plan.railPx >= minWidthPx; // Unresolved tracks: nothing to refuse on.
     }
     // 652px results + 36px gutter + column + 24px outer margin. Measure beside the pane on the
     // left: once the overview is placed on the left, the results sit in the right column and the

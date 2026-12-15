@@ -1526,7 +1526,7 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
       <div id="searchform" class="YNk70c">
         <a id="logo">Google</a>
       </div>
-      <div id="rcnt" style="display: grid; width: 1600px; grid-template-columns: 260px 36px 36px 300px;">
+      <div id="rcnt" style="display: grid; width: 1600px; grid-template-columns: 260px 700px 36px 400px 100px;">
         <div class="bzXtMb M8OgIe dRpWwb">
           <div id="Odp5De">
             <h2>AI Overview</h2>
@@ -1582,7 +1582,7 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
     adapter = new GoogleSearchAdapter("right");
     adapter.configure({ ...EDGE_PREFERENCES, googleSearchAiOverviewSide: "right" });
     document.body.innerHTML = `
-      <div id="rcnt" style="display: grid; width: 1440px; grid-template-columns: 260px 36px 36px 300px;">
+      <div id="rcnt" style="display: grid; width: 1440px; grid-template-columns: 260px 700px 36px 400px 100px;">
         <div class="bzXtMb M8OgIe dRpWwb">
           <div id="Odp5De">
             <h2>AI Overview</h2>
@@ -1605,8 +1605,8 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
     const applied = adapter.apply(document, probe);
     expect(applied).toBe(true);
 
-    expect(centerCol.style.gridColumn).toBe("2 / span 12");
-    expect(bz.style.gridColumn).toBe("14 / -1");
+    expect(centerCol.style.gridColumn).toBe("2");
+    expect(bz.style.gridColumn).toBe("4 / -1");
   });
 
   const extraSourceCardsHtml = `<div id="extra-sources" style="display:grid!important">

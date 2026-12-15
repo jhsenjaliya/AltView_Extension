@@ -388,6 +388,40 @@ describe("Google side column for extra sections", () => {
     expect(side.style.gridRow).toBe("1");
   });
 
+  it("places the side column on the tracks of Google's five-track grid, not on twenty-column lines", () => {
+    // Regression: lines 2 / span 12 and 14 / -1 do not exist here, so the browser made implicit
+    // one-pixel tracks, the column became a sliver and the safety check restored Google's layout.
+    history.replaceState(null, "", "?q=duckle");
+    document.body.innerHTML = page(
+      result("r1") + section("vid", "Videos") + section("imgs", "Images"),
+      "",
+      "display:grid;grid-template-columns:225.5px 708px 76px 428px 225.5px",
+    );
+    const rcnt = document.getElementById("rcnt")!;
+    const center = document.getElementById("center_col")!;
+    // Google wraps the results in a display:contents div and puts them on lines 2 / -2.
+    const wrapper = document.createElement("div");
+    wrapper.style.display = "contents";
+    rcnt.insertBefore(wrapper, center);
+    wrapper.appendChild(center);
+    center.style.gridColumn = "2 / -2";
+    Object.defineProperty(center, "getBoundingClientRect", {
+      configurable: true,
+      value: () => new DOMRect(226, 178, 708, 1200),
+    });
+
+    const probe = adapter.probe(document);
+    expect(probe.status).toBe("eligible");
+    expect(adapter.apply(document, probe)).toBe(true);
+
+    const side = document.getElementById("myspace-google-side")!;
+    expect(ids(side)).toEqual(["vid", "imgs"]);
+    expect(center.style.gridColumn).toBe("2");
+    expect(side.style.gridColumn).toBe("4 / -1");
+    adapter.restore();
+    expect(center.style.gridColumn).toBe("2 / -2");
+  });
+
   it("keeps the Businesses map and results aligned while maximizing space beside them", () => {
     history.replaceState(null, "", "?q=plumber+near+me");
     const tracks = `260px ${"36px ".repeat(20)}300px`;
