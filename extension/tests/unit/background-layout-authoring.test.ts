@@ -325,3 +325,20 @@ it("pausing a layout leaves a built-in or other-layout page view alone", async (
   await settings({ action: "enabled", id, expected: layout, enabled: true });
   expect(store[key + ":view"]).toEqual({ choice: "custom", paused: false, layout: "altview_layout:site-1" });
 });
+
+it("stores a description, keeps a written one over a generated one, and keeps it when the layout is saved again", async () => {
+  await record();
+  expect(await settings({ action: "describe", id, expected: layout, description: "AI text", auto: true })).toEqual({ ok: true });
+  expect(entries()[0]).toMatchObject({ description: "AI text", descriptionAuto: true });
+  expect(await settings({ action: "describe", id, expected: layout, description: "  My\nreading   view " })).toEqual({ ok: true });
+  expect(entries()[0].description).toBe("My reading view");
+  expect(entries()[0].descriptionAuto).toBeUndefined();
+  // A generated description never replaces one the user wrote.
+  await settings({ action: "describe", id, expected: layout, description: "Other AI text", auto: true });
+  expect(entries()[0].description).toBe("My reading view");
+  // Saving from the page editor without a description field keeps it; an empty field clears it.
+  expect(await save({ id, layout, expected: layout })).toEqual({ ok: true, id });
+  expect(entries()[0].description).toBe("My reading view");
+  expect(await save({ id, layout, expected: layout, description: "" })).toEqual({ ok: true, id });
+  expect(entries()[0].description).toBeUndefined();
+});

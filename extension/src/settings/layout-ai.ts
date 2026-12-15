@@ -30,7 +30,44 @@ export async function aiAvailability(): Promise<Availability> {
   return await api()?.availability(options) ?? "unavailable";
 }
 
-export type ModelSuggestion = { edits: AiEdit[] } | { reason: string };
+const DESCRIPTION_SCHEMA = {
+  type: "object",
+  properties: { description: { type: "string", maxLength: 140 } },
+  required: ["description"],
+  additionalProperties: false,
+};
+
+/**
+ * Writes a one-sentence description of a saved layout with the on-device model. It sees only the
+ * site, the page path and a summary of the edit kinds, never the page's text. Returns null when
+ * the model is not already downloaded, so opening the settings never starts a download.
+ */
+export async function describeLayoutWithModel(
+  facts: { site: string; path: string; scope: string; summary: string; name: string },
+  signal: AbortSignal,
+  allowDownload = false,
+): Promise<string | null> {
+  const model = api();
+  if (!model) return null;
+  const availability = await model.availability(options);
+  if (availability === "unavailable" || (!allowDownload && availability !== "available")) return null;
+  const session = await model.create({ ...options, signal, monitor() {} });
+  try {
+    const result = await session.prompt(
+      "Write one short sentence (at most 18 words) describing what this saved web page layout does for the user. " +
+      "Plain text, no quotes, no markdown, do not start with 'This layout'. Facts: " + JSON.stringify(facts),
+      { responseConstraint: DESCRIPTION_SCHEMA, signal },
+    );
+    const parsed = JSON.parse(result) as { description?: unknown };
+    return typeof parsed.description === "string" ? parsed.description : null;
+  } catch {
+    return null;
+  } finally {
+    session.destroy();
+  }
+}
+
+export type ModelSuggestion ={ edits: AiEdit[] } | { reason: string };
 
 const UNAVAILABLE = "On-device AI is unavailable. Use the toolbar on the page instead.";
 

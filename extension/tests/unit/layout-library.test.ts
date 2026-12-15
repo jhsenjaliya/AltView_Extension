@@ -259,3 +259,31 @@ it("removes the site from the dropdown when its last layout is gone, and asks fo
   await library.refresh();
   expect(setLayoutDomains).toHaveBeenLastCalledWith(new Set());
 });
+
+it("lists each layout on one row with its description, a visible Delete, and a summary when it has none", async () => {
+  const stored: Record<string, unknown> = {
+    ...done,
+    "altview_layout:a": { ...await saved({ savedAt: 2 }, "Described"), description: "Clean reading view" },
+    "altview_layout:b": await saved({ appliesTo: "site", savedAt: 3 }, "Plain"),
+  };
+  const send = vi.fn(async () => ({ ok: true }));
+  vi.stubGlobal("chrome", {
+    storage: { local: { get: vi.fn(async () => stored) }, onChanged: { addListener: vi.fn() } }, runtime: { sendMessage: send },
+  });
+  const library = new LayoutLibrary(sites(), () => ({ id: 7, url }));
+  await library.refresh();
+
+  const rows = Array.from(document.querySelectorAll<HTMLElement>(".layout-row"));
+  expect(rows).toHaveLength(2);
+  const description = (name: string) => rows.find((row) => row.textContent?.includes(name))!.querySelector(".layout-description")!;
+  expect(description("Described").textContent).toBe("Clean reading view");
+  expect(description("Plain").textContent).toBe("Adds a heading index.");
+  expect((description("Plain") as HTMLElement).dataset.source).toBe("summary");
+
+  const remove = document.querySelector<HTMLButtonElement>('[aria-label="Delete Plain"]')!;
+  expect(remove).not.toBeNull();
+  remove.click();
+  Array.from(document.querySelectorAll<HTMLButtonElement>(".layout-confirm button"))
+    .find((node) => node.textContent === "Delete layout")!.click();
+  await vi.waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({ action: "delete", id: "altview_layout:b" })));
+});

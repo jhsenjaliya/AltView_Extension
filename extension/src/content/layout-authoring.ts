@@ -2,7 +2,8 @@ import { setLayoutEditorActive } from "./layout-editor-state";
 import { aiEditsToLayoutEdits, readAiEdits } from "../shared/layout-ai-edits";
 import { isLayoutId, layoutSiteUrl, PAGE_VIEW_SUFFIX, readPageView, type PageView } from "../shared/saved-layouts";
 import {
-  APPLIES_TO, chooseLayout, isDeletedPage, listLayoutEntries, pageContext, readSiteIndex, siteIndexKey, type AppliesTo, type LayoutEntry,
+  APPLIES_TO, chooseLayout, isDeletedPage, listLayoutEntries, MAX_DESCRIPTION_LENGTH, pageContext, readDescription, readSiteIndex,
+  siteIndexKey, type AppliesTo, type LayoutEntry,
 } from "../shared/layout-store";
 import {
   MAX_FILTER_WORDS,
@@ -93,6 +94,11 @@ const MARKUP = `
   .selection-controls { display:flex; flex-wrap:wrap; align-items:center; gap:3px; padding:3px; border-radius:10px;
     max-width:calc(100vw - 8px); width:max-content; }
   .selection-controls button, .selection-controls select { padding:3px 7px; }
+  .tools-menu { bottom:auto; top:calc(100% + 6px); left:auto; right:0; display:flex; flex-wrap:wrap; gap:4px;
+    width:min(300px,calc(100vw - 32px)); }
+  .tools-menu.up { top:auto; bottom:calc(100% + 6px); }
+  .tools-menu p { flex-basis:100%; }
+  [data-action=more-tools] { font-weight:700; min-width:2.2em; }
   .handle, .position-handle { touch-action:none; cursor:grab; padding:5px 8px; }
   .resize-handle { touch-action:none; width:16px; height:16px; padding:0;
     border:2px solid #3a9a79; border-radius:4px; box-shadow:0 1px 4px #0004; }
@@ -102,6 +108,8 @@ const MARKUP = `
   .resize-handle[data-edge=top-right], .resize-handle[data-edge=bottom-left] { cursor:nesw-resize; }
   .resize-handle:hover { background:light-dark(#e3f2eb,#33564c); }
   .save { margin-top:6px; display:flex; align-items:center; gap:5px; flex-wrap:wrap; }
+  .save .describe { display:inline-flex; align-items:center; gap:4px; }
+  .save .description { width:20em; max-width:60vw; }
   .applies { flex-basis:100%; display:flex; align-items:center; gap:4px 12px; flex-wrap:wrap; margin:0; padding:0; border:0; }
   .applies legend { float:left; padding:0 4px 0 0; }
   .applies label { display:inline-flex; align-items:center; gap:4px; }
@@ -124,36 +132,43 @@ const MARKUP = `
 </style>
 <div class="outline" hidden></div><div class="hover" hidden></div><div class="destination" hidden></div><div class="ghost" hidden></div>
 <div class="selection-controls" hidden role="group" aria-label="Adjust selected element">
-  <button type="button" class="handle" hidden aria-label="Drag selected element" title="Reorder among siblings">⠿ Reorder</button>
-  <button type="button" class="position-handle" hidden aria-label="Move selected element into whitespace"
-    title="Drag into free space, or use arrow keys">✥ Position</button>
-  <button type="button" data-action="up">Move earlier</button>
-  <button type="button" data-action="down">Move later</button>
   <button type="button" data-action="hide" title="Hide this element on the page">Hide</button>
   <button type="button" data-action="collapse" title="Replace with a Show button">Collapse</button>
   <button type="button" data-action="relocate" class="relocate"
     title="Drag into another column, or click and then click where it should go">Move to…</button>
-  <select data-control="pin" aria-label="Pin to side" title="Keep this beside the page while you scroll">
-    <option value="">Pin: off</option><option value="left">Pin to left side</option><option value="right">Pin to right side</option>
-  </select>
-  <select data-control="grid" aria-label="Show as grid" title="Show this list in columns">
-    <option value="">Grid: off</option><option value="2">Grid: 2 columns</option><option value="3">Grid: 3 columns</option>
-    <option value="auto">Grid: auto columns</option>
-  </select>
-  <button type="button" data-action="filter" title="Hide or dim list items that mention a word">Hide items…</button>
-  <button type="button" data-action="text" title="Change the words in this element">Edit text</button>
-  <button type="button" data-action="text-smaller" aria-label="Smaller text" title="Smaller text">A−</button>
-  <button type="button" data-action="text-larger" aria-label="Larger text" title="Larger text">A+</button>
-  <select data-control="width" aria-label="Width" title="Width">
-    <option value="">Normal width</option><option value="narrow">Narrow</option><option value="wide">Wide</option>
-  </select>
-  <select data-control="spacing" aria-label="Spacing" title="Spacing">
-    <option value="">Normal spacing</option><option value="compact">Compact</option><option value="roomy">Roomy</option>
-  </select>
-  <button type="button" data-action="parent" data-advanced hidden>Select parent</button>
-  <button type="button" data-action="main" data-advanced hidden>Select main section</button>
   <button type="button" class="reset-block" data-action="reset-block" hidden aria-label="Reset selected block"
     title="Reset this block’s edits">Reset</button>
+  <span class="add more-tools">
+    <button type="button" data-action="more-tools" aria-haspopup="true" aria-expanded="false"
+      aria-label="More actions for the selection" title="More actions">⋯</button>
+    <div class="menu tools-menu" role="group" aria-label="More actions for the selection" hidden>
+      <p class="drag-tip" hidden>Tip: drag the selected block to move it freely.</p>
+      <button type="button" class="handle" hidden aria-label="Drag selected element" title="Reorder among siblings">⠿ Reorder</button>
+      <button type="button" class="position-handle" hidden aria-label="Move selected element into whitespace"
+        title="Drag into free space, or use arrow keys">✥ Position</button>
+      <button type="button" data-action="up">Move earlier</button>
+      <button type="button" data-action="down">Move later</button>
+      <select data-control="pin" aria-label="Pin to side" title="Keep this beside the page while you scroll">
+        <option value="">Pin: off</option><option value="left">Pin to left side</option><option value="right">Pin to right side</option>
+      </select>
+      <select data-control="grid" aria-label="Show as grid" title="Show this list in columns">
+        <option value="">Grid: off</option><option value="2">Grid: 2 columns</option><option value="3">Grid: 3 columns</option>
+        <option value="auto">Grid: auto columns</option>
+      </select>
+      <button type="button" data-action="filter" title="Hide or dim list items that mention a word">Hide items…</button>
+      <button type="button" data-action="text" title="Change the words in this element">Edit text</button>
+      <button type="button" data-action="text-smaller" aria-label="Smaller text" title="Smaller text">A−</button>
+      <button type="button" data-action="text-larger" aria-label="Larger text" title="Larger text">A+</button>
+      <select data-control="width" aria-label="Width" title="Width">
+        <option value="">Normal width</option><option value="narrow">Narrow</option><option value="wide">Wide</option>
+      </select>
+      <select data-control="spacing" aria-label="Spacing" title="Spacing">
+        <option value="">Normal spacing</option><option value="compact">Compact</option><option value="roomy">Roomy</option>
+      </select>
+      <button type="button" data-action="parent" data-advanced hidden>Select parent</button>
+      <button type="button" data-action="main" data-advanced hidden>Select main section</button>
+    </div>
+  </span>
   <form class="tool-form filter-form" hidden aria-label="Word filter">
     <label>Hide items containing <input type="text" class="words" placeholder="for example: sponsored, ad" autocomplete="off"></label>
     <label><input type="radio" name="filter-mode" value="hide" checked> Hide</label>
@@ -218,6 +233,8 @@ ${RESIZE_HANDLES.map(({ edge }) => `<button type="button" class="resize-handle" 
   <p class="meta" role="status"></p>
   <form class="save" hidden>
     <label>Layout name <input class="name" maxlength="60" required value="My layout"></label>
+    <label class="describe">Description <input class="description" maxlength="${MAX_DESCRIPTION_LENGTH}"
+      placeholder="Optional: what is this layout for?" autocomplete="off"></label>
     <fieldset class="applies"><legend>Applies to</legend>
       <label><input type="radio" name="applies" value="page" checked> This page only</label>
       <label><input type="radio" name="applies" value="similar"> <span data-label="similar">Pages like this</span></label>
@@ -332,6 +349,8 @@ class LayoutEditor {
   private drag: Drag | null = null;
   private geometryDrag: GeometryDrag | null = null;
   private suppressDragClick = false;
+  /** A press on the selected block that becomes a position drag once the pointer moves. */
+  private press: { pointer: number; x: number; y: number } | null = null;
   private frame = 0;
   private hover: HTMLElement | null = null;
   private hoverSource: HTMLElement | null = null;
@@ -412,6 +431,29 @@ class LayoutEditor {
       handle.addEventListener("keydown", (event) => this.adjustFromKeyboard(mode, event), { signal });
     }
     window.addEventListener("pointerdown", () => { this.suppressDragClick = false; }, { capture: true, signal });
+    window.addEventListener("pointerdown", (event) => this.pressSelected(event), { capture: true, signal });
+    window.addEventListener("pointermove", (event) => {
+      if (this.press) this.movePress(event);
+      else if (this.geometryDrag?.handle === this.host && this.geometryDrag.pointer === event.pointerId) {
+        cancelAnimationFrame(this.frame);
+        this.frame = requestAnimationFrame(() => this.updateGeometryDrag(event.clientX, event.clientY));
+      }
+    }, { capture: true, signal });
+    window.addEventListener("pointerup", (event) => {
+      if (this.press?.pointer === event.pointerId) this.press = null;
+      if (this.geometryDrag?.handle !== this.host || this.geometryDrag.pointer !== event.pointerId) return;
+      this.updateGeometryDrag(event.clientX, event.clientY);
+      this.endGeometryDrag(true);
+    }, { capture: true, signal });
+    window.addEventListener("pointercancel", (event) => {
+      if (this.press?.pointer === event.pointerId) this.press = null;
+    }, { capture: true, signal });
+    window.addEventListener("dragstart", (event) => {
+      if (this.press || this.geometryDrag?.handle === this.host) event.preventDefault();
+    }, { capture: true, signal });
+    this.host.addEventListener("lostpointercapture", (event) => {
+      if (this.geometryDrag?.handle === this.host && this.geometryDrag.pointer === event.pointerId) this.endGeometryDrag(false);
+    }, { signal });
     window.addEventListener("click", (event) => this.pick(event), { capture: true, signal });
     document.addEventListener("pointermove", (event) => this.hoverAt(event), { capture: true, signal });
     document.addEventListener("keydown", (event) => {
@@ -664,6 +706,7 @@ class LayoutEditor {
     let name = "My layout";
     for (let number = 2; !this.editing && names.has(name); number++) name = "My layout " + number;
     this.element<HTMLInputElement>(".save .name").value = this.editing?.layout.name ?? name;
+    this.element<HTMLInputElement>(".save .description").value = this.editing?.description ?? "";
     const site = normalizeSiteDomain(location.hostname) ?? location.hostname;
     this.element('[data-label="similar"]').textContent = "Pages like this on " + site;
     this.element('[data-label="site"]').textContent = "All of " + site;
@@ -1015,16 +1058,23 @@ class LayoutEditor {
       !!measured && canAdjustGeometry(node) && !!anchorFor(node));
     reorder.hidden = !visible || !node || movablePeers(node).length === 0;
     position.hidden = !geometry;
+    this.element(".drag-tip").hidden = !geometry;
     reset.hidden = !visible || !node || !this.changed.has(node);
     reset.disabled = this.saving || this.geometryDrag !== null;
     handles.hidden = !visible || !node;
+    if (handles.hidden && !this.element(".tools-menu").hidden) this.closeMenu();
     if (rect && !handles.hidden) {
       // Above the selection, else inside its top edge when it is tall enough, else below it.
       const height = handles.offsetHeight;
-      handles.style.top = (rect.y - height - 4 >= 4 ? rect.y - height - 4 :
+      const top = rect.y - height - 4 >= 4 ? rect.y - height - 4 :
         rect.height >= height * 2 ? Math.max(4, rect.y + 4) :
-        rect.y + rect.height + 4 + height <= innerHeight ? rect.y + rect.height + 4 : Math.max(4, rect.y + 4)) + "px";
+        rect.y + rect.height + 4 + height <= innerHeight ? rect.y + rect.height + 4 : Math.max(4, rect.y + 4);
+      // Never under the editor's own bar, which would leave its buttons unreachable.
+      const bar = this.element(".bar");
+      const limit = bar.hidden ? innerHeight : bar.getBoundingClientRect().top - height - 6;
+      handles.style.top = Math.max(4, Math.min(top, limit)) + "px";
       handles.style.left = Math.max(4, Math.min(innerWidth - handles.offsetWidth - 4, rect.x)) + "px";
+      this.element(".tools-menu").classList.toggle("up", Number.parseFloat(handles.style.top) > innerHeight / 2);
     }
     const maxY = Math.max(10, this.element(".bar").getBoundingClientRect().top - 12);
     for (const handle of RESIZE_HANDLES) {
@@ -1095,7 +1145,7 @@ class LayoutEditor {
       this.element(".menu-target").textContent = selected ? "Adds to the selected " + selected + "." : "Adds to the whole page.";
       this.element(".meta").textContent = this.reloc ? RELOCATE_HELP : this.message || (this.comparing ? "Showing the original page." :
         this.picking && !selected ? "Click an element on the page to edit it. Press Escape to stop." :
-          selected ? selected + " selected. Use the buttons beside it, or drag its handles." :
+          selected ? selected + " selected. Drag it to move it, use the buttons beside it, or ⋯ for more." :
             "Pick an element, or use the toolbar for page-wide changes.");
     }
     this.drawSelection();
@@ -1107,6 +1157,7 @@ class LayoutEditor {
     this.element('[data-action="add"]').setAttribute("aria-expanded", "false");
     this.element('[data-action="hidden-list"]').setAttribute("aria-expanded", "false");
     this.element('[data-action="edit-list"]').setAttribute("aria-expanded", "false");
+    this.element('[data-action="more-tools"]').setAttribute("aria-expanded", "false");
   }
 
   private closeTools(): void {
@@ -1125,8 +1176,10 @@ class LayoutEditor {
     if (!action) return;
     this.message = "";
     if (action !== "relocate") this.endRelocate();
+    // Stepwise controls in the "⋯" menu keep it open so they can be pressed again.
+    const stepwise = !!button?.closest(".tools-menu") && ["text-smaller", "text-larger", "up", "down"].includes(action);
     if (action !== "add" && action !== "add-note" && action !== "hidden-list" && action !== "show-again" &&
-        action !== "edit-list" && action !== "remove-edit") this.closeMenu();
+        action !== "edit-list" && action !== "remove-edit" && action !== "more-tools" && !stepwise) this.closeMenu();
     if (action !== "filter" && action !== "text" && action !== "filter-remove" && action !== "text-remove") this.closeTools();
     switch (action) {
       case "ask":
@@ -1140,6 +1193,14 @@ class LayoutEditor {
         this.closeMenu();
         menu.hidden = !opening;
         this.element('[data-action="add"]').setAttribute("aria-expanded", String(opening));
+        break;
+      }
+      case "more-tools": {
+        const menu = this.element(".tools-menu");
+        const opening = menu.hidden;
+        this.closeMenu();
+        menu.hidden = !opening;
+        this.element('[data-action="more-tools"]').setAttribute("aria-expanded", String(opening));
         break;
       }
       case "hidden-list": {
@@ -1496,23 +1557,52 @@ class LayoutEditor {
   }
 
   private startGeometryDrag(handle: HTMLElement, mode: GeometryHandle, event: PointerEvent): void {
+    if (event.button !== 0) return;
+    if (this.beginGeometryDrag(handle, mode, event.pointerId, event.clientX, event.clientY)) event.preventDefault();
+  }
+
+  private beginGeometryDrag(handle: HTMLElement, mode: GeometryHandle, pointer: number, x: number, y: number): boolean {
     const node = this.selected;
     if (!this.active || this.saving || this.comparing ||
-        this.drag || this.geometryDrag || event.button !== 0 || !node || !canAdjustGeometry(node)) return;
+        this.drag || this.geometryDrag || !node || !canAdjustGeometry(node)) return false;
     const base = inspectGeometry(node);
     if (!base || !anchorFor(node)) {
       this.message = "Select a recognizable block to position or resize it.";
       this.render();
-      return;
+      return false;
     }
-    this.geometryDrag = {
-      handle, mode, pointer: event.pointerId, x: event.clientX, y: event.clientY,
-      base, preview: new TransactionLedger(), delta: null,
-    };
+    this.geometryDrag = { handle, mode, pointer, x, y, base, preview: new TransactionLedger(), delta: null };
     this.suppressDragClick = true;
     this.picking = false;
-    handle.setPointerCapture(event.pointerId);
+    handle.setPointerCapture(pointer);
+    return true;
+  }
+
+  /** Pressing on the selected block itself; it becomes a position drag once the pointer moves a little. */
+  private pressSelected(event: PointerEvent): void {
+    this.press = null;
+    const node = this.selected;
+    if (!this.active || !node || this.comparing || this.saving || this.drag || this.geometryDrag ||
+        this.reloc || event.button !== 0 || !event.isPrimary || !event.isTrusted) return;
+    const path = event.composedPath();
+    if (path.includes(this.host) || !path.includes(node) ||
+        path.some((item) => item instanceof HTMLElement && item.hasAttribute("data-altview-toggle"))) return;
+    if (this.element(".position-handle").hidden) return;
+    this.press = { pointer: event.pointerId, x: event.clientX, y: event.clientY };
+    // Keeps the press from selecting text or starting the page's own drag of a link or image.
     event.preventDefault();
+  }
+
+  private movePress(event: PointerEvent): void {
+    const press = this.press;
+    if (!press || press.pointer !== event.pointerId) return;
+    if (Math.hypot(event.clientX - press.x, event.clientY - press.y) < 5) return;
+    this.press = null;
+    this.closeMenu();
+    // The editor's own host takes the pointer, so the page sees no hover or drag while it moves.
+    if (this.beginGeometryDrag(this.host, "position", press.pointer, press.x, press.y)) {
+      this.updateGeometryDrag(event.clientX, event.clientY);
+    }
   }
 
   private geometryDelta(mode: GeometryHandle, x: number, y: number): GeometryDelta | null {
@@ -2000,8 +2090,10 @@ class LayoutEditor {
     const url = location.href;
     try {
       const appliesTo = this.appliesTo();
+      const description = readDescription(this.element<HTMLInputElement>(".save .description").value);
       const result = await chrome.runtime.sendMessage({
         type: "ALTVIEW_AUTHORING_SAVE", url: this.lastUrl, layout, expected: this.baseSaved, appliesTo,
+        description: description ?? "",
         ...(this.editing ? { id: this.editing.id } : {}),
       }) as { ok?: boolean; reason?: string; id?: string } | undefined;
       if (url !== location.href) return;
@@ -2016,6 +2108,7 @@ class LayoutEditor {
         const saved: LayoutEntry = {
           id: result.id, layout, url: site.href, domain, appliesTo, enabled: true, savedAt: Date.now(), pageKey: this.key,
           ...(this.editing?.legacyKey ? { legacyKey: this.editing.legacyKey } : {}),
+          ...(description ? { description } : {}),
         };
         this.entries = [...this.entries.filter((entry) => entry.id !== saved.id), saved];
         this.view = { choice: "custom", paused: false, layout: saved.id };

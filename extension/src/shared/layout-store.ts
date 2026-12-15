@@ -30,6 +30,20 @@ export interface LayoutRecord {
   pageKey?: string;
   /** Older Reddit feed layouts also match every address of that feed. */
   legacyKey?: string;
+  /** What the layout is for, in the user's words or written by the on-device model. */
+  description?: string;
+  /** The description was written by the on-device model, not the user. */
+  descriptionAuto?: true;
+}
+
+export const MAX_DESCRIPTION_LENGTH = 200;
+
+/** A layout description as plain single-line text, or null when there is none. */
+export function readDescription(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const text = value.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim();
+  if (!text) return null;
+  return text.length > MAX_DESCRIPTION_LENGTH ? text.slice(0, MAX_DESCRIPTION_LENGTH - 1).trimEnd() + "…" : text;
 }
 
 export interface LayoutEntry extends LayoutRecord {
@@ -81,6 +95,11 @@ export function readLayoutRecord(value: unknown): LayoutRecord | null {
   };
   if (typeof entry.pageKey === "string" && PAGE_KEY.test(entry.pageKey)) record.pageKey = entry.pageKey;
   if (typeof entry.legacyKey === "string" && LEGACY_KEY.test(entry.legacyKey)) record.legacyKey = entry.legacyKey;
+  const description = readDescription(entry.description);
+  if (description) {
+    record.description = description;
+    if (entry.descriptionAuto === true) record.descriptionAuto = true;
+  }
   return record;
 }
 

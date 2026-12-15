@@ -8,6 +8,52 @@ const signed = (value: number) => (value > 0 ? "+" : "") + value;
  * on this page (a heading or first words); it is never read from the saved layout, which only
  * holds structural anchors.
  */
+/**
+ * A short summary of a whole layout, for its row in the layout list when it has no description.
+ * Built from edit kinds only: no note text, filter words or replaced text.
+ */
+export function summarizeLayout(edits: LayoutEdit[]): string {
+  const counts = new Map<string, number>();
+  const extras: string[] = [];
+  const count = (label: string) => counts.set(label, (counts.get(label) ?? 0) + 1);
+  for (const edit of edits) {
+    switch (edit.kind) {
+      case "hide": count("hide"); break;
+      case "collapse": count("collapse"); break;
+      case "move": case "relocate": case "geometry": count("move"); break;
+      case "pin": count("pin"); break;
+      case "grid": count("grid"); break;
+      case "filter": count("filter"); break;
+      case "text": count("text"); break;
+      case "style": count("style"); break;
+      case "enhance":
+        if (edit.enhancement.kind === "note") count("note");
+        else extras.push(edit.enhancement.kind === "headings" ? "adds a heading index" : "emphasizes headings");
+        break;
+      case "page":
+        if (edit.reader) extras.push("uses reader view");
+        if (edit.theme) extras.push("uses the " + (edit.theme === "contrast" ? "high-contrast" : edit.theme) + " theme");
+        break;
+    }
+  }
+  const plural = (n: number, one: string, many = one + "s") => n + " " + (n === 1 ? one : many);
+  const phrases: Record<string, (n: number) => string> = {
+    hide: (n) => "hides " + plural(n, "block"),
+    collapse: (n) => "collapses " + plural(n, "block"),
+    move: (n) => "moves " + plural(n, "block"),
+    pin: (n) => "pins " + plural(n, "block") + " to the side",
+    grid: (n) => "shows " + plural(n, "list") + " as a grid",
+    filter: (n) => "filters " + plural(n, "list"),
+    text: (n) => "rewords " + plural(n, "block"),
+    style: (n) => "restyles " + plural(n, "block"),
+    note: (n) => "adds " + plural(n, "note"),
+  };
+  const parts = [...[...counts].map(([kind, n]) => phrases[kind](n)), ...extras];
+  if (!parts.length) return "No changes yet.";
+  const text = parts.join(", ");
+  return text[0].toUpperCase() + text.slice(1) + ".";
+}
+
 export function describeEdit(edit: LayoutEdit, name: string): string {
   const block = quote(name);
   switch (edit.kind) {

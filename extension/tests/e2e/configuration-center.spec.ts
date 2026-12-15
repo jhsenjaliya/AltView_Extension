@@ -86,6 +86,7 @@ test("browses ownership and switches between built-in, custom, and original layo
   await expect(config.getByRole("heading", { name: "Compact feed" })).toBeVisible();
   await expect(config.getByRole("button", { name: "Original website", exact: true })).toBeHidden();
   await expect(custom.first()).toBeVisible();
+  await config.getByLabel(/^More actions for /).first().click();
   await config.getByRole("button", { name: "Submit as PR" }).click();
   const payload = config.getByLabel("Public JSON");
   await expect(payload).toHaveValue(/reddit\.com\/r\/webdev/);
@@ -104,6 +105,7 @@ test("browses ownership and switches between built-in, custom, and original layo
   expect(await config.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
   await picker.selectOption("google.com");
   await expect(payload).toBeHidden();
+  await config.getByLabel(/^More actions for /).first().click();
   await config.getByRole("button", { name: "Submit as PR" }).click();
   await expect(payload).toHaveValue(/https:\/\/www\.google\.com\/search"/);
   await expect(payload).not.toHaveValue(/private-example/);
@@ -117,8 +119,7 @@ test("browses ownership and switches between built-in, custom, and original layo
   await config.getByLabel("Layout name", { exact: true }).fill("My research");
   await config.getByRole("button", { name: "Save name" }).click();
   await expect(config.getByRole("heading", { name: "My research" })).toBeVisible();
-  await config.getByLabel("More actions for My research").click();
-  await config.getByRole("button", { name: "Delete", exact: true }).click();
+  await config.getByRole("button", { name: "Delete My research", exact: true }).click();
   await config.getByRole("button", { name: "Delete layout", exact: true }).click();
   await expect(config.locator("#layoutDomainYours")).toBeHidden();
   await expect(config.locator("#layoutDomainBuiltIn")).toBeVisible();

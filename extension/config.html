@@ -289,7 +289,24 @@
       .layout-review textarea { height: 124px; }
       .layout-review .ghost-btn { text-decoration: none; }
       .layout-review code { overflow-wrap: anywhere; }
-      .layout-card summary { color: var(--brand); cursor: pointer; font-size: 12px; }
+      .layout-row { grid-template-columns: minmax(0, 1fr) auto; align-items: start; column-gap: 8px; row-gap: 6px; padding: 10px 10px 10px 12px; }
+      .layout-row > .layout-confirm { grid-column: 1 / -1; margin: 0; }
+      .layout-row-main { display: grid; gap: 3px; min-width: 0; }
+      .layout-row-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
+      .layout-description { margin: 0; font-size: 12.5px; line-height: 1.35; color: var(--text); }
+      .layout-description[data-source="summary"] { color: var(--muted); }
+      .layout-description[data-source="ai"]::after { content: " · AI"; color: var(--muted); font-size: 11px; }
+      .layout-row .site-description { font-size: 11.5px; }
+      .layout-row-actions { flex-wrap: nowrap; gap: 2px; }
+      .layout-row-actions .ghost-btn.icon-action { min-width: 32px; height: 32px; min-height: 32px; }
+      .layout-row-actions .icon-action .layout-icon { width: 17px; height: 17px; }
+      .layout-row-actions .danger-action:hover:enabled { background: #fdecec; color: #a12a2a; }
+      .layout-more { position: relative; }
+      .layout-more summary { list-style: none; cursor: pointer; font-size: 18px; line-height: 1; user-select: none; }
+      .layout-more summary::-webkit-details-marker { display: none; }
+      .layout-more-menu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 3; display: grid; gap: 6px; width: max-content; min-width: 200px; max-width: min(280px, 80vw); padding: 10px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-sm); box-shadow: 0 8px 24px #0002; }
+      .layout-more-menu .ghost-btn { justify-content: flex-start; text-align: left; }
+      .layout-review textarea.control { height: auto; min-height: 52px; resize: vertical; }
       .layout-icon { width: 15px; height: 15px; vertical-align: -3px; margin-right: 4px; }
       .layout-site-label { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
       .site-picker #siteDomain { grid-column: 1 / -1; }
@@ -691,6 +708,7 @@
           <symbol id="icon-original" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18"/></symbol>
           <symbol id="icon-altview" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18m-7 0v11"/></symbol>
           <symbol id="icon-edit" viewBox="0 0 24 24"><path d="m16 4 4 4M4 20l5-1L21 7l-4-4L5 15z"/></symbol>
+          <symbol id="icon-trash" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6m4-6v6M6 7l1 13h10l1-13M9 7V4h6v3"/></symbol>
           <symbol id="icon-pr" viewBox="0 0 24 24"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="19" r="2"/><path d="M6 7v10M12 5h2a4 4 0 0 1 4 4v8m-6-12 2-2m-2 2 2 2"/></symbol>
         </svg>
         <header class="header">

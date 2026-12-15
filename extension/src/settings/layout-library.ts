@@ -1,10 +1,13 @@
 import { authoringUrl, legacyRedditLayoutKey, pageLayoutKey } from "../shared/layout-authoring";
 import { CONTRIBUTION_REPOSITORY, createLayoutContribution, githubContributionUrl } from "../shared/layout-contribution";
 import {
-  appliesToLabel, APPLIES_TO, chooseLayout, isDeletedPage, layoutApplies, listLayoutEntries, MIGRATION_KEY, pageContext, readMigrationMarker,
+  appliesToLabel, APPLIES_TO, chooseLayout, isDeletedPage, layoutApplies, listLayoutEntries, MAX_DESCRIPTION_LENGTH, MIGRATION_KEY,
+  pageContext, readDescription, readMigrationMarker,
   type AppliesTo, type LayoutEntry, type PageContext,
 } from "../shared/layout-store";
 import { layoutSiteUrl, PAGE_VIEW_SUFFIX, readPageView, type PageView } from "../shared/saved-layouts";
+import { summarizeLayout } from "../shared/edit-description";
+import { describeLayoutWithModel } from "./layout-ai";
 import { renderCreateStatus } from "./create-status";
 import type { SitePreferencesController } from "./site-preferences";
 
@@ -68,6 +71,9 @@ export class LayoutLibrary {
   private reviewTrigger: HTMLElement | null = null;
   private contributionPath = "";
   private renderedCards = "";
+  /** Layouts the on-device model was already asked to describe in this session. */
+  private readonly described = new Set<string>();
+  private describing = false;
 
   constructor(
     private readonly sites: SitePreferencesController,
@@ -110,6 +116,7 @@ export class LayoutLibrary {
       this.entries = listLayoutEntries(values);
       this.sites.setLayoutDomains(new Set(this.entries.map(({ domain }) => domain)));
       this.render();
+      void this.autoDescribe();
     } catch {
       if (generation === this.generation) this.status("Could not load saved layouts. Reopen Configuration Center to try again.");
     }
@@ -274,26 +281,38 @@ export class LayoutLibrary {
     renderCreateStatus();
   }
 
+  /** One row per layout: name, where it applies, what it does, and its actions. */
   private card(entry: LayoutEntry, isCurrent: boolean, isActive: boolean): HTMLElement {
     const card = document.createElement("article");
-    card.className = "layout-card";
+    card.className = "layout-card layout-row";
+    const main = document.createElement("div");
+    main.className = "layout-row-main";
+    const head = document.createElement("div");
+    head.className = "layout-row-head";
     const title = document.createElement("h3");
     title.textContent = entry.layout.name;
+    const tags = document.createElement("span");
+    tags.className = "site-view-tags";
+    tags.append(tag(appliesToLabel(entry.appliesTo, entry.domain)));
+    card.dataset.active = String(isActive && !this.editing);
+    if (card.dataset.active === "true") tags.append(tag("Active", "layout-tag-active"));
+    if (!entry.enabled) tags.append(tag("Paused"));
+    head.append(title, tags);
+    const description = document.createElement("p");
+    description.className = "layout-description";
+    description.textContent = entry.description ?? summarizeLayout(entry.layout.edits);
+    description.dataset.source = entry.description ? (entry.descriptionAuto ? "ai" : "user") : "summary";
+    if (entry.descriptionAuto) description.title = "Written by on-device AI. Use Edit description to change it.";
     const address = document.createElement("span");
     address.className = "site-description";
     const url = new URL(entry.url);
     address.textContent = url.hostname + url.pathname;
-    const tags = document.createElement("div");
-    tags.className = "site-view-tags";
-    tags.append(tag("Yours", "layout-tag-yours"), tag(appliesToLabel(entry.appliesTo, entry.domain)));
-    card.dataset.active = String(isActive && !this.editing);
-    if (card.dataset.active === "true") tags.append(tag("Active", "layout-tag-active"));
-    if (!entry.enabled) tags.append(tag("Paused"));
-    card.append(title, address, tags);
+    main.append(head, description, address);
+
     const actions = document.createElement("div");
-    actions.className = "authoring-actions";
-    const action = (id: string, label: string, run: () => void, icon?: string) => {
-      const control = button(label, run, icon);
+    actions.className = "authoring-actions layout-row-actions";
+    const action = (id: string, label: string, run: () => void, icon?: string, iconOnly = true) => {
+      const control = button(label, run, icon, iconOnly);
       control.dataset.layoutAction = entry.id + id;
       return control;
     };
@@ -318,20 +337,25 @@ export class LayoutLibrary {
       use.disabled = this.busy;
       actions.append(use);
     }
-    const share = action("pr", "Submit as PR", () => this.openReview(entry, share), "icon-pr");
+    const remove = action("delete", "Delete " + entry.layout.name, () => this.showDelete(card, entry), "icon-trash");
+    remove.classList.add("danger-action");
     const more = document.createElement("details");
+    more.className = "layout-more";
     const summary = document.createElement("summary");
-    summary.textContent = "More";
+    summary.className = "ghost-btn icon-action";
+    summary.textContent = "⋯";
+    summary.title = "More actions";
     summary.setAttribute("aria-label", "More actions for " + entry.layout.name);
-    const rename = action("rename", "Rename", () => this.showRename(card, entry));
-    const remove = action("delete", "Delete", () => this.showDelete(card, entry));
-    rename.disabled = remove.disabled = this.busy || (isCurrent && this.editing);
     const extra = document.createElement("div");
-    extra.className = "authoring-actions";
-    extra.append(this.appliesSelect(entry), rename, remove);
+    extra.className = "layout-more-menu";
+    const rename = action("rename", "Rename", () => { more.open = false; this.showRename(card, entry); }, undefined, false);
+    const describe = action("describe", "Edit description", () => { more.open = false; this.showDescribe(card, entry); }, undefined, false);
+    const share = action("pr", "Submit as PR", () => { more.open = false; this.openReview(entry, summary); }, "icon-pr", false);
+    rename.disabled = remove.disabled = describe.disabled = this.busy || (isCurrent && this.editing);
+    extra.append(this.appliesSelect(entry), rename, describe, share);
     more.append(summary, extra);
-    actions.append(share, more);
-    card.append(actions);
+    actions.append(remove, more);
+    card.append(main, actions);
     return card;
   }
 
@@ -382,12 +406,95 @@ export class LayoutLibrary {
     input.select();
   }
 
+  private showDescribe(card: HTMLElement, entry: LayoutEntry): void {
+    card.querySelector(".layout-confirm")?.remove();
+    const form = document.createElement("form");
+    form.className = "layout-confirm layout-review";
+    const label = document.createElement("label");
+    label.textContent = "Description";
+    const input = document.createElement("textarea");
+    input.className = "control";
+    input.rows = 2;
+    input.maxLength = MAX_DESCRIPTION_LENGTH;
+    input.placeholder = summarizeLayout(entry.layout.edits);
+    input.value = entry.description ?? "";
+    label.append(input);
+    const note = document.createElement("p");
+    note.className = "hint";
+    note.setAttribute("role", "status");
+    const save = document.createElement("button");
+    save.type = "submit";
+    save.className = "ghost-btn";
+    save.textContent = "Save description";
+    const write = button("Write with on-device AI", () => void (async () => {
+      write.disabled = true;
+      note.textContent = "Writing on this device…";
+      const text = await this.modelDescription(entry, true);
+      write.disabled = false;
+      if (text) {
+        input.value = text;
+        note.textContent = "Review it, then save.";
+      } else {
+        note.textContent = "On-device AI is not available in this browser. Write a description yourself.";
+      }
+    })());
+    write.hidden = !("LanguageModel" in globalThis);
+    form.append(label, note, save, write, button("Cancel", () => form.remove()));
+    form.onsubmit = (event) => {
+      event.preventDefault();
+      void this.mutate(entry, "describe", { description: readDescription(input.value) ?? "" });
+    };
+    card.append(form);
+    input.focus();
+  }
+
+  private async modelDescription(entry: LayoutEntry, allowDownload: boolean): Promise<string | null> {
+    const url = new URL(entry.url);
+    const abort = new AbortController();
+    const timer = setTimeout(() => abort.abort(), 30000);
+    try {
+      return readDescription(await describeLayoutWithModel({
+        site: entry.domain, path: url.pathname, scope: appliesToLabel(entry.appliesTo, entry.domain),
+        summary: summarizeLayout(entry.layout.edits), name: entry.layout.name,
+      }, abort.signal, allowDownload));
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /**
+   * Fills in a description for layouts that have none, one at a time, when the on-device model is
+   * already on this device. A description the user writes always replaces it.
+   */
+  private async autoDescribe(): Promise<void> {
+    if (this.describing || !("LanguageModel" in globalThis)) return;
+    const next = this.entries.find((entry) => !entry.description && !this.described.has(entry.id) && entry.layout.edits.length);
+    if (!next) return;
+    this.describing = true;
+    this.described.add(next.id);
+    try {
+      const description = await this.modelDescription(next, false);
+      if (description) {
+        await chrome.runtime.sendMessage({
+          type: "ALTVIEW_LAYOUT_SETTINGS", action: "describe", id: next.id, expected: next.layout, description, auto: true,
+        });
+      }
+    } catch {
+      // Descriptions are optional; the summary stays.
+    } finally {
+      this.describing = false;
+    }
+    void this.autoDescribe();
+  }
+
   private showDelete(card: HTMLElement, entry: LayoutEntry): void {
     card.querySelector(".layout-confirm")?.remove();
     const box = document.createElement("div");
     box.className = "layout-confirm layout-review";
     const text = document.createElement("p");
-    text.textContent = "Delete this saved layout?";
+    text.textContent = "Delete “" + entry.layout.name + "”? This can’t be undone.";
     const cancel = button("Cancel", () => box.remove());
     box.append(text, button("Delete layout", () => void this.mutate(entry, "delete")), cancel);
     card.append(box);

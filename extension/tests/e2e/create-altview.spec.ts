@@ -1,6 +1,6 @@
 import type { BrowserContext, Locator, Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
-import { test, expect } from "./extension-fixture";
+import { test, expect, openMoreTools } from "./extension-fixture";
 
 const fixture = "http://127.0.0.1:4173/tests/fixtures/reddit-community-feed.html";
 
@@ -44,6 +44,7 @@ test("creates a Reddit layout from Configuration Center and replays both edit mo
   await expect(editor.getByRole("button", { name: "Select parent" })).toHaveCount(0);
   await expect(editor.getByRole("button", { name: "Select main section" })).toHaveCount(0);
 
+  await openMoreTools(editor);
   const handle = await editor.getByRole("button", { name: "Drag selected element" }).boundingBox();
   const first = await articles.first().boundingBox();
   expect(handle).not.toBeNull();
@@ -148,6 +149,7 @@ test("starts from Reddit home with manifest access, closes the panel and exits w
 
   const cards = page.locator("main > article");
   await page.getByRole("heading", { name: "Compare tactile switches" }).click();
+  await openMoreTools(editor);
   await editor.getByRole("button", { name: "Move earlier" }).click();
   await expect(cards.first()).toHaveAttribute("id", "switches");
 
@@ -197,20 +199,23 @@ test("positions and resizes a sidebar card, then uses the released space for the
   const startingCenter = await bounds(center);
   await sidebar.click({ position: { x: 6, y: 6 } });
 
-  const position = editor.getByRole("button", { name: "Move selected element into whitespace" });
+  const position = async () => {
+    await openMoreTools(editor);
+    return editor.getByRole("button", { name: "Move selected element into whitespace" });
+  };
   const resize = editor.getByRole("button", { name: "Resize selected element" });
-  await expect(position).toBeVisible();
+  await expect(await position()).toBeVisible();
   // Moving the card into occupied center content is rejected.
-  await dragBy(page, position, -150, 0);
+  await dragBy(page, await position(), -150, 0);
   expect(await bounds(sidebar)).toEqual(startingBox);
 
   // Position preview is real, and Escape must restore it before the pointer is released.
-  await dragBy(page, position, 88, 0, async () => {
+  await dragBy(page, await position(), 88, 0, async () => {
     await expect.poll(async () => (await bounds(sidebar)).x).toBeCloseTo(startingBox.x + 88);
     await page.keyboard.press("Escape");
     expect(await bounds(sidebar)).toEqual(startingBox);
   });
-  await dragBy(page, position, 88, 0);
+  await dragBy(page, await position(), 88, 0);
   await expect.poll(async () => (await bounds(sidebar)).x).toBeCloseTo(startingBox.x + 88);
 
   await dragBy(page, resize, 56, 16, async () => {
@@ -403,8 +408,11 @@ test("widens a clipped Recent Posts rail into the right gutter without shifting 
   // Focusing the heading can scroll the clipped rail by a few pixels.
   await rail.evaluate(node => node.scrollTo(0, 0));
   expect(await bounds(recent)).toEqual(original);
-  const position = editor.getByRole("button", { name: "Move selected element into whitespace" });
-  await dragBy(page, position, 48, 0, async () => {
+  const position = async () => {
+    await openMoreTools(editor);
+    return editor.getByRole("button", { name: "Move selected element into whitespace" });
+  };
+  await dragBy(page, await position(), 48, 0, async () => {
     await expect.poll(async () => (await bounds(recent)).x).toBe(original.x + 48);
     expect((await bounds(recent)).width).toBe(original.width);
   });
@@ -413,7 +421,7 @@ test("widens a clipped Recent Posts rail into the right gutter without shifting 
     await expect.poll(async () => (await bounds(recent)).width).toBe(original.width + 56);
     expect((await bounds(rail)).width).toBe(original.width + 104);
   });
-  await dragBy(page, position, 0, 20);
+  await dragBy(page, await position(), 0, 20);
   expect((await bounds(recent)).y).toBe(original.y + 20);
   const bottom = editor.getByRole("button", { name: "Resize from bottom", exact: true });
   await dragBy(page, bottom, 0, 44);
@@ -433,9 +441,10 @@ test("widens a clipped Recent Posts rail into the right gutter without shifting 
   const feedHeading = page.getByRole("heading", { name: "Home feed" });
   await page.getByRole("heading", { name: "First post" }).click();
   await expect(handles).toHaveCount(8);
+  await openMoreTools(editor);
   await editor.getByRole("button", { name: "Select main section" }).click();
   await expect(editor.getByRole("status")).toContainText("<main> selected");
-  await expect(position).toBeVisible();
+  await expect(await position()).toBeVisible();
   await expect(handles).toHaveCount(8);
   await dragBy(page, resize, 48, 0);
   expect((await bounds(feed)).width).toBe(originalFeed.width + 48);
@@ -458,7 +467,7 @@ test("widens a clipped Recent Posts rail into the right gutter without shifting 
   await config.getByRole("button", { name: "Edit on page", exact: true }).click();
   await page.getByRole("heading", { name: "Recent Posts" }).click();
   await expect(reset).toBeVisible();
-  await expect(position).toBeVisible();
+  await expect(await position()).toBeVisible();
   await expect(handles).toHaveCount(8);
   await reset.click();
   await expect(editor.getByRole("status")).toContainText("Reset that block first");
@@ -527,7 +536,10 @@ test("moves in both axes, resizes on every edge, and tracks changed elements whi
   await config.getByRole("button", { name: "Create layout", exact: true }).click();
   const editor = page.locator("#altview-layout-editor");
   const changed = editor.locator(".changed:visible");
-  const position = editor.getByRole("button", { name: "Move selected element into whitespace" });
+  const position = async () => {
+    await openMoreTools(editor);
+    return editor.getByRole("button", { name: "Move selected element into whitespace" });
+  };
   const edge = (name: string) => editor.getByRole("button", { name: "Resize from " + name, exact: true });
   const wide = page.locator("#wide");
   const tall = page.locator("#tall");
@@ -538,7 +550,8 @@ test("moves in both axes, resizes on every edge, and tracks changed elements whi
 
   await wide.click({ position: { x: 6, y: 6 } });
   await expect(editor.locator(".resize-handle:visible")).toHaveCount(8);
-  await dragBy(page, position, -32, 0, async () => {
+  // Pressing and dragging the selected block itself positions it, like the Position handle.
+  await dragBy(page, wide, -32, 0, async () => {
     await expect.poll(() => bounds(wide)).toEqual({ ...start, x: start.x - 32 });
   });
   await expect(changed).toHaveCount(1);
@@ -556,7 +569,7 @@ test("moves in both axes, resizes on every edge, and tracks changed elements whi
   await tall.click({ position: { x: 6, y: 6 } });
   await expect(changed).toHaveCount(1);
   expect(await bounds(changed)).toEqual(await bounds(wide));
-  await dragBy(page, position, 0, 36);
+  await dragBy(page, await position(), 0, 36);
   expect(await bounds(tall)).toEqual({ ...startTall, y: startTall.y + 36 });
   await dragBy(page, edge("top"), 0, -58);
   expect(await bounds(tall)).toEqual({ ...startTall, y: startTall.y - 22, height: startTall.height + 58 });
@@ -600,6 +613,7 @@ for (const url of [
     await expect(editor.getByRole("button", { name: "Exit layout editor" })).toBeVisible();
     const articles = page.locator("main > article");
     await articles.nth(1).click({ position: { x: 6, y: 6 } });
+    await openMoreTools(editor);
     await editor.getByRole("button", { name: "Move earlier" }).click();
     await expect(articles.first()).toHaveAttribute("id", "switches");
     await editor.getByRole("button", { name: "Save", exact: true }).click();
@@ -677,14 +691,19 @@ test("hides, collapses and restyles elements, merges style changes and restores 
   await expect(split).toBeHidden();
 
   await page.getByRole("heading", { name: "Compare tactile switches" }).click();
+  await openMoreTools(editor);
   await editor.getByRole("button", { name: "Larger text" }).click();
+  await openMoreTools(editor);
   await editor.getByRole("button", { name: "Larger text" }).click();
   await expect(switches.locator("h2")).toHaveCSS("font-size", "28.8px");
   await expect(switches.locator("p")).toHaveCSS("font-size", "19.2px");
+  await openMoreTools(editor);
   await editor.getByLabel("Width").selectOption("narrow");
   await expect(switches).toHaveCSS("max-width", "672px");
+  await openMoreTools(editor);
   await editor.getByLabel("Spacing").selectOption("roomy");
   await expect(switches).toHaveCSS("line-height", "34.56px");
+  await openMoreTools(editor);
   await editor.getByRole("button", { name: "Smaller text" }).click();
   await expect(switches.locator("h2")).toHaveCSS("font-size", "26.4px");
   await editor.getByRole("button", { name: "Reset selected block" }).click();
@@ -830,6 +849,7 @@ test("a layout for all of a website applies on its other pages, without the page
   const { page, config, editor, articles } = await openSite(context, extensionId, "https://sitewide-example.com/notes", markup);
   await createLayout(config, editor, async () => {
     await articles.nth(1).click({ position: { x: 6, y: 6 } });
+    await openMoreTools(editor);
     await editor.getByRole("button", { name: "Move earlier" }).click();
     await expect(articles.first()).toHaveAttribute("id", "switches");
   }, "All of sitewide-example.com", "Whole site");
@@ -852,6 +872,7 @@ test("a layout for this page only does not follow the user to the website's othe
   const { page, config, editor, articles } = await openSite(context, extensionId, "https://onepage-example.com/notes", markup);
   await createLayout(config, editor, async () => {
     await articles.nth(1).click({ position: { x: 6, y: 6 } });
+    await openMoreTools(editor);
     await editor.getByRole("button", { name: "Move earlier" }).click();
   });
   await page.reload();
@@ -870,6 +891,7 @@ test("keeps several layouts on one page and switches between them from the panel
   const { page, config, editor, articles } = await openSite(context, extensionId, "https://two-layouts-example.com/notes", markup);
   await createLayout(config, editor, async () => {
     await articles.nth(1).click({ position: { x: 6, y: 6 } });
+    await openMoreTools(editor);
     await editor.getByRole("button", { name: "Move earlier" }).click();
   }, undefined, "Reordered");
   // A second layout does not replace the first one.
@@ -916,6 +938,7 @@ for (const withAddress of [true, false]) {
     const { page, config, editor, articles } = await openSite(context, extensionId, url, markup);
     await createLayout(config, editor, async () => {
       await articles.nth(1).click({ position: { x: 6, y: 6 } });
+      await openMoreTools(editor);
       await editor.getByRole("button", { name: "Move earlier" }).click();
     });
     // Turn the saved data back into what the previous version stored.

@@ -4,6 +4,7 @@ import {
   expect,
   test as base,
   type BrowserContext,
+  type Locator,
 } from "@playwright/test";
 
 const EXTENSION_PATH = path.resolve(process.cwd(), "dist");
@@ -40,3 +41,9 @@ export const test = base.extend<{
 });
 
 export { expect };
+
+/** Opens the "⋯" menu of the selected element's toolbar, where the less common actions live. */
+export async function openMoreTools(editor: Locator): Promise<void> {
+  const more = editor.getByRole("button", { name: "More actions for the selection" });
+  if (await more.getAttribute("aria-expanded") !== "true") await more.click();
+}

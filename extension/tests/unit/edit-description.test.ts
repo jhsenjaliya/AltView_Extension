@@ -22,3 +22,14 @@ it("describes each kind of edit in plain words", () => {
   expect(d({ kind: "relocate", source: a, container: a, index: 1 })).toContain("another section");
   expect(d({ kind: "geometry", target: a, delta: { x: 1, y: 1, width: 0, height: 0 } })).toContain("Resize");
 });
+
+it("summarizes a whole layout without personal text", async () => {
+  const { summarizeLayout } = await import("../../src/shared/edit-description");
+  expect(summarizeLayout([])).toBe("No changes yet.");
+  expect(summarizeLayout([
+    { kind: "hide", target: a }, { kind: "hide", target: a }, { kind: "move", source: a, peer: a, side: "before" },
+    { kind: "filter", target: a, keywords: ["secret"], mode: "hide" },
+    { kind: "enhance", target: null, enhancement: { kind: "note", text: "private note" } },
+    { kind: "page", theme: "dark" },
+  ])).toBe("Hides 2 blocks, moves 1 block, filters 1 list, adds 1 note, uses the dark theme.");
+});

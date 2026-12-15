@@ -1,7 +1,7 @@
 import type { BrowserContext, Locator, Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import { inflateSync } from "node:zlib";
-import { test, expect } from "./extension-fixture";
+import { test, expect, openMoreTools } from "./extension-fixture";
 
 async function markup(): Promise<string> {
   return await readFile("tests/fixtures/layout-edits.html", "utf8");
@@ -122,6 +122,7 @@ test("moves a block into another column by dragging or clicking, pins a card to 
 
   // Pin a card to the right: a sticky rail that text wraps around, never over the content.
   await choose(page.getByRole("heading", { name: "Alpha card" }));
+  await openMoreTools(editor);
   await editor.getByLabel("Pin to side").selectOption("right");
   const alpha = page.locator("#alpha");
   await expect(alpha).toHaveCSS("position", "sticky");
@@ -177,6 +178,7 @@ test("a move or pin that cannot be applied leaves the page exactly as it was, an
   await page.mouse.click(column.x + column.width / 2, column.y + 4);
   await expect(page.locator("aside > section").first()).toHaveAttribute("id", "beta");
   await choose(page.getByRole("heading", { name: "Alpha card" }));
+  await openMoreTools(editor);
   await editor.getByLabel("Pin to side").selectOption("left");
   await expect(page.locator("#alpha")).toHaveCSS("float", "left");
   await save(editor, "Whole site", );
@@ -220,6 +222,7 @@ test("shows a list as a grid with 2, 3 or auto columns, and collapses it on narr
   const lefts = async () => await tiles.evaluateAll((items) => items.map((item) => Math.round(item.getBoundingClientRect().left)));
   const tops = async () => await tiles.evaluateAll((items) => items.map((item) => Math.round(item.getBoundingClientRect().top)));
   await choose(tiles.nth(1));
+  await openMoreTools(editor);
   const grid = editor.getByLabel("Show as grid");
   await expect(grid).toBeVisible();
   await grid.selectOption("2");
@@ -254,6 +257,7 @@ test("hides or dims feed items that match words, including items that load later
   }, html);
 
   await choose(posts.first());
+  await openMoreTools(editor);
   await editor.getByRole("button", { name: "Hide items…" }).click();
   await expect(editor.getByText("Only you see this.")).toBeVisible();
   // More than 20 words, or an overlong word, is refused with a plain message.
@@ -272,6 +276,7 @@ test("hides or dims feed items that match words, including items that load later
 
   // Dim instead of hide.
   await choose(posts.first());
+  await openMoreTools(editor);
   await editor.getByRole("button", { name: "Hide items…" }).click();
   await expect(editor.getByLabel("Hide items containing")).toHaveValue("SPONSORED, promo");
   await editor.getByRole("radio", { name: "Dim" }).check();
@@ -280,6 +285,7 @@ test("hides or dims feed items that match words, including items that load later
   await expect(sponsored).toHaveCSS("opacity", "0.3");
   await expect(posts.filter({ hasText: "A fine later post" })).toHaveCSS("opacity", "1");
   await choose(posts.first());
+  await openMoreTools(editor);
   await editor.getByRole("button", { name: "Hide items…" }).click();
   await editor.getByRole("radio", { name: "Hide", exact: true }).check();
   await editor.getByRole("button", { name: "Apply" }).click();
@@ -310,6 +316,7 @@ test("replaces text for the user only, puts it back when the site re-renders it,
   await startCreating(config, editor);
   const blurb = page.locator(".blurb");
   await choose(blurb);
+  await openMoreTools(editor);
   await editor.getByRole("button", { name: "Edit text" }).click();
   await expect(editor.getByText("Only you see this change; the site itself is not edited.")).toBeVisible();
   await editor.getByLabel("New text").fill("");
@@ -321,6 +328,7 @@ test("replaces text for the user only, puts it back when the site re-renders it,
   await expect(blurb).toHaveText("<b>Hello</b> there");
   await expect(blurb.locator("b")).toHaveCount(0);
   await choose(blurb);
+  await openMoreTools(editor);
   await editor.getByRole("button", { name: "Edit text" }).click();
   await editor.getByLabel("New text").fill("Hello there");
   await editor.getByRole("button", { name: "Replace" }).click();
@@ -339,6 +347,7 @@ test("replaces text for the user only, puts it back when the site re-renders it,
 
   // Elements with child elements, and the page's headings with links inside, offer no text edit.
   await choose(page.getByRole("heading", { name: "Gamma card" }));
+  await openMoreTools(editor);
   await expect(editor.getByRole("button", { name: "Edit text" })).toBeVisible();
   await choose(page.locator("#alpha"), { x: 4, y: 4 });
   await expect(editor.getByRole("button", { name: "Edit text" })).toBeHidden();
@@ -451,10 +460,12 @@ test("lists what is hidden, collapsed, filtered or reworded and shows each again
   await choose(page.getByRole("heading", { name: "Gamma card" }));
   await editor.getByRole("button", { name: "Collapse", exact: true }).click();
   await choose(page.locator(".blurb"));
+  await openMoreTools(editor);
   await editor.getByRole("button", { name: "Edit text" }).click();
   await editor.getByLabel("New text").fill("Changed words");
   await editor.getByRole("button", { name: "Replace" }).click();
   await choose(page.locator("#stream .post").first());
+  await openMoreTools(editor);
   await editor.getByRole("button", { name: "Hide items…" }).click();
   await editor.getByLabel("Hide items containing").fill("sponsored");
   await editor.getByRole("button", { name: "Apply" }).click();

@@ -4,7 +4,7 @@ import {
 } from "../shared/layout-authoring";
 import {
   APPLIES_TO, indexEntryFor, MAX_LAYOUTS_PER_SITE, MIGRATION_KEY, MIGRATION_VERSION, newLayoutId, planMigration,
-  planPageMigration, readLayoutRecord, readMigrationMarker, isDeletedPage, readSiteIndex, removeIndexEntry, shouldInjectAuthoring,
+  planPageMigration, readDescription, readLayoutRecord, readMigrationMarker, isDeletedPage, readSiteIndex, removeIndexEntry, shouldInjectAuthoring,
   siteIndexKey, upsertIndexEntry, withoutGhostIds, type AppliesTo, type LayoutEntry, type LayoutRecord, type SiteIndexEntry,
 } from "../shared/layout-store";
 import { isLayoutId, layoutSiteUrl, PAGE_VIEW_SUFFIX, readPageView } from "../shared/saved-layouts";
@@ -175,6 +175,14 @@ export function installLayoutAuthoring(): void {
         changes[viewKey] = { ...pageView, paused: !message.enabled };
       }
       await storage().set(changes);
+    } else if (action === "describe") {
+      const description = readDescription(message.description);
+      const auto = message.auto === true;
+      // A written description never gives way to a generated one.
+      if (auto && (!description || record.description)) return { ok: true };
+      const { description: _old, descriptionAuto: _wasAuto, ...rest } = record;
+      const next: LayoutRecord = description ? { ...rest, description, ...(auto ? { descriptionAuto: true as const } : {}) } : rest;
+      await storage().set({ [id]: next });
     } else if (action === "applies" && APPLIES_TO.includes(message.appliesTo as AppliesTo)) {
       const appliesTo = message.appliesTo as AppliesTo;
       if (appliesTo === "page" && !record.pageKey) return { ok: false, reason: "Open the page and save the layout there to make it page only." };
@@ -258,6 +266,12 @@ export function installLayoutAuthoring(): void {
         layout, url: site.href, domain, appliesTo: appliesTo as AppliesTo, enabled: true, savedAt: Date.now(), pageKey: key,
       };
       if (existing?.legacyKey) record.legacyKey = existing.legacyKey;
+      // The editor sends the description field as the user left it; without one, the old one stays.
+      const description = message.description === undefined ? existing?.description : readDescription(message.description);
+      if (description) {
+        record.description = description;
+        if (existing?.descriptionAuto && description === existing.description) record.descriptionAuto = true;
+      }
       await writeRecord(id, record, { [key + PAGE_VIEW_SUFFIX]: { choice: "custom", paused: false, layout: id } });
       return { ok: true, id };
     })).then(reply, () => reply({ ok: false, reason: "Chrome could not save the layout." }));

@@ -1,6 +1,6 @@
 import type { BrowserContext, Locator, Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
-import { test, expect } from "./extension-fixture";
+import { test, expect, openMoreTools } from "./extension-fixture";
 
 const url = "https://layout-example.com/advanced";
 
@@ -97,8 +97,11 @@ test("the edit list names every edit and removes the one you pick", async ({ con
   await choose(page.getByRole("heading", { name: "Beta card" }));
   await editor.getByRole("button", { name: "Hide", exact: true }).click();
   await choose(page.getByRole("heading", { name: "Gamma card" }));
+  await openMoreTools(editor);
   await editor.getByRole("button", { name: "Larger text" }).click();
+  await openMoreTools(editor);
   await editor.getByRole("button", { name: "Larger text" }).click();
+  await openMoreTools(editor);
   await expect(editor.getByRole("button", { name: "Select parent" })).toBeVisible();
 
   await editor.getByRole("button", { name: "All edits (2)" }).click();
