@@ -4,7 +4,7 @@ import {
   type HealState, type ShapeState,
 } from "../shared/heal-store";
 import { editAnchors, type LayoutAnchor, type LayoutEdit, type SavedLayout } from "../shared/layout-authoring";
-import { readLayoutRecord, type AppliesTo, type LayoutEntry } from "../shared/layout-store";
+import type { AppliesTo, LayoutEntry } from "../shared/layout-store";
 import { checkView, viewBlocked, type ElementHealth } from "./drift";
 import { captureLayoutFingerprints } from "./fingerprint-capture";
 
@@ -80,6 +80,8 @@ export class HealRuntime {
   private domain: string | null = null;
   private state: HealState = { version: 1, shapes: {} };
   private readonly health = new Map<string, ElementHealth[]>();
+  /** Shape keys whose current `health` was judged by the idle pass, on the clean page. */
+  private readonly judged = new Set<string>();
   private readonly backfilled = new Set<string>();
   private queue: Promise<unknown> = Promise.resolve();
   private epoch = 0;
@@ -92,6 +94,8 @@ export class HealRuntime {
     private readonly storage: chrome.storage.LocalStorageArea,
     private readonly now: () => number,
     private readonly version: string,
+    /** Sends a message to the background script; layout records are only ever written there. */
+    private readonly send: (message: unknown) => Promise<unknown> = (message) => chrome.runtime.sendMessage(message),
   ) {
     this.loadedAt = now();
   }
@@ -106,20 +110,29 @@ export class HealRuntime {
     }
   }
 
+  /** Reads the stored state again, so a judgement uses what other tabs have learned. */
+  async reload(): Promise<void> {
+    if (this.domain) await this.load(this.domain);
+  }
+
   /** The shape as of the last read, with an abandoned attempt settled. */
   shape(key: string): ShapeState {
     return settle(has(this.state.shapes, key) ? this.state.shapes[key] : emptyShape(), this.now(), this.version);
   }
 
   /**
-   * Synchronous, called from applyView. Judges the view against the page right now but records nothing: an
-   * element that arrives a few seconds late must not count as missing. `anchors` maps an original signature
-   * to the anchor that replaces it (confirmed or pending rebinds).
+   * Synchronous, called from applyView right after it has put the page back, so it only ever sees the clean
+   * page. Judges the view but records nothing: an element that arrives a few seconds late must not count as
+   * missing. `idle` marks this as the idle pass, whose judgement `idleCheck` then records. `anchors` maps an
+   * original signature to the anchor that replaces it (confirmed or pending rebinds).
    */
-  beforeApply(key: string, layout: SavedLayout, appliesTo: AppliesTo): { apply: boolean; anchors: Map<string, LayoutAnchor> } {
+  beforeApply(key: string, layout: SavedLayout, appliesTo: AppliesTo, idle = false):
+      { apply: boolean; anchors: Map<string, LayoutAnchor> } {
     const shape = this.shape(key);
     const health = checkView(layout, shape, appliesTo);
     this.health.set(key, health);
+    if (idle) this.judged.add(key);
+    else this.judged.delete(key);
     const anchors = new Map<string, LayoutAnchor>();
     for (const [id, rebind] of Object.entries(shape.rebinds)) {
       if ("signature" in rebind.target) anchors.set(id, rebind.target);
@@ -155,15 +168,15 @@ export class HealRuntime {
   }
 
   /**
-   * At idle (at least IDLE_MIN_DELAY_MS after load): judges the view against fresh stored state, records which
-   * anchors resolved, and records hard drift. Returns whether the view may be shown, so the caller can re-run
-   * the apply when an element arrived late (or take the view down when one changed late).
+   * Records the idle pass's judgement of a view: which anchors resolved, and hard drift. It never looks at the
+   * page itself (by now the view's own edits are on it): it uses the health `beforeApply(..., idle = true)` took
+   * on the clean page. Returns whether the view may be shown.
    */
   async idleCheck(key: string, layout: SavedLayout, appliesTo: AppliesTo): Promise<IdleVerdict> {
-    let health: ElementHealth[] | null = null;
+    const health = this.health.get(key);
+    if (!health || !this.judged.has(key)) return "aborted";
     let broken: BrokenElement[] = [];
     const written = await this.update(key, (shape) => {
-      health = checkView(layout, shape, appliesTo);
       let next = shape;
       // A page view expects every anchor, so its load history is never read; skip the write.
       if (appliesTo !== "page") {
@@ -182,8 +195,7 @@ export class HealRuntime {
       }
       return next;
     });
-    if (!written || !health) return "aborted";
-    this.health.set(key, health);
+    if (!written) return "aborted";
     if (!viewBlocked(health)) return "apply";
     this.onHardDrift?.(key, broken);
     return "skip";
@@ -192,35 +204,29 @@ export class HealRuntime {
   /**
    * Gives an old view (no fingerprints) its fingerprints and baseline once every anchor resolves on the page. Call
    * it BEFORE the view's edits are applied: the capture is synchronous, at the start of this call, so the
-   * page is still unedited. The stored record gets only those two fields added; its edits are untouched.
+   * page is still unedited. The background script does the write: it re-reads the record and adds only those two
+   * fields if the view still has none and the same edits, so a save made meanwhile is never overwritten. Each view
+   * is tried once per page load, whatever the outcome.
    */
   async backfill(entry: LayoutEntry): Promise<void> {
     if (entry.layout.fingerprints || this.backfilled.has(entry.id)) return;
     if (!entry.layout.edits.some((edit) => editAnchors(edit).length > 0)) return;
+    this.backfilled.add(entry.id);
     const captured = captureLayoutFingerprints(entry.layout.edits);
     if (!captured || !Object.keys(captured.fingerprints).length) return;
-    this.backfilled.add(entry.id);
-    const epoch = this.epoch;
     try {
-      const stored = (await this.storage.get(entry.id))[entry.id] as Record<string, unknown> | undefined;
-      if (epoch !== this.epoch) return;
-      const record = readLayoutRecord(stored);
-      // Another tab may have backfilled it already, or the user may have changed the view meanwhile.
-      if (!stored || !record || record.layout.fingerprints ||
-          JSON.stringify(record.layout.edits) !== JSON.stringify(entry.layout.edits)) return;
-      const layout = stored.layout as Record<string, unknown>;
-      await this.storage.set({
-        [entry.id]: { ...stored, layout: { ...layout, fingerprints: captured.fingerprints, baseline: captured.baseline } },
+      await this.send({
+        type: "ALTVIEW_AUTHORING_BACKFILL", url: location.href, id: entry.id, edits: entry.layout.edits,
+        fingerprints: captured.fingerprints, baseline: captured.baseline,
       });
     } catch {
-      // The view works without a fingerprint; a later load tries again.
-      this.backfilled.delete(entry.id);
+      // The view works without a fingerprint; the next page load tries again.
     }
   }
 
   /** A saved or deleted view starts over: its shapes (rebinds, budget, history) are dropped. Not abortable. */
-  async clearView(viewId: string): Promise<void> {
-    const domain = this.domain;
+  async clearView(viewId: string, site: string | null = this.domain): Promise<void> {
+    const domain = site;
     if (!domain) return;
     await this.exclusive(async () => {
       const storageKey = healKey(domain);
@@ -263,18 +269,22 @@ export class HealRuntime {
   newPage(): void {
     this.abort();
     this.loadedAt = this.now();
+    this.idleDone = false;
+    this.backfilled.clear();
     this.health.clear();
+    this.judged.clear();
   }
 
-  /** The view was toggled, the site turned off or the editor opened: stop scheduled checks and in-flight writes. */
+  /**
+   * The view was toggled, the site turned off or the editor opened: stop a scheduled check and in-flight writes.
+   * A check that already ran stays done: the idle check happens once per page load.
+   */
   abort(): void {
     this.epoch++;
     if (this.idleTimer !== null) clearTimeout(this.idleTimer);
     this.idleCancel?.();
     this.idleTimer = null;
     this.idleCancel = null;
-    this.idleDone = false;
-    this.backfilled.clear();
   }
 
   /**

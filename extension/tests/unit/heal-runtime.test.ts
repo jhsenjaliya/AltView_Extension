@@ -1,8 +1,9 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import { captureLayoutFingerprints } from "../../src/content/fingerprint-capture";
 import {
   appliedAnchorIds, HealRuntime, IDLE_MIN_DELAY_MS, IDLE_TIMEOUT_MS, substituteAnchors,
 } from "../../src/content/heal-runtime";
+import { mockLayoutRects } from "./helpers/layout-rects";
 import { anchorFor } from "../../src/content/layout-dom";
 import { emptyShape, healKey, readHealState, shapeKey, type HealState, type ShapeState } from "../../src/shared/heal-store";
 import type { LayoutAnchor, LayoutEdit, SavedLayout } from "../../src/shared/layout-authoring";
@@ -16,6 +17,7 @@ const OTHER_KEY = shapeKey(DOMAIN, "other", "/other", "altview_layout:view-1");
 let store: Record<string, unknown>;
 let clock: number;
 let runtime: HealRuntime;
+let send: Mock<(message: unknown) => Promise<unknown>>;
 
 function fakeStorage() {
   return {
@@ -26,7 +28,14 @@ function fakeStorage() {
 }
 
 function makeRuntime(): HealRuntime {
-  return new HealRuntime(fakeStorage(), () => clock, VERSION);
+  send = vi.fn(async (_message: unknown): Promise<unknown> => undefined);
+  return new HealRuntime(fakeStorage(), () => clock, VERSION, send);
+}
+
+/** What the editor does at the idle check: judge on the clean page (beforeApply), then record. */
+function idle(key: string, layout: SavedLayout, appliesTo: "page" | "similar" | "site") {
+  runtime.beforeApply(key, layout, appliesTo, true);
+  return runtime.idleCheck(key, layout, appliesTo);
 }
 
 const byId = (id: string) => document.getElementById(id) as HTMLElement;
@@ -50,7 +59,7 @@ function seed(shapes: Record<string, ShapeState>): void {
 }
 
 beforeEach(async () => {
-  vi.spyOn(HTMLElement.prototype, "getClientRects").mockReturnValue([{}] as unknown as DOMRectList);
+  mockLayoutRects();
   document.body.innerHTML = '<main><section id="feed"><h2>Feed</h2></section><aside id="side"><h2>Side</h2></aside>' +
     '<section id="extra"><h2>Extra</h2></section></main>';
   store = {};
@@ -65,6 +74,31 @@ afterEach(() => {
 });
 
 describe("idle check", () => {
+  it("never judges the page the view has edited", async () => {
+    const layout = viewOf("feed", "side");
+    const onHardDrift = vi.fn();
+    runtime.onHardDrift = onHardDrift;
+    // The judgement is made on the clean page, as applyView does right after it restores it...
+    expect(runtime.beforeApply(KEY, layout, "similar", true).apply).toBe(true);
+    // ...and the view's own edits then hide the anchored elements, which stop resolving.
+    byId("feed").style.display = "none";
+    byId("side").style.display = "none";
+    expect(await runtime.idleCheck(KEY, layout, "similar")).toBe("apply");
+    await runtime.afterApply(KEY, new Set(Object.keys(layout.fingerprints!)));
+    const shape = healed().shapes[KEY];
+    expect(shape.lastFailure).toBeUndefined();
+    expect(Object.values(shape.hits)).toEqual([[1], [1]]);
+    expect(shape.overrides).toEqual({});
+    expect(onHardDrift).not.toHaveBeenCalled();
+  });
+
+  it("judges nothing unless the clean-page judgement was made for that view", async () => {
+    const layout = viewOf("feed");
+    runtime.beforeApply(KEY, layout, "page");
+    expect(await runtime.idleCheck(KEY, layout, "page")).toBe("aborted");
+    expect(store[healKey(DOMAIN)]).toBeUndefined();
+  });
+
   it("skips a view whose expected element is missing and records the failure", async () => {
     const layout = viewOf("feed", "side");
     const sideId = anchor("side").signature;
@@ -72,7 +106,7 @@ describe("idle check", () => {
     expect(runtime.beforeApply(KEY, layout, "page").apply).toBe(false);
     const onHardDrift = vi.fn();
     runtime.onHardDrift = onHardDrift;
-    expect(await runtime.idleCheck(KEY, layout, "page")).toBe("skip");
+    expect(await idle(KEY, layout, "page")).toBe("skip");
     expect(healed().shapes[KEY].lastFailure).toEqual({ kind: "missing", at: clock });
     expect(onHardDrift).toHaveBeenCalledWith(KEY, [{ id: sideId, saved: expect.objectContaining({ tag: "aside" }) }]);
   });
@@ -83,7 +117,7 @@ describe("idle check", () => {
     late.remove();
     expect(runtime.beforeApply(KEY, layout, "page").apply).toBe(false);
     document.querySelector("main")!.append(late);
-    expect(await runtime.idleCheck(KEY, layout, "page")).toBe("apply");
+    expect(await idle(KEY, layout, "page")).toBe("apply");
     expect(healed().shapes[KEY]?.lastFailure).toBeUndefined();
     expect(runtime.beforeApply(KEY, layout, "page").apply).toBe(true);
   });
@@ -97,13 +131,13 @@ describe("idle check", () => {
 
   it("records a hit for each anchor of a non-page view and expects an anchor only after three of five", async () => {
     const layout = viewOf("feed");
-    for (let load = 0; load < 3; load++) expect(await runtime.idleCheck(KEY, layout, "similar")).toBe("apply");
+    for (let load = 0; load < 3; load++) expect(await idle(KEY, layout, "similar")).toBe("apply");
     expect(Object.values(healed().shapes[KEY].hits)).toEqual([[1, 1, 1]]);
     byId("feed").remove();
     expect(runtime.beforeApply(KEY, layout, "similar").apply).toBe(false);
     // A shape that never saw the element does not expect it.
     expect(runtime.beforeApply(OTHER_KEY, layout, "similar").apply).toBe(true);
-    expect(await runtime.idleCheck(OTHER_KEY, layout, "similar")).toBe("apply");
+    expect(await idle(OTHER_KEY, layout, "similar")).toBe("apply");
     expect(healed().shapes[OTHER_KEY].lastFailure).toBeUndefined();
   });
 
@@ -111,7 +145,7 @@ describe("idle check", () => {
     const layout = viewOf("feed");
     expect(runtime.beforeApply(KEY, layout, "page").apply).toBe(true);
     byId("feed").remove();
-    expect(await runtime.idleCheck(KEY, layout, "page")).toBe("skip");
+    expect(await idle(KEY, layout, "page")).toBe("skip");
   });
 
   it("re-reads stored state before writing, so two tabs keep each other's shapes", async () => {
@@ -119,7 +153,7 @@ describe("idle check", () => {
     // Another tab wrote a different shape after this tab loaded.
     seed({ [OTHER_KEY]: { ...emptyShape(), attempts: 2, lastAttempt: clock - 5 } });
     byId("feed").remove();
-    await runtime.idleCheck(KEY, layout, "page");
+    await idle(KEY, layout, "page");
     const state = healed();
     expect(state.shapes[OTHER_KEY].attempts).toBe(2);
     expect(state.shapes[KEY].lastFailure?.kind).toBe("missing");
@@ -128,7 +162,7 @@ describe("idle check", () => {
   it("writes nothing and reports aborted after abort", async () => {
     const layout = viewOf("feed");
     byId("feed").remove();
-    const pending = runtime.idleCheck(KEY, layout, "page");
+    const pending = idle(KEY, layout, "page");
     runtime.abort();
     expect(await pending).toBe("aborted");
     expect(store[healKey(DOMAIN)]).toBeUndefined();
@@ -146,19 +180,19 @@ describe("afterApply", () => {
   it("stores a soft-drift fingerprint as an override for that shape only", async () => {
     const layout = softLayout();
     const id = Object.keys(layout.fingerprints!)[0];
-    expect(await runtime.idleCheck(KEY, layout, "page")).toBe("apply");
+    expect(await idle(KEY, layout, "page")).toBe("apply");
     await runtime.afterApply(KEY, new Set([id]));
     expect(healed().shapes[KEY].overrides[id]).toMatchObject({ tag: "section", stableId: "feed" });
     // Another shape of the same view still compares against the as-saved fingerprint.
     expect(runtime.shape(OTHER_KEY).overrides).toEqual({});
     expect(runtime.beforeApply(OTHER_KEY, layout, "page").apply).toBe(true);
-    await runtime.idleCheck(OTHER_KEY, layout, "page");
+    await idle(OTHER_KEY, layout, "page");
     expect(healed().shapes[OTHER_KEY]?.overrides ?? {}).toEqual({});
   });
 
   it("stores no override when the soft-drifted element's edit did not apply", async () => {
     const layout = softLayout();
-    await runtime.idleCheck(KEY, layout, "page");
+    await idle(KEY, layout, "page");
     await runtime.afterApply(KEY, new Set());
     expect(healed().shapes[KEY]?.overrides ?? {}).toEqual({});
   });
@@ -183,7 +217,7 @@ describe("afterApply", () => {
     const { apply, anchors } = runtime.beforeApply(KEY, layout, "page");
     expect(apply).toBe(true);
     expect(anchors.get(id)).toEqual(anchor("moved"));
-    expect(await runtime.idleCheck(KEY, layout, "page")).toBe("apply");
+    expect(await idle(KEY, layout, "page")).toBe("apply");
     await runtime.afterApply(KEY, new Set([id]));
     const shape = healed().shapes[KEY];
     expect(shape.rebinds[id].state).toBe("confirmed");
@@ -194,7 +228,7 @@ describe("afterApply", () => {
     const { layout, id } = pendingShape();
     await runtime.load(DOMAIN);
     runtime.beforeApply(KEY, layout, "page");
-    await runtime.idleCheck(KEY, layout, "page");
+    await idle(KEY, layout, "page");
     await runtime.afterApply(KEY, new Set());
     const shape = healed().shapes[KEY];
     expect(shape.rebinds).toEqual({});
@@ -206,61 +240,64 @@ describe("afterApply", () => {
 describe("backfill", () => {
   const ID = "altview_layout:11111111-1111-4111-8111-111111111111";
 
-  function oldEntry(extra: Partial<SavedLayout> = {}): { entry: LayoutEntry; record: Record<string, unknown> } {
+  function oldEntry(): LayoutEntry {
     const edits: LayoutEdit[] = [{ kind: "hide", target: anchor("feed") }];
     const record = {
-      layout: { version: 1, name: "Old", edits, ...extra }, url: "https://example.com/", domain: DOMAIN, appliesTo: "page",
-      enabled: true, savedAt: 1, unknownField: "kept",
+      layout: { version: 1, name: "Old", edits }, url: "https://example.com/", domain: DOMAIN, appliesTo: "page",
+      enabled: true, savedAt: 1,
     };
-    store[ID] = record;
-    return { entry: { id: ID, ...readLayoutRecord(record)! }, record };
+    return { id: ID, ...readLayoutRecord(record)! };
   }
 
-  it("adds fingerprints and a baseline to an old view, leaving its edits untouched", async () => {
-    const { entry, record } = oldEntry();
+  it("asks the background to add fingerprints and a baseline, and writes nothing itself", async () => {
+    const entry = oldEntry();
     await runtime.backfill(entry);
-    const written = store[ID] as { layout: SavedLayout; unknownField: string };
-    expect(written.layout.edits).toEqual((record.layout as SavedLayout).edits);
-    expect(Object.keys(written.layout.fingerprints!)).toEqual([anchor("feed").signature]);
-    expect(written.layout.baseline).toMatchObject({ kind: expect.any(String) });
-    expect(written.unknownField).toBe("kept");
-    expect(readLayoutRecord(written)?.layout.fingerprints).toBeDefined();
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0][0]).toMatchObject({
+      type: "ALTVIEW_AUTHORING_BACKFILL", id: ID, edits: entry.layout.edits,
+      fingerprints: { [anchor("feed").signature]: expect.objectContaining({ tag: "section" }) },
+      baseline: expect.objectContaining({ kind: expect.any(String) }),
+    });
+    expect(store[ID]).toBeUndefined();
   });
 
-  it("captures before the caller's edits are applied, even though the write is asynchronous", async () => {
-    const { entry } = oldEntry();
+  it("captures before the caller's edits are applied, even though the send is asynchronous", async () => {
+    const entry = oldEntry();
     const pending = runtime.backfill(entry);
     byId("feed").remove();
     await pending;
-    expect((store[ID] as { layout: SavedLayout }).layout.fingerprints).toBeDefined();
+    expect(send).toHaveBeenCalledTimes(1);
   });
 
-  it("waits until every anchor resolves", async () => {
-    const { entry } = oldEntry();
+  it("tries each view once per page load, whatever the outcome", async () => {
+    const entry = oldEntry();
     const feed = byId("feed");
     feed.remove();
     await runtime.backfill(entry);
-    expect((store[ID] as { layout: SavedLayout }).layout.fingerprints).toBeUndefined();
     document.querySelector("main")!.append(feed);
     await runtime.backfill(entry);
-    expect((store[ID] as { layout: SavedLayout }).layout.fingerprints).toBeDefined();
-  });
-
-  it("leaves a view without anchors alone, and a view that was edited meanwhile", async () => {
-    const { entry } = oldEntry();
-    const pageOnly: LayoutEntry = { ...entry, layout: { ...entry.layout, edits: [{ kind: "page", theme: "dark" } as LayoutEdit] } };
-    await runtime.backfill(pageOnly);
-    expect(JSON.stringify(store[ID])).not.toContain("fingerprints");
-    store[ID] = { ...(store[ID] as object), layout: { version: 1, name: "Old", edits: [{ kind: "hide", target: anchor("side") }] } };
+    expect(send).not.toHaveBeenCalled();
+    runtime.newPage();
     await runtime.backfill(entry);
-    expect(JSON.stringify(store[ID])).not.toContain("fingerprints");
+    expect(send).toHaveBeenCalledTimes(1);
+    await runtime.backfill(entry);
+    expect(send).toHaveBeenCalledTimes(1);
   });
 
-  it("does not run for a view that already has fingerprints", async () => {
+  it("does not retry after a failed send until the next page", async () => {
+    send.mockRejectedValueOnce(new Error("worker gone"));
+    const entry = oldEntry();
+    await runtime.backfill(entry);
+    await runtime.backfill(entry);
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves a view without anchors alone, and one that already has fingerprints", async () => {
+    const entry = oldEntry();
+    await runtime.backfill({ ...entry, layout: { ...entry.layout, edits: [{ kind: "page", theme: "dark" } as LayoutEdit] } });
     const layout = viewOf("feed");
-    const entry: LayoutEntry = { id: ID, layout, url: "https://example.com/", domain: DOMAIN, appliesTo: "page", enabled: true, savedAt: 1 };
-    await runtime.backfill(entry);
-    expect(store[ID]).toBeUndefined();
+    await runtime.backfill({ ...entry, id: "altview_layout:other", layout });
+    expect(send).not.toHaveBeenCalled();
   });
 });
 
@@ -283,7 +320,7 @@ describe("scheduleIdle", () => {
     vi.stubGlobal("requestIdleCallback", idle);
     vi.stubGlobal("cancelIdleCallback", vi.fn());
     clock = Date.now();
-    runtime = new HealRuntime(fakeStorage(), () => Date.now(), VERSION);
+    runtime = new HealRuntime(fakeStorage(), () => Date.now(), VERSION, send);
     const task = vi.fn();
     runtime.scheduleIdle(task);
     runtime.scheduleIdle(task);
@@ -298,7 +335,7 @@ describe("scheduleIdle", () => {
   it("falls back to a timer where requestIdleCallback is missing", async () => {
     vi.useFakeTimers();
     vi.stubGlobal("requestIdleCallback", undefined);
-    runtime = new HealRuntime(fakeStorage(), () => Date.now(), VERSION);
+    runtime = new HealRuntime(fakeStorage(), () => Date.now(), VERSION, send);
     const task = vi.fn();
     runtime.scheduleIdle(task);
     await vi.advanceTimersByTimeAsync(IDLE_MIN_DELAY_MS);
@@ -309,7 +346,7 @@ describe("scheduleIdle", () => {
   it("is cancelled by abort and can be scheduled again afterwards", async () => {
     vi.useFakeTimers();
     vi.stubGlobal("requestIdleCallback", undefined);
-    runtime = new HealRuntime(fakeStorage(), () => Date.now(), VERSION);
+    runtime = new HealRuntime(fakeStorage(), () => Date.now(), VERSION, send);
     const task = vi.fn();
     runtime.scheduleIdle(task);
     runtime.abort();
@@ -318,6 +355,27 @@ describe("scheduleIdle", () => {
     runtime.scheduleIdle(task);
     await vi.advanceTimersByTimeAsync(0);
     expect(task).toHaveBeenCalledTimes(1);
+    vi.unstubAllGlobals();
+  });
+});
+
+describe("once per page load", () => {
+  it("is not reset by abort, only by a new page", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("requestIdleCallback", undefined);
+    runtime = new HealRuntime(fakeStorage(), () => Date.now(), VERSION, send);
+    const task = vi.fn();
+    runtime.scheduleIdle(task);
+    await vi.advanceTimersByTimeAsync(IDLE_MIN_DELAY_MS);
+    expect(task).toHaveBeenCalledTimes(1);
+    runtime.abort();
+    runtime.scheduleIdle(task);
+    await vi.advanceTimersByTimeAsync(IDLE_MIN_DELAY_MS);
+    expect(task).toHaveBeenCalledTimes(1);
+    runtime.newPage();
+    runtime.scheduleIdle(task);
+    await vi.advanceTimersByTimeAsync(IDLE_MIN_DELAY_MS);
+    expect(task).toHaveBeenCalledTimes(2);
     vi.unstubAllGlobals();
   });
 });

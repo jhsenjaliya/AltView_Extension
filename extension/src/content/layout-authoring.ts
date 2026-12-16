@@ -331,6 +331,8 @@ class LayoutEditor {
   private healTargets = new Map<string, string>();
   /** Views the last applyView left off because an expected element was missing or changed. */
   private healSkipped = new Set<string>();
+  /** The pass the idle check runs: applyView judges the clean page and records nothing until then. */
+  private idlePass = false;
   /** The saved layout open in the editor; null while creating a new one. */
   private editing: LayoutEntry | null = null;
   private baseSaved: SavedLayout | null = null;
@@ -606,7 +608,8 @@ class LayoutEditor {
     this.entries = listLayoutEntries(records);
     this.view = readPageView(local[key + PAGE_VIEW_SUFFIX]);
     this.deletedHere = isDeletedPage(local, key);
-    await this.heal.load(domain);
+    // Views without fingerprints need no heal state; skip the read for them.
+    if (this.entries.some((entry) => entry.layout.fingerprints)) await this.heal.load(domain);
     if (generation !== this.scopeLoad || location.href !== href) return;
     if (!this.active) this.replaySaved(generation, 0);
     this.render();
@@ -808,6 +811,8 @@ class LayoutEditor {
         return true;
       }
       if (entry.match) return false;
+      // Kept for views saved before page kinds were recorded, even once they have fingerprints: a backfilled
+      // old view must not stop applying where it always did. Views saved now have a kind and never get here.
       const match = !!entry.layout.structure && entry.layout.edits.length > 0 &&
         pageStructure(entry.layout.edits) === entry.layout.structure;
       if (match) this.similarIds.add(entry.id);
@@ -835,7 +840,7 @@ class LayoutEditor {
       let anchors: ReadonlyMap<string, LayoutAnchor> | undefined;
       if (entry.layout.fingerprints && domain) {
         const key = shapeKey(domain, here?.kind ?? "other", here?.template ?? "/", entry.id);
-        const verdict = this.heal.beforeApply(key, entry.layout, entry.appliesTo);
+        const verdict = this.heal.beforeApply(key, entry.layout, entry.appliesTo, this.idlePass);
         this.healTargets.set(entry.id, key);
         if (!verdict.apply) {
           this.healSkipped.add(entry.id);
@@ -868,33 +873,35 @@ class LayoutEditor {
   }
 
   /**
-   * The idle check, once per page: judges each saved view that has fingerprints, then applies again when what
-   * the early apply did no longer matches (an element arrived late, or one changed late), then settles any
-   * pending repair against what actually applied.
+   * The idle check, once per page load. It runs applyView again: that puts the page back, judges each saved view
+   * with fingerprints on the clean page (in `beforeApply`) and applies again, all in one task, so nothing is
+   * painted in between and the judgement never sees the view's own edits. Then it records what was judged and
+   * settles pending repairs: the shown view's against what applied, and any view judged hard-blocked as failed.
+   * A view that was reached but not shown for another reason keeps its pending repair for a later load.
    */
   private async healIdle(): Promise<void> {
     const url = this.lastUrl;
-    if (this.active || !this.enabled) return;
-    const targets = [...this.healTargets];
-    const verdicts = new Map<string, "apply" | "skip">();
-    for (const [id, key] of targets) {
+    if (this.active || !this.enabled || this.comparing) return;
+    await this.heal.reload();
+    if (this.lastUrl !== url || this.active || !this.enabled || this.comparing) return;
+    this.healTargets.clear();
+    this.healSkipped.clear();
+    this.idlePass = true;
+    try {
+      this.applyView();
+    } finally {
+      this.idlePass = false;
+    }
+    this.render();
+    const shown = this.applied;
+    const shownApplied = shown ? appliedAnchorIds(shown.layout, new Set(this.retained.map(({ edit }) => edit))) : new Set<string>();
+    for (const [id, key] of [...this.healTargets]) {
       const entry = this.entries.find((item) => item.id === id);
       if (!entry?.layout.fingerprints) continue;
       const verdict = await this.heal.idleCheck(key, entry.layout, entry.appliesTo);
       if (verdict === "aborted" || this.lastUrl !== url || this.active) return;
-      verdicts.set(id, verdict);
-    }
-    const stale = [...verdicts].some(([id, verdict]) => (verdict === "apply") === this.healSkipped.has(id));
-    if (stale) {
-      this.applyView();
-      this.render();
-    }
-    const shown = this.applied;
-    for (const [id, key] of targets) {
-      const entry = this.entries.find((item) => item.id === id);
-      if (!entry?.layout.fingerprints || !verdicts.has(id)) continue;
-      const done = shown?.id === id ? appliedAnchorIds(shown.layout, new Set(this.retained.map(({ edit }) => edit))) : new Set<string>();
-      await this.heal.afterApply(key, done);
+      if (shown?.id === id) await this.heal.afterApply(key, shownApplied);
+      else if (verdict === "skip") await this.heal.afterApply(key, new Set());
     }
   }
 
@@ -2212,7 +2219,7 @@ class LayoutEditor {
       }
       this.editing = null;
       // A saved view starts over: rebinds, repair budget and load history belonged to the old version.
-      void this.heal.clearView(result.id);
+      void this.heal.clearView(result.id, normalizeSiteDomain(location.hostname));
       this.cancel();
     } catch {
       this.message = "Could not save the layout. Your draft is still open.";

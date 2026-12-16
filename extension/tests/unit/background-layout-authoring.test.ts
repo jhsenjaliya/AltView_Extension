@@ -1,4 +1,4 @@
-import { beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { pageLayoutKey, type SavedLayout } from "../../src/shared/layout-authoring";
 import { listLayoutEntries, MIGRATION_KEY, readSiteIndex, siteIndexKey, type LayoutRecord } from "../../src/shared/layout-store";
 
@@ -360,4 +360,55 @@ it("deleting a layout also deletes its repair state and leaves other layouts' al
   store[healKey("example.com")] = { version: 1, shapes: { [mine]: emptyShape(), [theirs]: emptyShape() } };
   expect(await settings({ action: "delete", id, expected: layout })).toEqual({ ok: true });
   expect(Object.keys((store[healKey("example.com")] as { shapes: object }).shapes)).toEqual([theirs]);
+});
+
+describe("backfilling fingerprints", () => {
+  const target = { tag: "section", signature: "0123abcd.4567ef01" };
+  const edits = [{ kind: "hide", target }];
+  const fingerprint = {
+    tag: "section", role: "region", landmark: null, label: "Feed", stableId: null, classes: [],
+    parent: { tag: "main", id: null }, siblings: { count: 1, index: 0 },
+  };
+  const baseline = { kind: "other", viewportWidth: 1000, outline: [] };
+  const backfill = (patch: object = {}) => send({
+    type: "ALTVIEW_AUTHORING_BACKFILL", url, id, edits, fingerprints: { [target.signature]: fingerprint }, baseline, ...patch,
+  }, saver);
+
+  async function oldView(layoutPatch: object = {}) {
+    await record({ layout: { version: 1, name: "Old", edits, ...layoutPatch } as SavedLayout });
+    (store[id] as Record<string, unknown>).keep = "me";
+  }
+
+  it("adds only the fingerprints and baseline to a view that still has none and the same edits", async () => {
+    await oldView();
+    const before = structuredClone(store[id]) as { layout: object };
+    expect(await backfill()).toEqual({ ok: true });
+    const after = store[id] as { layout: SavedLayout; keep: string };
+    expect(after.keep).toBe("me");
+    expect(after.layout).toEqual({ ...before.layout, fingerprints: { [target.signature]: fingerprint }, baseline });
+  });
+
+  it("writes nothing when the view's edits changed since the page was read", async () => {
+    await oldView({ edits: [{ kind: "hide", target: { ...target, signature: "99999999.88888888" } }] });
+    const before = structuredClone(store[id]);
+    expect(await backfill()).toMatchObject({ ok: false });
+    expect(store[id]).toEqual(before);
+  });
+
+  it("writes nothing when the view already has fingerprints", async () => {
+    await oldView({ fingerprints: { [target.signature]: { ...fingerprint, label: "Saved" } }, baseline });
+    const before = structuredClone(store[id]);
+    expect(await backfill()).toMatchObject({ ok: false });
+    expect(store[id]).toEqual(before);
+  });
+
+  it("writes nothing for malformed fingerprints, another website's sender, or a sub-frame", async () => {
+    await oldView();
+    const before = structuredClone(store[id]);
+    expect(await backfill({ fingerprints: { [target.signature]: { tag: 5 } } })).toMatchObject({ ok: false });
+    expect(await send({ type: "ALTVIEW_AUTHORING_BACKFILL", url, id, edits, fingerprints: { [target.signature]: fingerprint }, baseline },
+      { ...saver, url: "https://other.example/x" })).toMatchObject({ ok: false });
+    expect(await send({ type: "ALTVIEW_AUTHORING_BACKFILL", url, id, edits, fingerprints: {}, baseline }, { ...saver, frameId: 2 })).toBeUndefined();
+    expect(store[id]).toEqual(before);
+  });
 });

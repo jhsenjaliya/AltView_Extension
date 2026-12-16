@@ -1,7 +1,7 @@
 import { normalizeSiteDomain } from "../shared/domain-settings";
 import { healKey, readHealState, withoutView } from "../shared/heal-store";
 import {
-  REDDIT_HOST_PERMISSION, REDDIT_SCRIPT_ID, authoringUrl, legacyRedditLayoutKey, pageLayoutKey, readLayout,
+  REDDIT_HOST_PERMISSION, REDDIT_SCRIPT_ID, authoringUrl, editAnchors, legacyRedditLayoutKey, pageLayoutKey, readLayout,
 } from "../shared/layout-authoring";
 import {
   APPLIES_TO, indexEntryFor, MAX_LAYOUTS_PER_SITE, MIGRATION_KEY, MIGRATION_VERSION, newLayoutId, planMigration,
@@ -210,6 +210,28 @@ export function installLayoutAuthoring(): void {
     return { ok: true };
   }
 
+  /**
+   * Gives a view saved before fingerprints existed its fingerprints and baseline, and nothing else. The page
+   * describes the view it saw; this re-reads the record and writes only if it still has none and the same edits,
+   * so a save made meanwhile (here, in the same queue) is never overwritten.
+   */
+  async function backfill(message: Record<string, unknown>, sender: URL): Promise<Record<string, unknown>> {
+    const id = message.id;
+    const domain = normalizeSiteDomain(sender.hostname);
+    if (!isLayoutId(id) || !domain) return { ok: false };
+    const stored = (await storage().get(id))[id] as Record<string, unknown> | undefined;
+    const record = readLayoutRecord(stored);
+    if (!stored || !record || record.domain !== domain || record.layout.fingerprints) return { ok: false };
+    const sent = readLayout({ ...record.layout, edits: message.edits, fingerprints: message.fingerprints, baseline: message.baseline });
+    const anchors = new Set(record.layout.edits.flatMap(editAnchors).map(({ signature }) => signature));
+    if (!sent || !same(sent.edits, record.layout.edits) || !sent.baseline || !anchors.size ||
+        Object.keys(sent.fingerprints ?? {}).length !== anchors.size) return { ok: false };
+    await storage().set({
+      [id]: { ...stored, layout: { ...(stored.layout as Record<string, unknown>), fingerprints: sent.fingerprints, baseline: sent.baseline } },
+    });
+    return { ok: true };
+  }
+
   chrome.runtime.onMessage.addListener((message, sender, reply) => {
     const type = message?.type;
     if (type === "ALTVIEW_LAYOUT_SETTINGS") {
@@ -220,7 +242,7 @@ export function installLayoutAuthoring(): void {
       return true;
     }
     if (type !== "ALTVIEW_AUTHORING_OPEN_PANEL" && type !== "ALTVIEW_AUTHORING_SAVE" &&
-        type !== "ALTVIEW_AUTHORING_SCOPE") return false;
+        type !== "ALTVIEW_AUTHORING_SCOPE" && type !== "ALTVIEW_AUTHORING_BACKFILL") return false;
     if (sender.frameId !== 0 || !sender.tab?.id || !sender.url) return false;
     const tabId = sender.tab.id;
     const senderPage = authoringUrl(sender.url);
@@ -242,6 +264,11 @@ export function installLayoutAuthoring(): void {
       // Opening must be the first operation in the click's message handler.
       void chrome.sidePanel.open({ windowId: sender.tab.windowId })
         .then(() => reply({ ok: true }), () => reply({ ok: false }));
+      return true;
+    }
+
+    if (type === "ALTVIEW_AUTHORING_BACKFILL") {
+      void ensureMigrated().then(() => queue(() => backfill(message, senderPage))).then(reply, () => reply({ ok: false }));
       return true;
     }
 

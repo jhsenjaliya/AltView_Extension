@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { mockLayoutRects } from "./helpers/layout-rects";
 
 type Listener = (message: unknown, sender: unknown, reply: (value: unknown) => void) => boolean;
 
@@ -136,24 +137,51 @@ it("clears a view's repair state when it is saved again", async () => {
 
 describe("saved views that know what they expect of the page", () => {
   const key = "altview_url_layout:" + "a".repeat(64);
-  const id = "altview_layout:33333333-3333-4333-8333-333333333333";
   const healKey = () => "altview_heal:" + location.hostname;
+  const HTML = '<main><section id="feed"><h2>Feed</h2></section><aside id="side"><h2>Side</h2></aside>' +
+    '<div id="mover"><h2>Mover</h2></div><div id="dest"><div id="kid"><h2>Kid</h2></div></div></main>';
   let values: Record<string, unknown>;
   let listeners: Listener[];
 
-  async function mount(options: { fingerprinted: boolean; remove?: string[]; appliesTo?: "page" | "similar" }) {
+  interface View {
+    id: string;
+    appliesTo: "page" | "site";
+    /** Elements the view hides, and whether it also moves `mover` into `dest`. */
+    hides: string[];
+    relocate?: boolean;
+    fingerprinted: boolean;
+    savedAt?: number;
+  }
+
+  const viewId = (name: string) => "altview_layout:" + name.padEnd(8, "0") + "-0000-4000-8000-000000000000";
+
+  async function mount(views: View[], options: { remove?: string[]; heal?: (shapeKeyFor: (id: string) => string) => unknown } = {}) {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
-    vi.spyOn(HTMLElement.prototype, "getClientRects").mockReturnValue([{}] as unknown as DOMRectList);
-    document.body.innerHTML = '<main><section id="feed"><h2>Feed</h2></section><aside id="side"><h2>Side</h2></aside></main>';
+    mockLayoutRects();
+    document.body.innerHTML = HTML;
     const { anchorFor } = await import("../../src/content/layout-dom");
     const { captureLayoutFingerprints } = await import("../../src/content/fingerprint-capture");
-    const edits = ["feed", "side"].map((name) => ({ kind: "hide", target: anchorFor(document.getElementById(name)!)! }));
-    const captured = captureLayoutFingerprints(edits as never)!;
-    const record = {
-      layout: { version: 1, name: "Mine", edits, ...(options.fingerprinted ? captured : {}) }, url: location.href,
-      domain: location.hostname, appliesTo: options.appliesTo ?? "page", enabled: true, savedAt: 1, pageKey: key,
-    };
-    values = { ["altview_site_layouts:" + location.hostname]: [{ id, appliesTo: record.appliesTo, enabled: true, pageKey: key }], [id]: record };
+    const { pageMatch } = await import("../../src/shared/page-kind");
+    const { shapeKey } = await import("../../src/shared/heal-store");
+    const anchor = (name: string) => anchorFor(document.getElementById(name)!)!;
+    const here = pageMatch(location.href, document)!;
+    values = {};
+    const index: unknown[] = [];
+    for (const view of views) {
+      const edits = [
+        ...view.hides.map((name) => ({ kind: "hide", target: anchor(name) })),
+        ...(view.relocate ? [{ kind: "relocate", source: anchor("mover"), container: anchor("dest"), index: 0 }] : []),
+      ];
+      const captured = captureLayoutFingerprints(edits as never)!;
+      values[view.id] = {
+        layout: { version: 1, name: "Mine " + view.id.slice(15, 19), edits, ...(view.fingerprinted ? captured : {}) },
+        url: location.href, domain: location.hostname, appliesTo: view.appliesTo, enabled: true, savedAt: view.savedAt ?? 1,
+        ...(view.appliesTo === "page" ? { pageKey: key } : {}),
+      };
+      index.push({ id: view.id, appliesTo: view.appliesTo, enabled: true, ...(view.appliesTo === "page" ? { pageKey: key } : {}) });
+    }
+    values["altview_site_layouts:" + location.hostname] = index;
+    if (options.heal) values[healKey()] = options.heal((id) => shapeKey(location.hostname, here.kind, here.template, id));
     listeners = installChrome(async (message?: unknown) =>
       (message as { type?: string } | undefined)?.type === "ALTVIEW_AUTHORING_SCOPE" ? { key, legacyKey: null } : undefined);
     (chrome.storage.local.get as unknown as ReturnType<typeof vi.fn>).mockImplementation(async (keys: unknown) =>
@@ -164,14 +192,21 @@ describe("saved views that know what they expect of the page", () => {
     for (const name of options.remove ?? []) document.getElementById(name)!.remove();
     await import("../../src/content/layout-authoring");
     await vi.advanceTimersByTimeAsync(0);
+    return { anchor };
   }
 
   const hidden = (name: string) => document.getElementById(name)?.style.display === "none";
+  const healed = () => values[healKey()] as { shapes: Record<string, Record<string, any>> } | undefined;
+  const messages = (type: string) =>
+    (chrome.runtime.sendMessage as unknown as ReturnType<typeof vi.fn>).mock.calls.filter(([message]) => message?.type === type);
 
   afterEach(() => vi.useRealTimers());
 
+  const A = viewId("aaaa");
+  const B = viewId("bbbb");
+
   it("applies a view whose element arrives after the early attempts, without recording a failure", async () => {
-    await mount({ fingerprinted: true, remove: ["side"] });
+    await mount([{ id: A, appliesTo: "page", hides: ["feed", "side"], fingerprinted: true }], { remove: ["side"] });
     const side = document.createElement("aside");
     side.id = "side";
     side.innerHTML = "<h2>Side</h2>";
@@ -186,33 +221,104 @@ describe("saved views that know what they expect of the page", () => {
   });
 
   it("leaves the page alone and records the failure when the element is still missing at the idle check", async () => {
-    await mount({ fingerprinted: true, remove: ["side"] });
+    await mount([{ id: A, appliesTo: "page", hides: ["feed", "side"], fingerprinted: true }], { remove: ["side"] });
     await vi.advanceTimersByTimeAsync(2100);
     expect(hidden("feed")).toBe(false);
-    const state = values[healKey()] as { shapes: Record<string, { lastFailure?: { kind: string } }> };
-    expect(Object.values(state.shapes)[0].lastFailure?.kind).toBe("missing");
+    expect(Object.values(healed()!.shapes)[0].lastFailure?.kind).toBe("missing");
   });
 
-  it("applies an older view without fingerprints as before, then gives it fingerprints without touching its edits", async () => {
-    await mount({ fingerprinted: false });
-    const before = structuredClone((values[id] as { layout: { edits: unknown } }).layout.edits);
+  it("judges a healthy view on the clean page, not on the page its own edits changed", async () => {
+    await mount([{ id: A, appliesTo: "page", hides: ["feed", "side"], relocate: true, fingerprinted: true }]);
     expect(hidden("feed")).toBe(true);
-    await vi.advanceTimersByTimeAsync(0);
-    const stored = (values[id] as { layout: { edits: unknown; fingerprints?: object; baseline?: object } }).layout;
-    expect(Object.keys(stored.fingerprints ?? {})).toHaveLength(2);
-    expect(stored.baseline).toBeDefined();
-    expect(stored.edits).toEqual(before);
+    expect(document.getElementById("dest")!.contains(document.getElementById("mover"))).toBe(true);
+    await vi.advanceTimersByTimeAsync(2100);
+    // The edits are still on, and the idle check found nothing wrong with the page.
+    expect(hidden("feed")).toBe(true);
+    expect(hidden("side")).toBe(true);
+    expect(document.getElementById("dest")!.contains(document.getElementById("mover"))).toBe(true);
+    const state = healed();
+    expect(state === undefined || Object.values(state.shapes).every((shape) =>
+      shape.lastFailure === undefined && Object.keys(shape.overrides).length === 0)).toBe(true);
   });
 
-  it("does not describe an older view whose element is missing", async () => {
-    await mount({ fingerprinted: false, remove: ["side"] });
+  it("counts a healthy site-wide view's anchors as resolved, not missing, at the idle check", async () => {
+    await mount([{ id: A, appliesTo: "site", hides: ["feed"], fingerprinted: true }]);
     await vi.advanceTimersByTimeAsync(2100);
-    expect(JSON.stringify(values[id])).not.toContain("fingerprints");
-    expect(values[healKey()]).toBeUndefined();
+    expect(hidden("feed")).toBe(true);
+    expect(Object.values(healed()!.shapes)[0].hits).toEqual({ [Object.keys(Object.values(healed()!.shapes)[0].hits)[0]]: [1] });
+  });
+
+  it("leaves a lower view's pending repair alone when a higher view only appears at idle", async () => {
+    let pending: unknown;
+    await mount([
+      { id: A, appliesTo: "page", hides: ["side"], fingerprinted: true },
+      { id: B, appliesTo: "site", hides: ["feed"], fingerprinted: true },
+    ], { remove: ["side"], heal: (shapeKeyFor) => {
+      const layout = (values[B] as { layout: { edits: { target: { signature: string } }[]; fingerprints: Record<string, unknown> } }).layout;
+      const signature = layout.edits[0].target.signature;
+      pending = { shapeKeyFor, signature };
+      return { version: 1, shapes: { [shapeKeyFor(B)]: {
+        rebinds: { [signature]: { target: layout.edits[0].target, fingerprint: layout.fingerprints[signature], state: "pending" } },
+        attempts: 1, failedAttempts: 0, modelCalls: 0, lastAttempt: Date.now() - 1000, open: true, overrides: {}, hits: {},
+      } } };
+    } });
+    // Early: A is off (its element is missing), so B is the view on the page.
+    expect(hidden("feed")).toBe(true);
+    const side = document.createElement("aside");
+    side.id = "side";
+    side.innerHTML = "<h2>Side</h2>";
+    await vi.advanceTimersByTimeAsync(1500);
+    document.querySelector("main")!.append(side);
+    await vi.advanceTimersByTimeAsync(700);
+    // At idle A appears and takes over; B was not shown, so its repair is neither confirmed nor failed.
+    expect(hidden("side")).toBe(true);
+    const { shapeKeyFor, signature } = pending as { shapeKeyFor: (id: string) => string; signature: string };
+    const shape = healed()!.shapes[shapeKeyFor(B)];
+    expect(shape.rebinds[signature].state).toBe("pending");
+    expect(shape).toMatchObject({ attempts: 1, failedAttempts: 0, open: true });
+  });
+
+  it("fails a pending repair when the view it belongs to is judged hard-blocked at idle", async () => {
+    let signature = "";
+    let shapeId = "";
+    await mount([{ id: A, appliesTo: "page", hides: ["feed", "side"], fingerprinted: true }], { remove: ["side"], heal: (shapeKeyFor) => {
+      const layout = (values[A] as { layout: { edits: { target: { signature: string } }[]; fingerprints: Record<string, unknown> } }).layout;
+      signature = layout.edits[0].target.signature;
+      shapeId = shapeKeyFor(A);
+      return { version: 1, shapes: { [shapeId]: {
+        rebinds: { [signature]: { target: layout.edits[0].target, fingerprint: layout.fingerprints[signature], state: "pending" } },
+        attempts: 1, failedAttempts: 0, modelCalls: 0, lastAttempt: Date.now() - 1000, open: true, overrides: {}, hits: {},
+      } } };
+    } });
+    await vi.advanceTimersByTimeAsync(2100);
+    const shape = healed()!.shapes[shapeId];
+    expect(shape.rebinds).toEqual({});
+    expect(shape).toMatchObject({ failedAttempts: 1, open: false });
+  });
+
+  it("applies an older view without fingerprints as before and asks the background to describe it", async () => {
+    await mount([{ id: A, appliesTo: "page", hides: ["feed", "side"], fingerprinted: false }]);
+    expect(hidden("feed")).toBe(true);
+    await vi.advanceTimersByTimeAsync(2100);
+    const [[message]] = messages("ALTVIEW_AUTHORING_BACKFILL");
+    expect(message).toMatchObject({ id: A, edits: (values[A] as { layout: { edits: unknown } }).layout.edits });
+    expect(Object.keys(message.fingerprints)).toHaveLength(2);
+    expect(messages("ALTVIEW_AUTHORING_BACKFILL")).toHaveLength(1);
+    // The page never writes layout records and never touches heal state for views without fingerprints.
+    expect(chrome.storage.local.set).not.toHaveBeenCalled();
+    const reads = (chrome.storage.local.get as unknown as ReturnType<typeof vi.fn>).mock.calls.flat(2);
+    expect(reads).not.toContain(healKey());
+  });
+
+  it("tries an older view once per page load even when its element is missing", async () => {
+    await mount([{ id: A, appliesTo: "page", hides: ["feed", "side"], fingerprinted: false }], { remove: ["side"] });
+    await vi.advanceTimersByTimeAsync(2100);
+    expect(messages("ALTVIEW_AUTHORING_BACKFILL")).toHaveLength(0);
+    expect(healed()).toBeUndefined();
   });
 
   it("stops the idle check when the editor opens", async () => {
-    await mount({ fingerprinted: true, remove: ["side"] });
+    await mount([{ id: A, appliesTo: "page", hides: ["feed", "side"], fingerprinted: true }], { remove: ["side"] });
     const reply = vi.fn();
     listeners[0]({ channel: "altview-authoring", command: "start", url: location.href },
       { id: "altview", url: "chrome-extension://altview/config.html" }, reply);
