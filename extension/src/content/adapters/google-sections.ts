@@ -127,7 +127,11 @@ function linksToSearches(doc: Document, block: HTMLElement): boolean {
   return queries.size >= 2;
 }
 
-const CONTENT_ELEMENTS = new Set(["A", "BUTTON", "IMG", "SVG", "VIDEO", "INPUT", "G-IMG"]);
+// Elements that show something without text of their own, including the replaced elements an ad slot
+// is made of (an ad is often just an iframe).
+const CONTENT_ELEMENTS = new Set([
+  "A", "BUTTON", "IMG", "SVG", "VIDEO", "INPUT", "G-IMG", "IFRAME", "CANVAS", "OBJECT", "EMBED", "AUDIO",
+]);
 
 /**
  * Whether anything in the block is shown. A rendered wrapper can hold only hidden content: a

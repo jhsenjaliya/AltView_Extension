@@ -349,6 +349,33 @@ describe("Google's live AI component and transparent grid wrapper", () => {
       expect(adapter.probe(document)).toEqual({ status: "ineligible", reason: "route-mismatch" });
     });
 
+    it("anchors the scroll on an organic result, never on the overview's own .MjjYud wrapper", () => {
+      document.body.innerHTML = LIVE_LAYOUT;
+      installGoogleAiModeCss();
+      let scrollTop = 900;
+      Object.defineProperty(window, "scrollY", { configurable: true, get: () => 900 });
+      Object.defineProperty(document, "scrollingElement", { configurable: true, get: () => document.documentElement });
+      Object.defineProperty(document.documentElement, "scrollTop", { configurable: true, get: () => scrollTop, set: (v: number) => { scrollTop = v; } });
+      const root = document.getElementById("eKIzJc")!;
+      // Visible in the viewport (768px high) before and after: the overview's wrapper jumps when the
+      // overview is pinned out of the flow, the organic result stays where it is.
+      document.getElementById("aio-mjj")!.getBoundingClientRect = () =>
+        root.hasAttribute("data-myspace-ai-pinned") ? new DOMRect(0, -300, 600, 40) : new DOMRect(0, 100, 600, 500);
+      document.getElementById("organic-1")!.getBoundingClientRect = () => new DOMRect(0, 640, 600, 80);
+      document.querySelector<HTMLElement>("#organic-1 .tF2Cxc")!.getBoundingClientRect = () => new DOMRect(0, 640, 600, 80);
+      document.querySelector<HTMLElement>("#organic-1 .g")!.getBoundingClientRect = () => new DOMRect(0, 640, 600, 80);
+      adapter.configure({ ...EDGE_PREFERENCES, googleSearchAiOverviewSide: "right", googleSearchExtraSections: "side" });
+      try {
+        expect(adapter.apply(document, adapter.probe(document))).toBe(true);
+        expect(root.hasAttribute("data-myspace-ai-pinned")).toBe(true);
+        expect(scrollTop).toBe(900);
+      } finally {
+        delete (window as unknown as Record<string, unknown>).scrollY;
+        delete (document as unknown as Record<string, unknown>).scrollingElement;
+        delete (document.documentElement as unknown as Record<string, unknown>).scrollTop;
+      }
+    });
+
     it("keeps the layout while the user types in Ask anything", () => {
       applyLive();
       const textarea = document.querySelector<HTMLTextAreaElement>("textarea.ITIRGe")!;

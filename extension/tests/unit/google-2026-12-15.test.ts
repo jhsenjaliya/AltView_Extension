@@ -212,6 +212,9 @@ describe("Google 2026-12-15 markup: wide AI unit above the five-track grid", () 
     expect(rail.contains($(".NmCNL"))).toBe(false);
     // The overview keeps its native parents (Google's AI Mode handoff walks them).
     expect($(".SLPe5b").contains($("#Odp5De"))).toBe(true);
+    // Ads present: the pinned-overview path ran (rail slot), not the whole-unit move.
+    expect($("#Odp5De").hasAttribute("data-myspace-ai-pinned")).toBe(true);
+    expect($(".SLPe5b").style.getPropertyValue("grid-column")).toBe("");
 
     // The checks the adapter ran, restated: side by side, inside the viewport, no sideways scroll.
     const resultsBox = toBox(results.getBoundingClientRect());
@@ -234,8 +237,53 @@ describe("Google 2026-12-15 markup: wide AI unit above the five-track grid", () 
     expect(adapter.apply(document, adapter.probe(document))).toBe(true);
     expect(adapter.safetyStatus()).toEqual({ state: "active", reason: null });
     expect(document.documentElement.scrollWidth).toBe(VIEWPORT_WIDTH);
+    // An empty ads wrapper is not a module: the whole unit moved (Case A), nothing was pinned or relocated.
+    expect($(".SLPe5b").style.getPropertyValue("grid-column")).toBe("4 / -1");
+    expect($("#Odp5De").hasAttribute("data-myspace-ai-pinned")).toBe(false);
+    expect(document.getElementById("rhs")).toBeNull();
+    expect($(".SLPe5b").contains($(".NmCNL"))).toBe(true);
+    expect($("#center_col").contains($(".NmCNL"))).toBe(false);
     adapter.restore();
     expect(document.body.innerHTML).toBe(original);
+  });
+
+  it.each([
+    ["an iframe", '<iframe title="ad" src="about:blank"></iframe>'],
+    ["a link", '<a href="https://ads.example/solar">Solar quotes</a>'],
+  ])("keeps ads that consist only of %s with the results", (_label, ad) => {
+    $("#tads").innerHTML = ad;
+    expect(adapter.apply(document, adapter.probe(document))).toBe(true);
+    expect($("#center_col").contains($(".NmCNL"))).toBe(true);
+    expect($("#Odp5De").hasAttribute("data-myspace-ai-pinned")).toBe(true);
+  });
+
+  it("re-plans when ads render after the unit was moved with an empty ads wrapper", () => {
+    $("#tads").innerHTML = "";
+    const invalidated: number[] = [];
+    adapter.setInvalidationHandler(() => invalidated.push(1));
+    expect(adapter.apply(document, adapter.probe(document))).toBe(true);
+    expect($(".SLPe5b").style.getPropertyValue("grid-column")).toBe("4 / -1");
+    expect(adapter.probe(document)).toMatchObject({ status: "eligible", reason: "transformed" });
+
+    $("#tads").innerHTML = '<div class="uEierd" data-text-ad="1"><a href="https://ads.example/late">Late ad</a></div>';
+    // The plan no longer holds: the runtime restores, then plans again with the ads kept in the results.
+    expect(adapter.probe(document)).toEqual({ status: "ineligible", reason: "target-invalidated" });
+    adapter.restore();
+    expect(adapter.apply(document, adapter.probe(document))).toBe(true);
+    expect($("#center_col").firstElementChild).toBe($(".NmCNL"));
+    expect($("#Odp5De").hasAttribute("data-myspace-ai-pinned")).toBe(true);
+    expect($("#rhs")).not.toBeNull();
+  });
+
+  it("asks the runtime to re-plan on its own when late ads arrive", async () => {
+    $("#tads").innerHTML = "";
+    const invalidated: number[] = [];
+    adapter.setInvalidationHandler(() => invalidated.push(1));
+    expect(adapter.apply(document, adapter.probe(document))).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    $("#tads").innerHTML = '<div class="uEierd"><a href="https://ads.example/late">Late ad</a></div>';
+    await new Promise((resolve) => setTimeout(resolve, 900));
+    expect(invalidated.length).toBeGreaterThan(0);
   });
 
   it("keeps the overview's own sources rail inside the overview, hidden in place rather than moved", () => {

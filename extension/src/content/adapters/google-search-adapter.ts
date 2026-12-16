@@ -165,6 +165,8 @@ export class GoogleSearchAdapter implements SiteAdapter {
   /** Grid lines for the panes, resolved from the page's own tracks before the first write. */
   private columnPlan: ColumnPlan | null = null;
   private currentTarget: HTMLElement | null = null;
+  /** The grid unit moved to the rail as a whole (its ads wrapper held nothing then); null when the overview is pinned. */
+  private movedUnit: HTMLElement | null = null;
   // Expands Google's collapsed AI Overview once the layout is active (google-ai-expansion.ts).
   private readonly expander = new AiOverviewExpander();
   // What the right rail currently holds: the AI Overview, or Google's custom answer blocks
@@ -382,12 +384,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
 
     const win = doc.defaultView;
     const anchor = !customAnswers && !this.maximizeContentSpace && this.aiOverviewSide === "right" && win && win.scrollY > 0
-      ? Array.from(doc.querySelectorAll<HTMLElement>(
-        `#rso :is(${GOOGLE_RESULT_ITEM}), #rso ${GOOGLE_LEGACY_RESULT_ITEM}`,
-      )).find((result) => {
-        const box = result.getBoundingClientRect();
-        return box.bottom > 0 && box.top < win.innerHeight;
-      })
+      ? this.scrollAnchor(doc, target, win)
       : undefined;
     const anchorTop = anchor?.getBoundingClientRect().top;
     const base = this.captureBaseState(doc, target);
@@ -432,6 +429,25 @@ export class GoogleSearchAdapter implements SiteAdapter {
     this.installAiModeGuard(doc);
     this.startExpansion();
     return true;
+  }
+
+  /**
+   * The first organic result in view, which the page is scrolled to keep in place. Organic results
+   * come before bare .MjjYud modules, and nothing that holds or sits inside an AI root qualifies:
+   * the overview's own wrapper moves when the overview is pinned, and would drag the page with it.
+   */
+  private scrollAnchor(doc: Document, target: HTMLElement, win: Window): HTMLElement | undefined {
+    const aiRoots = [target, ...Array.from(doc.querySelectorAll<HTMLElement>(GOOGLE_AI_ROOTS))];
+    const inView = (result: HTMLElement) => {
+      if (aiRoots.some((root) => result.contains(root) || root.contains(result))) return false;
+      const box = result.getBoundingClientRect();
+      return box.bottom > 0 && box.top < win.innerHeight;
+    };
+    for (const selector of [GOOGLE_WEB_RESULT, ".MjjYud", GOOGLE_LEGACY_RESULT_ITEM]) {
+      const found = Array.from(doc.querySelectorAll<HTMLElement>(`#rso :is(${selector})`)).find(inView);
+      if (found) return found;
+    }
+    return undefined;
   }
 
   /** Expands the collapsed overview, now or when Google finishes rendering it. */
@@ -653,6 +669,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
       this.ledger.setStyle(aiUnit, "box-sizing", "border-box", "important");
       this.ledger.setStyle(aiUnit, "position", "relative", "important");
       this.ledger.setStyle(aiUnit, "clear", "none", "important");
+      this.movedUnit = aiUnit;
       // Whatever else rides in the unit moves with it, so a module sized for the results column (the
       // 708px wrapper Google keeps its ads in, even when empty) must shrink to the rail, not overflow it.
       for (const sibling of Array.from(aiUnit.children) as HTMLElement[]) {
@@ -849,6 +866,15 @@ export class GoogleSearchAdapter implements SiteAdapter {
    * sliver unless it is hidden, and the pane checks only see the pane around it. Blocks that have
    * no measured width (no layout yet) say nothing, and a page without answer blocks is not judged.
    */
+  /** Ads that rendered after the unit moved to the rail: they belong with the results, so the plan is stale. */
+  private adsJoinedMovedUnit(): boolean {
+    const unit = this.movedUnit;
+    const target = this.currentTarget;
+    if (!unit?.isConnected || !target) return false;
+    return Array.from(unit.querySelectorAll<HTMLElement>(GOOGLE_ADS)).some((ads) =>
+      !target.contains(ads) && !ads.contains(target) && this.isVisible(ads) && hasRenderedContent(ads));
+  }
+
   private hasReadableAnswer(overview: HTMLElement): boolean {
     let widest = 0;
     for (const block of overview.querySelectorAll<HTMLElement>(".hdzaWe")) {
@@ -928,6 +954,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
     this.transformed = false;
     this.columnPlan = null;
     this.currentTarget = null;
+    this.movedUnit = null;
     this.mode = null;
     this.panes = null;
     this.leftOverviewPane = null;
@@ -1035,7 +1062,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
     const target = this.currentTarget;
     if (!target || !doc.contains(target)) return false;
     if (this.mode === "ai-overview") {
-      if (!this.hasAiTwoColumnSpace(doc) || !this.hasReadableAnswer(target)) return false;
+      if (!this.hasAiTwoColumnSpace(doc) || !this.hasReadableAnswer(target) || this.adsJoinedMovedUnit()) return false;
       if (this.isValidAiOverview(target)) return true;
       const overviewPane = this.panes?.overview ?? target;
       // The pinned AI root (and its Ask anything field) lives outside the rail.
@@ -1197,7 +1224,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
       lastPass = Date.now();
       // Leaving the supported surface, or losing the target, is a planned restore: ask for a cycle.
       if (this.unsupportedSurface(doc) || !this.currentTarget?.isConnected ||
-        (this.mode === "ai-overview" && (!this.hasAiTwoColumnSpace(doc) || !this.hasReadableAnswer(this.currentTarget))) ||
+        (this.mode === "ai-overview" && (!this.hasAiTwoColumnSpace(doc) || !this.hasReadableAnswer(this.currentTarget) || this.adsJoinedMovedUnit())) ||
         // A resize can make room for the side column, or take it away.
         (this.mode === "custom-answers" && !this.planStillHolds(doc))) {
         this.invalidate?.();
