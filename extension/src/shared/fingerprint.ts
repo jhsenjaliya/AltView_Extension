@@ -30,10 +30,13 @@ export const REPAIR_ACCEPT = 0.75;
 export const REPAIR_LEAD = 0.15;
 /**
  * A candidate that only partly resembles the saved element (a lost id and a new wrapper cost it a fair share of
- * its score) is still taken without the model when nothing else comes close: at least REPAIR_CLEAR, leading by REPAIR_CLEAR_LEAD.
+ * its score) is still taken without the model when nothing else comes close: at least REPAIR_CLEAR, leading by
+ * REPAIR_CLEAR_LEAD, and with a label matching the saved one by at least REPAIR_CLEAR_LABEL (never when the saved
+ * label is empty), so a lone look-alike left behind after the real element was removed is not taken for it.
  */
 export const REPAIR_CLEAR = 0.6;
 export const REPAIR_CLEAR_LEAD = 0.3;
+export const REPAIR_CLEAR_LABEL = 0.5;
 
 export const MAX_FINGERPRINT_LABEL = 80;
 export const MAX_FINGERPRINT_CLASSES = 5;

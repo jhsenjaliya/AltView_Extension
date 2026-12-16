@@ -523,6 +523,25 @@ describe("rule decision", () => {
     expect(choice).toHaveProperty("element");
   });
 
+  it("does not accept a lone look-alike at about 0.65 whose label differs: the model judges it alone", () => {
+    const { scores, choice } = judge(`<main><div role="feed" class="g-res">${HITS}</div></main>`);
+    expect(scores).toHaveLength(1);
+    expect(scores[0]).toBeGreaterThanOrEqual(0.6);
+    expect(scores[0]).toBeLessThan(0.75);
+    expect(choice && "tie" in choice ? choice.tie : []).toHaveLength(1);
+  });
+
+  it("never takes the clear path when the saved element had no label", () => {
+    const BARE = '<a href="/1"><img src="1.png"></a><a href="/2"><img src="2.png"></a><a href="/3"><img src="3.png"></a>';
+    saved = savedFingerprint(`<main><div id="rso" role="feed" class="g-res">${BARE}</div></main>`, "rso");
+    expect(saved.label).toBe("");
+    const { scores, choice } = judge(`<main><div class="g-res">${BARE}</div></main>`);
+    expect(scores).toHaveLength(1);
+    expect(scores[0]).toBeGreaterThanOrEqual(0.6);
+    expect(scores[0]).toBeLessThan(0.75);
+    expect(choice && "tie" in choice ? choice.tie : []).toHaveLength(1);
+  });
+
   it("accepts a candidate between 0.6 and 0.75 that leads by 0.3", () => {
     const { scores, choice } = judge(`<main><div class="g-res">${FEED}</div><section class="a b"><h2>Zzz</h2></section></main>`);
     expect(scores[0]).toBeGreaterThanOrEqual(0.6);

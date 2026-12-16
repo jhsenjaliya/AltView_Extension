@@ -1,5 +1,6 @@
 import {
-  DETECT_HARD, REPAIR_ACCEPT, REPAIR_CLEAR, REPAIR_CLEAR_LEAD, REPAIR_LEAD, similarity, type ElementFingerprint,
+  DETECT_HARD, labelScore, REPAIR_ACCEPT, REPAIR_CLEAR, REPAIR_CLEAR_LABEL, REPAIR_CLEAR_LEAD, REPAIR_LEAD, similarity,
+  type ElementFingerprint,
 } from "../shared/fingerprint";
 import { MAX_CALLS_PER_ATTEMPT } from "../shared/heal-store";
 import { captureFingerprint } from "./fingerprint-capture";
@@ -98,7 +99,9 @@ function decide(saved: ElementFingerprint, candidates: HTMLElement[]): Decision 
   const scored = scoreCandidates(saved, candidates);
   const best = scored[0].score;
   const lead = best - (scored[1]?.score ?? 0);
-  if ((best >= REPAIR_ACCEPT && lead >= REPAIR_LEAD) || (best >= REPAIR_CLEAR && lead >= REPAIR_CLEAR_LEAD)) {
+  const clear = best >= REPAIR_CLEAR && lead >= REPAIR_CLEAR_LEAD && saved.label !== "" &&
+    labelScore(saved.label, scored[0].fingerprint.label) >= REPAIR_CLEAR_LABEL;
+  if ((best >= REPAIR_ACCEPT && lead >= REPAIR_LEAD) || clear) {
     return { element: scored[0].element, fingerprint: scored[0].fingerprint };
   }
   // Anything under DETECT_HARD does not resemble the saved element enough even to be put to the model.
@@ -110,7 +113,8 @@ function decide(saved: ElementFingerprint, candidates: HTMLElement[]): Decision 
 /**
  * The clear winner, else the candidates close enough to the saved element for the model to judge, else null:
  * - a winner: at least REPAIR_ACCEPT leading the runner-up by REPAIR_LEAD, or at least REPAIR_CLEAR leading it by
- *   REPAIR_CLEAR_LEAD (a lone candidate leads by its whole score);
+ *   REPAIR_CLEAR_LEAD (a lone candidate leads by its whole score) when its label matches the saved, non-empty
+ *   one by at least REPAIR_CLEAR_LABEL;
  * - otherwise, when the best is at least DETECT_HARD, a tie of up to MAX_TIE candidates that all reach DETECT_HARD
  *   (it may be just one: the model can still answer "none");
  * - otherwise null.
