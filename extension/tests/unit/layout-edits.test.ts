@@ -150,3 +150,25 @@ describe("advancedEditing preference", () => {
     expect(preferencesFromStoredValue({ advancedEditing: "yes" }).advancedEditing).toBe(false);
   });
 });
+
+describe("readLayout fingerprints", () => {
+  it("keeps fingerprints only for the layout's own anchors and drops bad ones", () => {
+    const fp = { tag: "article", role: null, landmark: null, label: "Post", stableId: null, classes: [], parent: { tag: "div", id: null }, siblings: { count: 3, index: 1 } };
+    const read = readLayout({
+      version: 1, name: "L", edits: [{ kind: "hide", target }],
+      fingerprints: { [target.signature]: fp, "ffffffff.ffffffff": fp, "0123abcd.00000000": { tag: 1 } },
+    });
+    expect(read?.fingerprints).toEqual({ [target.signature]: fp });
+  });
+
+  it("omits fingerprints and baseline when absent or malformed", () => {
+    const read = readLayout({ version: 1, name: "L", edits: [{ kind: "hide", target }], fingerprints: "x", baseline: { kind: "nope" } });
+    expect(read?.fingerprints).toBeUndefined();
+    expect(read?.baseline).toBeUndefined();
+  });
+
+  it("keeps a valid baseline", () => {
+    const baseline = { kind: "feed", viewportWidth: 1280, outline: [{ tag: "h1", role: null, label: "Home" }] };
+    expect(readLayout({ version: 1, name: "L", edits: [], baseline })?.baseline).toEqual(baseline);
+  });
+});

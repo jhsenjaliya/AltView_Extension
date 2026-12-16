@@ -1,3 +1,5 @@
+import { readBaseline, readFingerprint, type ElementFingerprint, type PageBaseline } from "./fingerprint";
+
 declare const __ALTVIEW_TEST_BUILD__: boolean;
 
 export const REDDIT_HOST_PERMISSION = "https://www.reddit.com/*";
@@ -67,6 +69,9 @@ export interface SavedLayout {
   name: string;
   edits: LayoutEdit[];
   structure?: string;
+  /** What each anchored element looked like when saved, keyed by anchor signature. */
+  fingerprints?: Record<string, ElementFingerprint>;
+  baseline?: PageBaseline;
 }
 
 export interface EditorStatus {
@@ -314,5 +319,21 @@ export function readLayout(value: unknown): SavedLayout | null {
   const { structure } = value as Partial<SavedLayout>;
   const layout: SavedLayout = { version: 1, name: name.trim(), edits: clean };
   if (typeof structure === "string" && /^[a-f0-9]{8}$/.test(structure)) layout.structure = structure;
+  const fingerprints = readFingerprints((value as Partial<SavedLayout>).fingerprints, clean);
+  if (fingerprints) layout.fingerprints = fingerprints;
+  const baseline = readBaseline((value as Partial<SavedLayout>).baseline);
+  if (baseline) layout.baseline = baseline;
   return layout;
+}
+
+/** Fingerprints for the layout's own anchors only; a malformed one is dropped, not fatal. */
+function readFingerprints(value: unknown, edits: LayoutEdit[]): Record<string, ElementFingerprint> | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const signatures = new Set(edits.flatMap(editAnchors).map((item) => item.signature));
+  const kept: Record<string, ElementFingerprint> = {};
+  for (const [signature, entry] of Object.entries(value)) {
+    const fingerprint = signatures.has(signature) ? readFingerprint(entry) : null;
+    if (fingerprint) kept[signature] = fingerprint;
+  }
+  return Object.keys(kept).length ? kept : null;
 }
