@@ -391,3 +391,14 @@ describe("corrupt and oversized values", () => {
     expect(shapeKey("€".repeat(300), "profile", "/€".repeat(300), "€".repeat(100)).length).toBeLessThanOrEqual(500);
   });
 });
+
+describe("withoutView", () => {
+  it("drops the shapes whose view id matches and keeps the rest", async () => {
+    const { withoutView } = await import("../../src/shared/heal-store");
+    const a = shapeKey("example.com", "post", "/p/*", "altview_layout:one");
+    const b = shapeKey("example.com", "feed", "/", "altview_layout:one");
+    const c = shapeKey("example.com", "post", "/p/*", "altview_layout:two");
+    const state = { version: 1 as const, shapes: { [a]: emptyShape(), [b]: emptyShape(), [c]: emptyShape() } };
+    expect(Object.keys(withoutView(state, "altview_layout:one").shapes)).toEqual([c]);
+  });
+});

@@ -351,3 +351,13 @@ it("records the kind of page a layout was saved on and keeps it when the editor 
   expect(await save({ id, layout, expected: layout, appliesTo: "similar", match: { kind: "bogus" } })).toEqual({ ok: true, id });
   expect(entries()[0].match).toEqual(match);
 });
+
+it("deleting a layout also deletes its repair state and leaves other layouts' alone", async () => {
+  const { emptyShape, healKey, shapeKey } = await import("../../src/shared/heal-store");
+  await record();
+  const mine = shapeKey("example.com", "other", "/docs", id);
+  const theirs = shapeKey("example.com", "other", "/docs", "altview_layout:docs-2");
+  store[healKey("example.com")] = { version: 1, shapes: { [mine]: emptyShape(), [theirs]: emptyShape() } };
+  expect(await settings({ action: "delete", id, expected: layout })).toEqual({ ok: true });
+  expect(Object.keys((store[healKey("example.com")] as { shapes: object }).shapes)).toEqual([theirs]);
+});

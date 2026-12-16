@@ -1,4 +1,5 @@
 import { normalizeSiteDomain } from "../shared/domain-settings";
+import { healKey, readHealState, withoutView } from "../shared/heal-store";
 import {
   REDDIT_HOST_PERMISSION, REDDIT_SCRIPT_ID, authoringUrl, legacyRedditLayoutKey, pageLayoutKey, readLayout,
 } from "../shared/layout-authoring";
@@ -28,6 +29,18 @@ export function installLayoutAuthoring(): void {
   async function liveIndex(key: string): Promise<SiteIndexEntry[]> {
     const index = readSiteIndex((await storage().get(key))[key]);
     return index.length ? withoutGhostIds(index, await storage().get(index.map(({ id }) => id))) : index;
+  }
+
+  /** A deleted view takes its repair state with it. The delete has already happened, so a failure here is not one. */
+  async function clearHealShapes(domain: string, id: string): Promise<void> {
+    try {
+      const key = healKey(domain);
+      const state = readHealState((await storage().get(key))[key]);
+      const next = withoutView(state, id);
+      if (Object.keys(next.shapes).length !== Object.keys(state.shapes).length) await storage().set({ [key]: next });
+    } catch {
+      // Orphaned shapes are harmless: nothing reads the shapes of a view that no longer exists.
+    }
   }
 
   async function writeRecord(id: string, record: LayoutRecord, extra: Record<string, unknown> = {}): Promise<void> {
@@ -165,6 +178,7 @@ export function installLayoutAuthoring(): void {
         if (Object.keys(changes).length) await storage().set(changes);
       }
       await storage().remove(id);
+      await clearHealShapes(record.domain, id);
     } else if (action === "enabled" && typeof message.enabled === "boolean") {
       const changes: Record<string, unknown> = {
         [id]: { ...record, enabled: message.enabled }, [indexKey]: upsertIndexEntry(index, { ...indexEntryFor(entry), enabled: message.enabled }),

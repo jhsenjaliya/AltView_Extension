@@ -94,6 +94,18 @@ export function shapeKey(domain: string, kind: PageKind, template: string, viewI
   return [part(domain.toLowerCase(), MAX_DOMAIN_PART), kind, part(template, MAX_TEMPLATE_PART), part(viewId, MAX_VIEW_PART)].join("|");
 }
 
+/** Whether a shape key belongs to this view (the key's last part is the view id). */
+export function isViewShape(key: string, viewId: string): boolean {
+  return key.split("|")[3] === part(viewId, MAX_VIEW_PART);
+}
+
+/** The state without any shape of this view: a saved or deleted view starts over. */
+export function withoutView(state: HealState, viewId: string): HealState {
+  const shapes: Record<string, ShapeState> = {};
+  for (const key of Object.keys(state.shapes)) if (!isViewShape(key, viewId)) shapes[key] = state.shapes[key];
+  return { version: 1, shapes };
+}
+
 function record(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
 }

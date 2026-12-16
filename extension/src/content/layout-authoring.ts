@@ -33,10 +33,12 @@ import {
 import { describeEdit } from "../shared/edit-description";
 import { pageKindLabel, pageMatch, samePageKind } from "../shared/page-kind";
 import { isAlternateSiteViewEnabled, normalizeSiteDomain } from "../shared/domain-settings";
+import { shapeKey } from "../shared/heal-store";
 import { getUserPreferences, STORAGE_KEYS } from "../shared/storage";
 import type { Rect } from "../shared/types";
 import { TransactionLedger } from "./adapters/transaction-ledger";
 import { captureLayoutFingerprints } from "./fingerprint-capture";
+import { appliedAnchorIds, HealRuntime, substituteAnchors } from "./heal-runtime";
 import {
   adjustableBlock, anchorFor, applyEdit, canAdjustGeometry, canGrid, canPin, canRelocate, describeBlock, EDITOR_HOST,
   elementDescription, insertionIndex, isPageElement, isPlainText, listItems, movablePeers, pageParent, pageStructure,
@@ -323,6 +325,12 @@ class LayoutEditor {
   private applied: LayoutEntry | null = null;
   private incomplete = false;
   private similarIds = new Set<string>();
+  /** Notices when the page a saved view was made for has changed, and steps the view aside. */
+  private readonly heal = new HealRuntime(chrome.storage.local, Date.now, chrome.runtime.getManifest?.().version ?? "0");
+  /** Saved views with fingerprints that the last applyView judged, by view id, with their page-shape key. */
+  private healTargets = new Map<string, string>();
+  /** Views the last applyView left off because an expected element was missing or changed. */
+  private healSkipped = new Set<string>();
   /** The saved layout open in the editor; null while creating a new one. */
   private editing: LayoutEntry | null = null;
   private baseSaved: SavedLayout | null = null;
@@ -502,6 +510,7 @@ class LayoutEditor {
     window.addEventListener("pagehide", () => {
       window.clearTimeout(this.replayTimer);
       window.clearTimeout(this.resizeTimer);
+      this.heal.abort();
       this.cancel();
     }, { signal });
     window.addEventListener("pageshow", () => void this.loadScope(), { signal });
@@ -521,6 +530,9 @@ class LayoutEditor {
     this.lastUrl = location.href;
     window.clearTimeout(this.replayTimer);
     window.clearTimeout(this.resizeTimer);
+    this.heal.newPage();
+    this.healTargets.clear();
+    this.healSkipped.clear();
     this.active = false;
     this.entries = [];
     this.view = null;
@@ -580,6 +592,7 @@ class LayoutEditor {
     this.siteOff = !isAlternateSiteViewEnabled(location.hostname, prefs, []);
     this.enabled = prefs.enabled && !this.siteOff;
     if (!this.enabled) {
+      this.heal.abort();
       this.active = false;
       this.resetDraft();
       this.clearApplied();
@@ -593,6 +606,8 @@ class LayoutEditor {
     this.entries = listLayoutEntries(records);
     this.view = readPageView(local[key + PAGE_VIEW_SUFFIX]);
     this.deletedHere = isDeletedPage(local, key);
+    await this.heal.load(domain);
+    if (generation !== this.scopeLoad || location.href !== href) return;
     if (!this.active) this.replaySaved(generation, 0);
     this.render();
   }
@@ -693,6 +708,7 @@ class LayoutEditor {
   };
 
   private begin(editId?: string): void {
+    this.heal.abort();
     this.session = crypto.randomUUID();
     this.revision++;
     this.active = true;
@@ -801,15 +817,37 @@ class LayoutEditor {
     if (!ctx) return 0;
     const { ordered, choice } = chooseLayout(this.entries, this.view, ctx);
     this.original = choice === "original" || choice === "built-in";
+    this.healTargets.clear();
+    this.healSkipped.clear();
     if (choice !== "layout") {
+      // The user switched to the original page: no drift check should run for views that are not shown.
+      if (this.original) this.heal.abort();
       // A page with the same structure can still be loading.
       this.incomplete = choice === "none" && this.entries.some((entry) => entry.enabled && entry.appliesTo === "similar");
       return 0;
     }
     this.incomplete = true;
+    const domain = normalizeSiteDomain(location.hostname);
     for (const entry of ordered) {
+      // A view with fingerprints knows what it expects of the page: one that no longer matches is left off
+      // (the site's own layout stays). Hits and failures are only recorded later, at the idle check, so an
+      // element that arrives a few seconds late is not taken for a change. Older views apply as they always did.
+      let anchors: ReadonlyMap<string, LayoutAnchor> | undefined;
+      if (entry.layout.fingerprints && domain) {
+        const key = shapeKey(domain, here?.kind ?? "other", here?.template ?? "/", entry.id);
+        const verdict = this.heal.beforeApply(key, entry.layout, entry.appliesTo);
+        this.healTargets.set(entry.id, key);
+        if (!verdict.apply) {
+          this.healSkipped.add(entry.id);
+          continue;
+        }
+        anchors = verdict.anchors;
+      } else {
+        // The page is still unedited here, which is when an old view's elements can be described.
+        void this.heal.backfill(entry);
+      }
       for (const edit of entry.layout.edits) {
-        const applied = this.tryEdit(edit);
+        const applied = this.tryEdit(edit, anchors);
         if (applied) this.retain(applied);
       }
       // A layout matched by its exact structure only fits when every edit finds its place. One matched
@@ -825,13 +863,45 @@ class LayoutEditor {
       this.incomplete = this.retained.length < entry.layout.edits.length;
       break;
     }
+    if (this.healTargets.size) this.heal.scheduleIdle(() => void this.healIdle());
     return this.retained.length;
   }
 
-  private tryEdit(edit: LayoutEdit): AppliedEdit | null {
+  /**
+   * The idle check, once per page: judges each saved view that has fingerprints, then applies again when what
+   * the early apply did no longer matches (an element arrived late, or one changed late), then settles any
+   * pending repair against what actually applied.
+   */
+  private async healIdle(): Promise<void> {
+    const url = this.lastUrl;
+    if (this.active || !this.enabled) return;
+    const targets = [...this.healTargets];
+    const verdicts = new Map<string, "apply" | "skip">();
+    for (const [id, key] of targets) {
+      const entry = this.entries.find((item) => item.id === id);
+      if (!entry?.layout.fingerprints) continue;
+      const verdict = await this.heal.idleCheck(key, entry.layout, entry.appliesTo);
+      if (verdict === "aborted" || this.lastUrl !== url || this.active) return;
+      verdicts.set(id, verdict);
+    }
+    const stale = [...verdicts].some(([id, verdict]) => (verdict === "apply") === this.healSkipped.has(id));
+    if (stale) {
+      this.applyView();
+      this.render();
+    }
+    const shown = this.applied;
+    for (const [id, key] of targets) {
+      const entry = this.entries.find((item) => item.id === id);
+      if (!entry?.layout.fingerprints || !verdicts.has(id)) continue;
+      const done = shown?.id === id ? appliedAnchorIds(shown.layout, new Set(this.retained.map(({ edit }) => edit))) : new Set<string>();
+      await this.heal.afterApply(key, done);
+    }
+  }
+
+  private tryEdit(edit: LayoutEdit, anchors?: ReadonlyMap<string, LayoutAnchor>): AppliedEdit | null {
     const ledger = new TransactionLedger();
     try {
-      const node = applyEdit(ledger, edit);
+      const node = applyEdit(ledger, anchors ? substituteAnchors(edit, anchors) : edit);
       if (node) return { edit, node, ledger };
     } catch {
       // The site can replace a destination while an edit is being applied.
@@ -2141,6 +2211,8 @@ class LayoutEditor {
         this.view = { choice: "custom", paused: false, layout: saved.id };
       }
       this.editing = null;
+      // A saved view starts over: rebinds, repair budget and load history belonged to the old version.
+      void this.heal.clearView(result.id);
       this.cancel();
     } catch {
       this.message = "Could not save the layout. Your draft is still open.";
