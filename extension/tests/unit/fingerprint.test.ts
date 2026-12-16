@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  DETECT_HARD, DETECT_MATCH, readBaseline, readFingerprint, similarity, type ElementFingerprint,
+  DETECT_HARD, DETECT_MATCH, labelScore, readBaseline, readFingerprint, similarity, type ElementFingerprint,
 } from "../../src/shared/fingerprint";
 
 const base: ElementFingerprint = {
@@ -51,6 +51,58 @@ describe("similarity", () => {
   it("scores a field present on only one side as a miss", () => {
     expect(similarity(base, { ...base, stableId: null }, "detect")).toBeLessThan(1);
     expect(similarity({ ...base, stableId: null }, { ...base, stableId: null }, "detect")).toBe(1);
+  });
+});
+
+describe("label comparison", () => {
+  it("does not treat two different symbol-only labels as equal", () => {
+    expect(labelScore("🔍", "🏠")).toBe(0);
+    expect(labelScore("🔍", "🔍")).toBe(1);
+  });
+
+  it("scores CJK labels with partial overlap high instead of all-or-nothing", () => {
+    expect(labelScore("ウェブ検索結果", "ウェブ検索結果 約100件")).toBeGreaterThan(0.6);
+    expect(labelScore("ウェブ検索結果", "画像検索結果")).toBeLessThan(labelScore("ウェブ検索結果", "ウェブ検索結果 約100件"));
+    expect(labelScore("ウェブ検索結果", "ニュース")).toBeLessThan(0.2);
+  });
+
+  it("keeps combining marks inside a word", () => {
+    // Without marks, "नमस्ते" would split into fragments and the shared word would not count once.
+    expect(labelScore("नमस्ते दुनिया", "नमस्ते घर")).toBeCloseTo(1 / 3, 5);
+  });
+});
+
+describe("siblings tolerance", () => {
+  const item: ElementFingerprint = {
+    tag: "article", role: null, landmark: null, label: "", stableId: null, classes: ["card"],
+    parent: { tag: "div", id: null }, siblings: { count: 20, index: 5 },
+  };
+
+  it("keeps a feed item a match when its position shifts by one", () => {
+    expect(similarity(item, { ...item, siblings: { count: 21, index: 6 } }, "detect")).toBeGreaterThanOrEqual(DETECT_MATCH);
+  });
+
+  it("is hard drift when the tag and the parent tag both change", () => {
+    const moved = { ...item, tag: "li", parent: { tag: "ul", id: null } };
+    expect(similarity(item, moved, "detect")).toBeLessThan(DETECT_HARD);
+  });
+});
+
+describe("score bounds", () => {
+  it("stays within 0..1 when the current side holds out-of-range numbers", () => {
+    const saved = { ...base, shape: { links: 1, images: 1, headings: 1, items: 1 }, box: { left: 0.1, width: 0.4, top: 200, height: "m" as const } };
+    const current = {
+      ...base, siblings: { count: -5, index: -5 },
+      shape: { links: -50, images: -50, headings: -50, items: -50 },
+      box: { left: 0.1, width: 0.4, top: -1000, height: "m" as const },
+    };
+    for (const mode of ["detect", "repair"] as const) {
+      const score = similarity(saved, current, mode);
+      expect(score).toBeGreaterThanOrEqual(0);
+      expect(score).toBeLessThanOrEqual(1);
+    }
+    expect(similarity({ ...saved, box: { ...saved.box, top: 0 } }, { ...current, shape: saved.shape, box: { ...current.box, top: -3 } }, "repair"))
+      .toBeGreaterThanOrEqual(0);
   });
 });
 

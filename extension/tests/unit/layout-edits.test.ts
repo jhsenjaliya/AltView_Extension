@@ -172,3 +172,19 @@ describe("readLayout fingerprints", () => {
     expect(readLayout({ version: 1, name: "L", edits: [], baseline })?.baseline).toEqual(baseline);
   });
 });
+
+describe("layout contributions", () => {
+  it("leave the page's labels and headings out", () => {
+    const fp = { tag: "article", role: null, landmark: null, label: "Private heading", stableId: null, classes: [], parent: { tag: "div", id: null }, siblings: { count: 3, index: 1 } };
+    const saved = readLayout({
+      version: 1, name: "L", edits: [{ kind: "hide", target }],
+      fingerprints: { [target.signature]: fp },
+      baseline: { kind: "feed", viewportWidth: 1280, outline: [{ tag: "h1", role: null, label: "Private heading" }] },
+    })!;
+    expect(saved.fingerprints).toBeDefined();
+    const contribution = createLayoutContribution("https://example.org/docs", "Shared", saved)!;
+    expect(contribution.layout.fingerprints).toBeUndefined();
+    expect(contribution.layout.baseline).toBeUndefined();
+    expect(JSON.stringify(contribution)).not.toContain("Private heading");
+  });
+});

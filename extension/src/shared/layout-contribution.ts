@@ -8,7 +8,9 @@ export function createLayoutContribution(address: string, name: string, saved: S
   if (!url) return null;
   // Notes, replaced text and filter words are the user's own; they never leave the device.
   const edits = saved.edits.filter((edit) => !isPersonalEdit(edit));
-  const layout = readLayout({ ...saved, edits, name });
+  // Fingerprints and the baseline hold the page's own labels and headings; they stay on this device too.
+  const { fingerprints: _fingerprints, baseline: _baseline, ...shareable } = saved;
+  const layout = readLayout({ ...shareable, edits, name });
   if (!layout?.edits.length) return null;
   return { url: url.href, layout, omittedNotes: saved.edits.length - edits.length };
 }

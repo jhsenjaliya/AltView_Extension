@@ -131,6 +131,8 @@ export function readBaseline(value: unknown): PageBaseline | null {
 const STRONG = 3;
 const MEDIUM = 2;
 const WEAK = 1;
+// Position among siblings shifts whenever a feed gains an item, so it counts as little as classes.
+const SIBLINGS_WEIGHT = 1;
 const SHAPE_WEIGHT = 2;
 const BOX_WEIGHT = 1;
 
@@ -140,7 +142,7 @@ function normalizeLabel(label: string): string {
 }
 
 function words(text: string): Set<string> {
-  return new Set(text.match(/[\p{L}\p{N}]+/gu) ?? []);
+  return new Set(text.match(/[\p{L}\p{M}\p{N}]+/gu) ?? []);
 }
 
 function jaccard(a: ReadonlySet<string>, b: ReadonlySet<string>): number {
@@ -150,15 +152,59 @@ function jaccard(a: ReadonlySet<string>, b: ReadonlySet<string>): number {
   return total === 0 ? 1 : shared / total;
 }
 
-function labelScore(a: string, b: string): number {
-  const x = normalizeLabel(a);
-  const y = normalizeLabel(b);
-  return x === y ? 1 : jaccard(words(x), words(y));
+// Scripts written without spaces between words: one "word" can be a whole phrase.
+const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
+const LONG_RUN = 5;
+
+function needsBigrams(tokens: Set<string>): boolean {
+  for (const token of tokens) if ([...token].length >= LONG_RUN && UNSPACED.test(token)) return true;
+  return false;
 }
 
+/** Character pairs within each word; a one-character word stands as itself. */
+function bigrams(tokens: Set<string>): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const token of tokens) {
+    const chars = [...token];
+    const pairs = chars.length === 1 ? chars : chars.slice(1).map((char, index) => chars[index] + char);
+    for (const pair of pairs) counts.set(pair, (counts.get(pair) ?? 0) + 1);
+  }
+  return counts;
+}
+
+/** Sørensen-Dice rather than Jaccard: a label that only gains a suffix ("... 約100件") should still score high. */
+function dice(a: Map<string, number>, b: Map<string, number>): number {
+  let shared = 0;
+  let sizeA = 0;
+  let sizeB = 0;
+  for (const [pair, n] of a) { sizeA += n; shared += Math.min(n, b.get(pair) ?? 0); }
+  for (const n of b.values()) sizeB += n;
+  return sizeA + sizeB === 0 ? 0 : (2 * shared) / (sizeA + sizeB);
+}
+
+export function labelScore(a: string, b: string): number {
+  const x = normalizeLabel(a);
+  const y = normalizeLabel(b);
+  if (x === y) return 1;
+  const wordsX = words(x);
+  const wordsY = words(y);
+  // Nothing but symbols or emoji on either side: only an exact match counts.
+  if (wordsX.size === 0 || wordsY.size === 0) return 0;
+  return needsBigrams(wordsX) || needsBigrams(wordsY) ? dice(bigrams(wordsX), bigrams(wordsY)) : jaccard(wordsX, wordsY);
+}
+
+/** Closeness of two counts; inputs are clamped because the current side is not validated. */
 function ratio(a: number, b: number): number {
-  const high = Math.max(a, b);
-  return high === 0 ? 1 : Math.min(a, b) / high;
+  const low = Math.max(0, Math.min(a, b));
+  const high = Math.max(0, a, b);
+  return high === 0 ? 1 : low / high;
+}
+
+/** Closeness of two whole numbers (sibling count or index) on 0..1. */
+function closeness(a: number, b: number): number {
+  const x = Math.max(0, a);
+  const y = Math.max(0, b);
+  return 1 - Math.min(1, Math.abs(x - y) / Math.max(x, y, 1));
 }
 
 interface Part { weight: number; score: number }
@@ -173,6 +219,11 @@ function compare<T>(a: T | null | undefined, b: T | null | undefined, weight: nu
 }
 
 const equal = (a: unknown, b: unknown): number => (a === b ? 1 : 0);
+
+/** Two parents without ids say nothing about each other beyond their tag. */
+function parentScore(a: ElementFingerprint["parent"], b: ElementFingerprint["parent"]): number {
+  return a.id === null && b.id === null ? equal(a.tag, b.tag) : (equal(a.tag, b.tag) + equal(a.id, b.id)) / 2;
+}
 
 function shapeScore(a: NonNullable<ElementFingerprint["shape"]>, b: NonNullable<ElementFingerprint["shape"]>): number {
   return (ratio(a.links, b.links) + ratio(a.images, b.images) + ratio(a.headings, b.headings) + ratio(a.items, b.items)) / 4;
@@ -192,8 +243,8 @@ export function similarity(saved: ElementFingerprint, current: ElementFingerprin
     compare(saved.landmark, current.landmark, STRONG,
       (a, b) => (equal(a.tag, b.tag) + equal(a.role, b.role) + equal(a.id, b.id)) / 3),
     compare(saved.tag, current.tag, MEDIUM, equal),
-    compare(saved.parent, current.parent, MEDIUM, (a, b) => (equal(a.tag, b.tag) + equal(a.id, b.id)) / 2),
-    compare(saved.siblings, current.siblings, MEDIUM, (a, b) => (equal(a.count, b.count) + equal(a.index, b.index)) / 2),
+    compare(saved.parent, current.parent, MEDIUM, parentScore),
+    compare(saved.siblings, current.siblings, SIBLINGS_WEIGHT, (a, b) => (closeness(a.count, b.count) + closeness(a.index, b.index)) / 2),
     compare(new Set(saved.classes), new Set(current.classes), WEAK, jaccard, (set) => set.size === 0),
   ];
   if (mode === "repair") {
@@ -207,5 +258,5 @@ export function similarity(saved: ElementFingerprint, current: ElementFingerprin
     weight += part.weight;
     total += part.weight * part.score;
   }
-  return weight === 0 ? 0 : total / weight;
+  return weight === 0 ? 0 : Math.min(1, Math.max(0, total / weight));
 }
