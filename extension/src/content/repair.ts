@@ -1,4 +1,6 @@
-import { similarity, REPAIR_ACCEPT, REPAIR_LEAD, type ElementFingerprint } from "../shared/fingerprint";
+import {
+  DETECT_HARD, REPAIR_ACCEPT, REPAIR_CLEAR, REPAIR_CLEAR_LEAD, REPAIR_LEAD, similarity, type ElementFingerprint,
+} from "../shared/fingerprint";
 import { MAX_CALLS_PER_ATTEMPT } from "../shared/heal-store";
 import { captureFingerprint } from "./fingerprint-capture";
 import { isPageElement } from "./layout-dom";
@@ -94,16 +96,25 @@ type Decision = { element: HTMLElement; fingerprint: ElementFingerprint } |
 function decide(saved: ElementFingerprint, candidates: HTMLElement[]): Decision {
   if (!candidates.length) return null;
   const scored = scoreCandidates(saved, candidates);
-  const lead = scored[0].score - (scored[1]?.score ?? 0);
-  if (scored[0].score >= REPAIR_ACCEPT && lead >= REPAIR_LEAD) return { element: scored[0].element, fingerprint: scored[0].fingerprint };
-  const top = scored.slice(0, MAX_TIE);
+  const best = scored[0].score;
+  const lead = best - (scored[1]?.score ?? 0);
+  if ((best >= REPAIR_ACCEPT && lead >= REPAIR_LEAD) || (best >= REPAIR_CLEAR && lead >= REPAIR_CLEAR_LEAD)) {
+    return { element: scored[0].element, fingerprint: scored[0].fingerprint };
+  }
+  // Anything under DETECT_HARD does not resemble the saved element enough even to be put to the model.
+  if (best < DETECT_HARD) return null;
+  const top = scored.filter(({ score }) => score >= DETECT_HARD).slice(0, MAX_TIE);
   return { tie: top.map(({ element }) => element), fingerprints: top.map(({ fingerprint }) => fingerprint) };
 }
 
 /**
- * The one clear winner (at least REPAIR_ACCEPT, leading the runner-up by REPAIR_LEAD), else the best MAX_TIE
- * for a tie-break, or null when there is nothing to choose from. Only the MAX_SCORED closest candidates by
- * what needs no layout are scored, so a big candidate list costs little.
+ * The clear winner, else the candidates close enough to the saved element for the model to judge, else null:
+ * - a winner: at least REPAIR_ACCEPT leading the runner-up by REPAIR_LEAD, or at least REPAIR_CLEAR leading it by
+ *   REPAIR_CLEAR_LEAD (a lone candidate leads by its whole score);
+ * - otherwise, when the best is at least DETECT_HARD, a tie of up to MAX_TIE candidates that all reach DETECT_HARD
+ *   (it may be just one: the model can still answer "none");
+ * - otherwise null.
+ * Only the MAX_SCORED closest candidates by what needs no layout are scored, so a big candidate list costs little.
  */
 export function ruleChoice(saved: ElementFingerprint, candidates: HTMLElement[]):
     { element: HTMLElement } | { tie: HTMLElement[] } | null {

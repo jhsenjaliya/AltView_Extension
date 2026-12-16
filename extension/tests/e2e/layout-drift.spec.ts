@@ -51,8 +51,62 @@ async function storedRebinds(page: Page): Promise<StoredRebind[]> {
   });
 }
 
-test("a saved view survives the site restructuring its page: repaired in the background, applied on the next load", async ({ context, extensionId }) => {
-  const [before, after] = await Promise.all([fixture("drift-feed-before.html"), fixture("drift-feed-after.html")]);
+/**
+ * Gives the content scripts of the tab under test an on-device model that picks the candidate labelled `label`
+ * (or "none"), and counts its prompts. It lives in the extension's isolated world, so it lasts until the next load.
+ */
+async function stubModelInTab(config: Page, label: string): Promise<void> {
+  await config.evaluate(async ({ url, label }) => {
+    const [tab] = (await chrome.tabs.query({})).filter((candidate) => candidate.url === url);
+    await chrome.scripting.executeScript({
+      target: { tabId: tab.id! },
+      world: "ISOLATED",
+      args: [label],
+      func: (wanted: string) => {
+        const state = globalThis as unknown as { __altviewPrompts: number };
+        state.__altviewPrompts = 0;
+        Object.defineProperty(globalThis, "LanguageModel", {
+          configurable: true,
+          value: {
+            availability: async () => "available",
+            create: async () => ({
+              prompt: async (input: string) => {
+                state.__altviewPrompts++;
+                const lines = input.split("\n").filter((line) => /^\d+\. /.test(line));
+                const index = lines.findIndex((line) => line.includes(`label "${wanted}"`));
+                return JSON.stringify({ choice: index < 0 ? "none" : index + 1 });
+              },
+              destroy() {},
+            }),
+          },
+        });
+      },
+    });
+  }, { url: URL_UNDER_TEST, label });
+}
+
+/** Prompts the stubbed model has answered on the tab under test since it was stubbed. */
+async function modelPrompts(config: Page): Promise<number> {
+  return await config.evaluate(async (url) => {
+    const [tab] = (await chrome.tabs.query({})).filter((candidate) => candidate.url === url);
+    const [result] = await chrome.scripting.executeScript({
+      target: { tabId: tab.id! },
+      world: "ISOLATED",
+      func: () => (globalThis as unknown as { __altviewPrompts?: number }).__altviewPrompts ?? -1,
+    });
+    return result.result as number;
+  }, URL_UNDER_TEST);
+}
+
+// Two ways the digest block loses its id. When the whole feed gains a wrapper, the block keeps its parent and
+// siblings and is a clear winner by the rules alone (about 0.76, leading by 0.2), so no model is involved.
+// When only the block gains a wrapper it loses its parent and siblings while its old siblings keep theirs
+// (about 0.75 against 0.68), so it is close and the on-device model judges; here a stub plays the model.
+for (const { name, afterFixture, model } of [
+  { name: "its feed gains a wrapper", afterFixture: "drift-feed-after.html", model: false },
+  { name: "only that block gains a wrapper", afterFixture: "drift-feed-after-single-wrap.html", model: true },
+] as const) test(`a saved view survives the site restructuring its page (${name}): repaired in the background, applied on the next load`, async ({ context, extensionId }) => {
+  const [before, after] = await Promise.all([fixture("drift-feed-before.html"), fixture(afterFixture)]);
   let served = before;
 
   const page = await context.newPage();
@@ -85,10 +139,13 @@ test("a saved view survives the site restructuring its page: repaired in the bac
   //    block shows, and it keeps showing: nothing is rearranged late. Repair runs quietly in the background.
   served = after;
   await page.reload();
+  // The repair waits for the page to be idle at least 2 s after load, so the stub is in place well before it.
+  if (model) await stubModelInTab(config, "Weekly digest");
   const digest = page.getByRole("heading", { name: "Weekly digest" });
   await expect(digest).toBeVisible();
   await expect(page.locator("#digest")).toHaveCount(0);
   await expect.poll(async () => (await storedRebinds(config)).map(({ state }) => state), { timeout: 15_000 }).toEqual(["pending"]);
+  if (model) expect(await modelPrompts(config)).toBe(1);
   await expect(digest).toBeVisible();
   await page.waitForTimeout(5_000);
   await expect(digest).toBeVisible();

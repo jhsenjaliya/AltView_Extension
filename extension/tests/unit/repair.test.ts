@@ -4,7 +4,7 @@ import { captureFingerprint } from "../../src/content/fingerprint-capture";
 import { HealRuntime, type BrokenElement } from "../../src/content/heal-runtime";
 import { anchorFor } from "../../src/content/layout-dom";
 import { candidatesFor, ruleChoice, runRepairAttempt, type Chooser } from "../../src/content/repair";
-import type { ElementFingerprint } from "../../src/shared/fingerprint";
+import { similarity, type ElementFingerprint } from "../../src/shared/fingerprint";
 import {
   emptyShape, HEAL_DAILY_KEY, healKey, readHealState, shapeKey, type ShapeState,
 } from "../../src/shared/heal-store";
@@ -484,19 +484,103 @@ describe("HealRuntime.repair", () => {
   });
 });
 
-describe("candidate scan cost", () => {
-  it("never scores a lone or leading candidate below the accept line", () => {
-    const saved = savedFingerprint('<main><section id="s"><h2>Results</h2><a href="/1">x</a></section></main>', "s");
-    document.body.innerHTML = '<main><section><h2>Other thing entirely</h2></section></main>';
-    const lone = ruleChoice(saved, candidatesFor(saved, document));
-    expect(lone).toHaveProperty("tie");
-    document.body.innerHTML = '<main><section><h2>Results</h2><a href="/1">x</a></section></main>';
-    expect(ruleChoice(saved, candidatesFor(saved, document))).toHaveProperty("element");
-    // A leader above the line that is not far enough ahead is a tie, not a winner.
-    document.body.innerHTML = "<main>" + '<section><h2>Results</h2><a href="/1">x</a></section>'.repeat(2) + "</main>";
-    expect(ruleChoice(saved, candidatesFor(saved, document))).toHaveProperty("tie");
+describe("rule decision", () => {
+  const FEED = '<h2>Results</h2><a href="/1">One</a><a href="/2">Two</a><a href="/3">Three</a><img src="a.png">';
+  const HITS = FEED.replace("Results", "Hits");
+  let saved: ElementFingerprint;
+
+  beforeEach(() => {
+    saved = savedFingerprint(`<main><div id="rso" role="feed" class="g-res">${FEED}</div></main>`, "rso");
   });
 
+  /** Scores of the page's candidates (best first), and what ruleChoice makes of them. */
+  function judge(html: string) {
+    document.body.innerHTML = html;
+    const candidates = candidatesFor(saved, document);
+    const scores = candidates.map((element) => similarity(saved, captureFingerprint(element, true), "repair")).sort((a, b) => b - a);
+    return { scores, choice: ruleChoice(saved, candidates) };
+  }
+
+  it("accepts a best of 0.75 that leads by 0.15", () => {
+    const { scores, choice } = judge(`<main><div role="feed" class="g-res">${FEED}</div><div role="feed">${HITS}</div></main>`);
+    expect(scores[0]).toBeGreaterThanOrEqual(0.75);
+    expect(scores[0] - scores[1]).toBeGreaterThanOrEqual(0.15);
+    expect(choice).toHaveProperty("element");
+  });
+
+  it("does not accept a best of 0.75 that leads by less than 0.15", () => {
+    const { scores, choice } = judge(`<main>${`<div role="feed" class="g-res">${FEED}</div>`.repeat(2)}</main>`);
+    expect(scores[0]).toBeGreaterThanOrEqual(0.75);
+    expect(scores[0] - scores[1]).toBeLessThan(0.15);
+    expect(choice).toHaveProperty("tie");
+  });
+
+  it("accepts a lone candidate at about 0.65 with no competitor", () => {
+    const { scores, choice } = judge(`<main><div>${FEED}</div></main>`);
+    expect(scores).toHaveLength(1);
+    expect(scores[0]).toBeGreaterThanOrEqual(0.6);
+    expect(scores[0]).toBeLessThan(0.75);
+    expect(choice).toHaveProperty("element");
+  });
+
+  it("accepts a candidate between 0.6 and 0.75 that leads by 0.3", () => {
+    const { scores, choice } = judge(`<main><div class="g-res">${FEED}</div><section class="a b"><h2>Zzz</h2></section></main>`);
+    expect(scores[0]).toBeGreaterThanOrEqual(0.6);
+    expect(scores[0]).toBeLessThan(0.75);
+    expect(scores[0] - scores[1]).toBeGreaterThanOrEqual(0.3);
+    expect(choice).toHaveProperty("element");
+  });
+
+  it("does not auto-accept a candidate between 0.6 and 0.75 without a 0.3 lead: the model judges", () => {
+    const { scores, choice } = judge(`<main><div class="g-res">${FEED}</div><div class="g-res">${HITS}</div></main>`);
+    expect(scores[0]).toBeGreaterThanOrEqual(0.6);
+    expect(scores[0]).toBeLessThan(0.75);
+    expect(scores[0] - scores[1]).toBeLessThan(0.3);
+    expect(choice).toHaveProperty("tie");
+  });
+
+  it("hands two close candidates (about 0.7 and 0.7) to the model", () => {
+    const { scores, choice } = judge(`<main>${`<div class="g-res">${FEED}</div>`.repeat(2)}</main>`);
+    expect(scores[0]).toBeGreaterThan(0.65);
+    expect(scores[0] - scores[1]).toBeLessThan(0.15);
+    expect(choice && "tie" in choice ? choice.tie : []).toHaveLength(2);
+  });
+
+  it("hands a lone candidate at about 0.52 to the model as a tie of one", () => {
+    const { scores, choice } = judge(`<main><div>${HITS}</div></main>`);
+    expect(scores).toHaveLength(1);
+    expect(scores[0]).toBeGreaterThanOrEqual(0.5);
+    expect(scores[0]).toBeLessThan(0.6);
+    expect(choice && "tie" in choice ? choice.tie : []).toHaveLength(1);
+  });
+
+  it("leaves a candidate below 0.5 out of the tie, and rejects it when it is alone", () => {
+    const lone = judge('<main><div class="x"><h2>Hits</h2><a href="/1">One</a></div></main>');
+    expect(lone.scores[0]).toBeLessThan(0.5);
+    expect(lone.choice).toBeNull();
+    // 0.655 and 0.488: only the first reaches the model.
+    const pair = judge(`<main><div>${FEED}</div><div>${HITS}</div></main>`);
+    expect(pair.scores[1]).toBeLessThan(0.5);
+    expect(pair.scores[0]).toBeGreaterThanOrEqual(0.5);
+    expect(pair.choice && "tie" in pair.choice ? pair.choice.tie : []).toHaveLength(1);
+  });
+
+  it("runRepairAttempt: a lone clear candidate needs no model, a lone doubtful one asks it, a hopeless one fails", async () => {
+    const choose = vi.fn<Chooser>(async () => 1);
+    document.body.innerHTML = `<main><div>${FEED}</div></main>`;
+    expect((await runRepairAttempt([{ id: "a", saved }], choose, (el) => el, signal()))?.modelCalls).toBe(0);
+    expect(choose).not.toHaveBeenCalled();
+    document.body.innerHTML = `<main><div>${HITS}</div></main>`;
+    expect((await runRepairAttempt([{ id: "a", saved }], choose, (el) => el, signal()))?.modelCalls).toBe(1);
+    expect(choose).toHaveBeenCalledTimes(1);
+    choose.mockClear();
+    document.body.innerHTML = '<main><div class="x"><h2>Hits</h2><a href="/1">One</a></div></main>';
+    expect(await runRepairAttempt([{ id: "a", saved }], choose, (el) => el, signal())).toBeNull();
+    expect(choose).not.toHaveBeenCalled();
+  });
+});
+
+describe("candidate scan cost", () => {
   it("scores only the 10 closest candidates with geometry, and a tie is still at most 5", () => {
     const saved = savedFingerprint('<main><section id="s"><h2>Results</h2><a href="/1">x</a></section></main>', "s");
     document.body.innerHTML = "<main>" + '<section><h2>Results</h2><a href="/1">x</a></section>'.repeat(40) + "</main>";

@@ -205,10 +205,16 @@ Runs only after hard drift, in the background, on the drifted page itself, after
 
 1. **Candidates.** Elements of the same tag family inside the fingerprint's landmark (or the document
    when the landmark is gone), filtered to page elements (`isPageElement`), capped at 50.
-2. **Rule score.** Similarity to the saved fingerprint. If the best is ≥ 0.75 and leads the second by
-   ≥ 0.15, choose it.
-3. **Model tie-break.** Otherwise, if the model is available, prompt once per broken element with the
-   saved fingerprint and the top 5 candidates as numbered, plain-text descriptions. The response
+2. **Rule score.** Similarity to the saved fingerprint. Choose the best when it is ≥ 0.75 and leads the
+   second by ≥ 0.15, or when it is ≥ 0.6 and leads the second by ≥ 0.3 (a lone candidate leads by its
+   whole score). The second rule exists because the commonest drift, a block that loses its id and
+   gains one wrapper, scores only about 0.65–0.75 (its parent and sibling count change), so under the
+   first rule alone it was never repaired even when nothing else came close. When look-alike siblings
+   stay behind (same tag, classes and old parent) they score close to it, and the model judges.
+   When the best is < 0.5 the element is not repaired.
+3. **Model tie-break.** Otherwise (best ≥ 0.5 but not a clear winner), if the model is available,
+   prompt once per broken element with the saved fingerprint and the top candidates that score ≥ 0.5
+   (at most 5, possibly just one) as numbered, plain-text descriptions. The response
    schema allows `{ "choice": 1-5 }` or `{ "choice": "none" }`. Anything else counts as `"none"`.
 4. **Build the locator.** For the chosen element the extension (not the model) builds a new anchor
    with `anchorFor`, or for Google roles a locator from its stable id or tag + landmark path. If it

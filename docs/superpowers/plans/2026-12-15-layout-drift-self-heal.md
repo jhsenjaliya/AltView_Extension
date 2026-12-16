@@ -22,7 +22,7 @@ All paths below are relative to `extension/`. Run tests from `extension/`.
 - Repairs only re-point existing edits. They never add, remove or change edits, and they never modify the saved view record's edits or as-saved fingerprints.
 - No visible page change on the load where drift is found or repaired.
 - Detection uses no layout reads. `box` and `shape` are captured at save and used only in repair.
-- Thresholds: detect match ≥ 0.8; soft drift 0.5–0.8; hard drift < 0.5. Repair accept ≥ 0.75 with a lead ≥ 0.15 over the second candidate.
+- Thresholds: detect match ≥ 0.8; soft drift 0.5–0.8; hard drift < 0.5. Repair accept ≥ 0.75 with a lead ≥ 0.15 over the second candidate, or ≥ 0.6 with a lead ≥ 0.3 (a lone candidate leads by its whole score), because a block that loses its id and gains one wrapper scores only about 0.65–0.75; otherwise the candidates ≥ 0.5 (at most 5) go to the model, and below 0.5 there is no repair.
 - Budget per page shape: 3 attempts per episode, 5 model calls per attempt, 15 per episode, 10 s per attempt, attempts ≥ 60 s apart, give up after 3 failed attempts, no repair when more than 5 elements are broken. Global: 30 model calls per day.
 - Expected element: resolved on ≥ 3 of the last 5 loads of the shape. Every anchor of an `appliesTo: "page"` view is always expected.
 - Limits: label ≤ 80 chars, ≤ 5 class tokens, ≤ 50 candidates, `shape` counts capped at 50, outline ≤ 40 nodes.
@@ -60,7 +60,7 @@ All paths below are relative to `extension/`. Run tests from `extension/`.
     box?: { left: number; width: number; top: number; height: "s" | "m" | "l" | "xl" };
   }
   export interface PageBaseline { kind: PageKind; viewportWidth: number; outline: { tag: string; role: string | null; label: string }[] }
-  export const DETECT_MATCH = 0.8, DETECT_HARD = 0.5, REPAIR_ACCEPT = 0.75, REPAIR_LEAD = 0.15;
+  export const DETECT_MATCH = 0.8, DETECT_HARD = 0.5, REPAIR_ACCEPT = 0.75, REPAIR_LEAD = 0.15, REPAIR_CLEAR = 0.6, REPAIR_CLEAR_LEAD = 0.3;
   export function readFingerprint(value: unknown): ElementFingerprint | null;
   export function readBaseline(value: unknown): PageBaseline | null;
   export function similarity(saved: ElementFingerprint, current: ElementFingerprint, mode: "detect" | "repair"): number; // 0..1
@@ -377,7 +377,7 @@ git commit -m "Skip drifted saved views and absorb small changes"
   ```ts
   export type Chooser = (saved: ElementFingerprint, candidates: ElementFingerprint[], signal: AbortSignal) => Promise<number | "none" | "unavailable">; // 1-based
   export function candidatesFor(saved: ElementFingerprint, doc: Document): HTMLElement[]; // same tag family, inside the landmark if it still exists, isPageElement, ≤ 50
-  export function ruleChoice(saved: ElementFingerprint, candidates: HTMLElement[]): { element: HTMLElement } | { tie: HTMLElement[] } | null; // tie = top 5
+  export function ruleChoice(saved: ElementFingerprint, candidates: HTMLElement[]): { element: HTMLElement } | { tie: HTMLElement[] } | null; // tie = top candidates ≥ 0.5, at most 5
   export function runRepairAttempt<T>(broken: { id: string; saved: ElementFingerprint }[], choose: Chooser,
     locate: (element: HTMLElement) => T | null, signal: AbortSignal):
     Promise<{ rebinds: Record<string, { target: T; fingerprint: ElementFingerprint }>; modelCalls: number } | null>;
@@ -386,7 +386,7 @@ git commit -m "Skip drifted saved views and absorb small changes"
 
 - [ ] **Step 1: Write the failing tests**
 
-- On a page where `#rso` lost its id and gained a wrapper, `ruleChoice` returns that element (≥ 0.75 and lead ≥ 0.15) with zero model calls.
+- On a page where `#rso` lost its id and gained a wrapper, `ruleChoice` returns that element (≥ 0.75 and lead ≥ 0.15, or ≥ 0.6 and lead ≥ 0.3) with zero model calls; so does a lone candidate at about 0.65 (a block that lost its id and gained one wrapper), while one between 0.6 and 0.75 without a 0.3 lead, or between 0.5 and 0.6, is a tie for the model, and one below 0.5 is no repair.
 - With two near-identical candidates it returns a `tie` of at most 5, and `runRepairAttempt` calls `choose` once for that element.
 - `choose` returning `"none"`, `"unavailable"`, an out-of-range number or throwing fails that element, and the attempt returns `null` when any element fails.
 - More than 5 broken elements: no attempt, and `heal-runtime` calls `giveUp`.

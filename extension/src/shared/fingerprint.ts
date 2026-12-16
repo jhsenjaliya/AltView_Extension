@@ -28,6 +28,12 @@ export const DETECT_MATCH = 0.8;
 export const DETECT_HARD = 0.5;
 export const REPAIR_ACCEPT = 0.75;
 export const REPAIR_LEAD = 0.15;
+/**
+ * A candidate that only partly resembles the saved element (a lost id and a new wrapper cost it a fair share of
+ * its score) is still taken without the model when nothing else comes close: at least REPAIR_CLEAR, leading by REPAIR_CLEAR_LEAD.
+ */
+export const REPAIR_CLEAR = 0.6;
+export const REPAIR_CLEAR_LEAD = 0.3;
 
 export const MAX_FINGERPRINT_LABEL = 80;
 export const MAX_FINGERPRINT_CLASSES = 5;
