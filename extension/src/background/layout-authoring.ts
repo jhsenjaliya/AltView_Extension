@@ -9,6 +9,7 @@ import {
 } from "../shared/layout-store";
 import { isLayoutId, layoutSiteUrl, PAGE_VIEW_SUFFIX, readPageView } from "../shared/saved-layouts";
 import { getUserPreferences } from "../shared/storage";
+import { readPageMatch } from "../shared/page-kind";
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -266,6 +267,8 @@ export function installLayoutAuthoring(): void {
         layout, url: site.href, domain, appliesTo: appliesTo as AppliesTo, enabled: true, savedAt: Date.now(), pageKey: key,
       };
       if (existing?.legacyKey) record.legacyKey = existing.legacyKey;
+      const match = readPageMatch(message.match) ?? existing?.match;
+      if (match) record.match = match;
       // The editor sends the description field as the user left it; without one, the old one stays.
       const description = message.description === undefined ? existing?.description : readDescription(message.description);
       if (description) {

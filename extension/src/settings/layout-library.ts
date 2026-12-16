@@ -8,6 +8,7 @@ import {
 import { layoutSiteUrl, PAGE_VIEW_SUFFIX, readPageView, type PageView } from "../shared/saved-layouts";
 import { summarizeLayout } from "../shared/edit-description";
 import { describeLayoutWithModel } from "./layout-ai";
+import { pageKindLabel } from "../shared/page-kind";
 import { renderCreateStatus } from "./create-status";
 import type { SitePreferencesController } from "./site-preferences";
 
@@ -293,7 +294,7 @@ export class LayoutLibrary {
     title.textContent = entry.layout.name;
     const tags = document.createElement("span");
     tags.className = "site-view-tags";
-    tags.append(tag(appliesToLabel(entry.appliesTo, entry.domain)));
+    tags.append(tag(appliesToLabel(entry.appliesTo, entry.domain, entry.match)));
     card.dataset.active = String(isActive && !this.editing);
     if (card.dataset.active === "true") tags.append(tag("Active", "layout-tag-active"));
     if (!entry.enabled) tags.append(tag("Paused"));
@@ -369,7 +370,10 @@ export class LayoutLibrary {
     select.dataset.layoutAction = entry.id + "applies";
     select.disabled = this.busy;
     const names: Record<AppliesTo, string> = {
-      page: "This page only", similar: "Pages like this on " + entry.domain, site: "All of " + entry.domain,
+      page: "This page only",
+      similar: (entry.match && entry.match.kind !== "other" ? "Other " + pageKindLabel(entry.match.kind) : "Pages like this") +
+        " on " + entry.domain,
+      site: "All of " + entry.domain,
     };
     for (const value of APPLIES_TO) {
       const option = new Option(names[value], value, false, value === entry.appliesTo);
@@ -454,7 +458,7 @@ export class LayoutLibrary {
     const timer = setTimeout(() => abort.abort(), 30000);
     try {
       return readDescription(await describeLayoutWithModel({
-        site: entry.domain, path: url.pathname, scope: appliesToLabel(entry.appliesTo, entry.domain),
+        site: entry.domain, path: url.pathname, scope: appliesToLabel(entry.appliesTo, entry.domain, entry.match),
         summary: summarizeLayout(entry.layout.edits), name: entry.layout.name,
       }, abort.signal, allowDownload));
     } catch {

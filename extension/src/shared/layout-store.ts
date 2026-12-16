@@ -1,5 +1,6 @@
 import { normalizeSiteDomain } from "./domain-settings";
 import { readLayout, type SavedLayout } from "./layout-authoring";
+import { pageKindLabel, readPageMatch, type PageMatch } from "./page-kind";
 import {
   isLayoutId, isSavedLayoutKey, LAYOUT_ID_PREFIX, layoutSiteUrl, LEGACY_PREFIX, legacyRedditUrl, PAGE_VIEW_SUFFIX,
   readPageView, type PageView,
@@ -34,6 +35,8 @@ export interface LayoutRecord {
   description?: string;
   /** The description was written by the on-device model, not the user. */
   descriptionAuto?: true;
+  /** The kind of page it was saved on; "Pages like this" means pages of this kind. */
+  match?: PageMatch;
 }
 
 export const MAX_DESCRIPTION_LENGTH = 200;
@@ -77,7 +80,11 @@ export function newLayoutId(): string {
   return LAYOUT_ID_PREFIX + crypto.randomUUID();
 }
 
-export function appliesToLabel(appliesTo: AppliesTo, domain: string): string {
+export function appliesToLabel(appliesTo: AppliesTo, domain: string, match?: PageMatch): string {
+  if (appliesTo === "similar" && match && match.kind !== "other") {
+    const label = pageKindLabel(match.kind);
+    return label[0].toUpperCase() + label.slice(1);
+  }
   return appliesTo === "page" ? "This page" : appliesTo === "similar" ? "Pages like this" : "All of " + domain;
 }
 
@@ -95,6 +102,8 @@ export function readLayoutRecord(value: unknown): LayoutRecord | null {
   };
   if (typeof entry.pageKey === "string" && PAGE_KEY.test(entry.pageKey)) record.pageKey = entry.pageKey;
   if (typeof entry.legacyKey === "string" && LEGACY_KEY.test(entry.legacyKey)) record.legacyKey = entry.legacyKey;
+  const match = readPageMatch(entry.match);
+  if (match) record.match = match;
   const description = readDescription(entry.description);
   if (description) {
     record.description = description;

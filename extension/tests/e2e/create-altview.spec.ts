@@ -340,7 +340,7 @@ test("reclaims empty tracks on the Reddit home URL and reuses both edits only on
   expect((await bounds(gutter)).width).toBe(100);
   expect((await bounds(page.locator("#vertical-gap"))).height).toBe(70);
   await editor.getByRole("button", { name: "Show draft" }).click();
-  await saveLayout(editor, "Pages like this on reddit.com");
+  await saveLayout(editor, "Other feed pages on reddit.com");
 
   await page.evaluate(url => history.pushState({}, "", url), alternate);
   await expect.poll(async () => (await bounds(recent)).width).toBe(284);
@@ -349,14 +349,18 @@ test("reclaims empty tracks on the Reddit home URL and reuses both edits only on
   await page.goto(alternate);
   await expect.poll(async () => (await bounds(recent)).width).toBe(284);
   await expect.poll(async () => (await bounds(page.locator("#vertical-gap"))).height).toBe(38);
-  for (const body of [markup.replace("<main>", '<main style="display:grid">'),
-    markup.replace('id="notes"', 'id="different"')]) {
-    await page.route("https://www.reddit.com/r/other/", route => route.fulfill({ contentType: "text/html", body }), { times: 1 });
-    await page.goto("https://www.reddit.com/r/other/");
-    await page.waitForTimeout(2400); // Include all hydration retries.
-    expect((await bounds(recent)).width).toBe(220);
-    expect((await bounds(page.locator("#vertical-gap"))).height).toBe(70);
-  }
+  // Another feed whose markup differs: the edits that still find their place apply.
+  await page.route("https://www.reddit.com/r/other/", route => route.fulfill({
+    contentType: "text/html", body: markup.replace('id="notes"', 'id="different"'),
+  }), { times: 1 });
+  await page.goto("https://www.reddit.com/r/other/");
+  await expect.poll(async () => (await bounds(recent)).width).toBe(284);
+  expect((await bounds(page.locator("#vertical-gap"))).height).toBe(70);
+  // A post page is another kind of page: nothing applies, even with the same markup.
+  await page.goto("https://www.reddit.com/r/other/comments/abc123/a_post/");
+  await page.waitForTimeout(2400); // Include all hydration retries.
+  expect((await bounds(recent)).width).toBe(220);
+  expect((await bounds(page.locator("#vertical-gap"))).height).toBe(70);
   await page.goto(home);
   await expect.poll(async () => (await bounds(gutter)).width).toBe(36);
   expect((await bounds(page.locator("#vertical-gap"))).height).toBe(38);

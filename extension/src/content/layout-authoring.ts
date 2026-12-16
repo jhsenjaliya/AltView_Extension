@@ -31,6 +31,7 @@ import {
   PAGE_THEMES,
 } from "../shared/layout-authoring";
 import { describeEdit } from "../shared/edit-description";
+import { pageKindLabel, pageMatch, samePageKind } from "../shared/page-kind";
 import { isAlternateSiteViewEnabled, normalizeSiteDomain } from "../shared/domain-settings";
 import { getUserPreferences, STORAGE_KEYS } from "../shared/storage";
 import type { Rect } from "../shared/types";
@@ -708,7 +709,9 @@ class LayoutEditor {
     this.element<HTMLInputElement>(".save .name").value = this.editing?.layout.name ?? name;
     this.element<HTMLInputElement>(".save .description").value = this.editing?.description ?? "";
     const site = normalizeSiteDomain(location.hostname) ?? location.hostname;
-    this.element('[data-label="similar"]').textContent = "Pages like this on " + site;
+    const kind = pageMatch(location.href, document)?.kind ?? "other";
+    this.element('[data-label="similar"]').textContent =
+      (kind === "other" ? "Pages like this" : "Other " + pageKindLabel(kind)) + " on " + site;
     this.element('[data-label="site"]').textContent = "All of " + site;
     this.setAppliesTo(this.editing?.appliesTo ?? "page");
     this.applyView();
@@ -776,7 +779,18 @@ class LayoutEditor {
       }
       return this.retained.length;
     }
+    // "Pages like this" means pages of the same kind (every post, every feed), from the address
+    // and the page; older layouts without a recorded kind still match by their exact structure.
+    const here = pageMatch(this.lastUrl, document);
+    const byKind = new Set<string>();
     const ctx = this.key && pageContext(this.lastUrl, this.key, this.legacyKey, (entry) => {
+      const saved = entry.match ?? pageMatch(entry.url, null);
+      if (saved && here && samePageKind(saved, here) && entry.layout.edits.length > 0) {
+        byKind.add(entry.id);
+        this.similarIds.add(entry.id);
+        return true;
+      }
+      if (entry.match) return false;
       const match = !!entry.layout.structure && entry.layout.edits.length > 0 &&
         pageStructure(entry.layout.edits) === entry.layout.structure;
       if (match) this.similarIds.add(entry.id);
@@ -797,9 +811,12 @@ class LayoutEditor {
         const applied = this.tryEdit(edit);
         if (applied) this.retain(applied);
       }
-      // A layout reused on another page only fits when every edit finds its place.
+      // A layout matched by its exact structure only fits when every edit finds its place. One matched
+      // by page kind applies the edits that find their place (a hidden post exists on one feed only),
+      // as long as at least one does.
       const exact = entry.pageKey === this.key || (entry.legacyKey && entry.legacyKey === this.legacyKey);
-      if (entry.appliesTo === "similar" && !exact && this.retained.length !== entry.layout.edits.length) {
+      const fits = byKind.has(entry.id) ? this.retained.length > 0 : this.retained.length === entry.layout.edits.length;
+      if (entry.appliesTo === "similar" && !exact && !fits) {
         this.clearApplied();
         continue;
       }
@@ -2091,9 +2108,11 @@ class LayoutEditor {
     try {
       const appliesTo = this.appliesTo();
       const description = readDescription(this.element<HTMLInputElement>(".save .description").value);
+      const match = pageMatch(location.href, document);
       const result = await chrome.runtime.sendMessage({
         type: "ALTVIEW_AUTHORING_SAVE", url: this.lastUrl, layout, expected: this.baseSaved, appliesTo,
         description: description ?? "",
+        match,
         ...(this.editing ? { id: this.editing.id } : {}),
       }) as { ok?: boolean; reason?: string; id?: string } | undefined;
       if (url !== location.href) return;
@@ -2109,6 +2128,7 @@ class LayoutEditor {
           id: result.id, layout, url: site.href, domain, appliesTo, enabled: true, savedAt: Date.now(), pageKey: this.key,
           ...(this.editing?.legacyKey ? { legacyKey: this.editing.legacyKey } : {}),
           ...(description ? { description } : {}),
+          ...(match ? { match } : {}),
         };
         this.entries = [...this.entries.filter((entry) => entry.id !== saved.id), saved];
         this.view = { choice: "custom", paused: false, layout: saved.id };

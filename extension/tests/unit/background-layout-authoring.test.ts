@@ -342,3 +342,12 @@ it("stores a description, keeps a written one over a generated one, and keeps it
   expect(await save({ id, layout, expected: layout, description: "" })).toEqual({ ok: true, id });
   expect(entries()[0].description).toBeUndefined();
 });
+
+it("records the kind of page a layout was saved on and keeps it when the editor sends none", async () => {
+  await record();
+  const match = { kind: "post", template: "/r/*/comments/*/*" };
+  expect(await save({ id, layout, expected: layout, appliesTo: "similar", match })).toEqual({ ok: true, id });
+  expect(entries()[0].match).toEqual(match);
+  expect(await save({ id, layout, expected: layout, appliesTo: "similar", match: { kind: "bogus" } })).toEqual({ ok: true, id });
+  expect(entries()[0].match).toEqual(match);
+});
