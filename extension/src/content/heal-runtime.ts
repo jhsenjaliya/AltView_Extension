@@ -2,7 +2,7 @@ import type { ElementFingerprint } from "../shared/fingerprint";
 import {
   addModelCalls, ATTEMPT_TIMEOUT_MS, confirmRebinds, emptyShape, failAttempt, giveUp, HEAL_DAILY_KEY, healKey, MAX_BROKEN,
   mayAttempt, readDailyCalls, readHealState, recordHit, remainingModelCalls, settle, startAttempt, withoutView,
-  type DailyCalls, type HealState, type RoleLocator, type ShapeState,
+  type DailyCalls, type FailureKind, type HealState, type RoleLocator, type ShapeState,
 } from "../shared/heal-store";
 import { editAnchors, type LayoutAnchor, type LayoutEdit, type SavedLayout } from "../shared/layout-authoring";
 import type { AppliesTo, LayoutEntry } from "../shared/layout-store";
@@ -149,6 +149,20 @@ export class HealRuntime {
   /** The shape as of the last read, with an abandoned attempt settled. */
   shape(key: string): ShapeState {
     return settle(has(this.state.shapes, key) ? this.state.shapes[key] : emptyShape(), this.now(), this.version);
+  }
+
+  /** The rebinds in force on this page load: a repair made during this load waits, as pending, for the next one. */
+  rebinds(key: string): ShapeState["rebinds"] {
+    const shape = this.shape(key);
+    return (this.repairedHere.has(key) ? confirmedOnly(shape) : shape).rebinds;
+  }
+
+  /**
+   * Records hard drift found by a caller that judges the page itself (the built-in Google layout): the failure
+   * kind and time, nothing else. Resolves to false when aborted or storage failed.
+   */
+  async recordFailure(key: string, kind: FailureKind): Promise<boolean> {
+    return (await this.update(key, (shape) => ({ ...shape, lastFailure: { kind, at: this.now() } }))) !== null;
   }
 
   /**

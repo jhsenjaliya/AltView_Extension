@@ -1,6 +1,9 @@
 import { readFileSync } from "node:fs";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { GoogleHeal, googleShapeKey } from "../../src/content/adapters/google-heal";
 import { GoogleSearchAdapter } from "../../src/content/adapters/google-search-adapter";
+import { HealRuntime, IDLE_MIN_DELAY_MS } from "../../src/content/heal-runtime";
+import { healKey, readHealState } from "../../src/shared/heal-store";
 import { DEFAULT_PREFERENCES } from "../../src/shared/constants";
 
 // These tests cover the Tools row dropdown mode; the side column has its own tests.
@@ -386,5 +389,84 @@ describe("Google's live AI component and transparent grid wrapper", () => {
       expect(adapter.isTransformed()).toBe(true);
       expect(document.activeElement).toBe(textarea);
     });
+  });
+});
+
+describe("Google's baseline on the live structure", () => {
+  const DOMAIN = "google.com";
+  let adapter: GoogleSearchAdapter;
+  let store: Record<string, unknown>;
+  let clock: number;
+  let storage: chrome.storage.LocalStorageArea;
+  let head: string;
+
+  const failure = () => readHealState(store[healKey(DOMAIN)]).shapes[googleShapeKey(DOMAIN)]?.lastFailure;
+
+  beforeEach(async () => {
+    vi.useFakeTimers();
+    head = document.head.innerHTML;
+    window.history.replaceState({}, "", "/search?q=solar+inverter");
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 1657 });
+    const parsed = new DOMParser().parseFromString(fixture, "text/html");
+    document.head.innerHTML = parsed.head.innerHTML;
+    document.body.innerHTML = parsed.body.innerHTML;
+    store = {};
+    clock = 1_000_000;
+    storage = {
+      get: vi.fn(async (keys: string | string[]) =>
+        Object.fromEntries([keys].flat().filter((key) => key in store).map((key) => [key, structuredClone(store[key])]))),
+      set: vi.fn(async (values: Record<string, unknown>) => { Object.assign(store, structuredClone(values)); }),
+    } as unknown as chrome.storage.LocalStorageArea;
+    const heal = new GoogleHeal(new HealRuntime(storage, () => clock, "1.2.3", vi.fn(async () => undefined)), DOMAIN, async () => "unavailable");
+    await heal.load();
+    adapter = new GoogleSearchAdapter();
+    adapter.configure({ ...EDGE_PREFERENCES, googleSearchAiOverviewSide: "left" });
+    adapter.useHeal(heal);
+  });
+
+  afterEach(() => {
+    adapter.restore();
+    vi.useRealTimers();
+    document.head.innerHTML = head;
+  });
+
+  async function settle(): Promise<void> {
+    clock += IDLE_MIN_DELAY_MS;
+    await vi.advanceTimersByTimeAsync(IDLE_MIN_DELAY_MS);
+    await vi.runAllTimersAsync();
+  }
+
+  it("holds on this page: the layout applies", () => {
+    expect(adapter.probe(document).status).toBe("eligible");
+  });
+
+  it("declines with BASELINE_DRIFT once the page has settled, leaves it untouched and records the failure", async () => {
+    document.getElementById("rso")!.id = "rso-next";
+    const original = document.body.innerHTML;
+    const invalidated = vi.fn();
+    adapter.setInvalidationHandler(invalidated);
+    // While the page may still be loading, a missing role only waits.
+    expect(adapter.probe(document)).toEqual({ status: "ineligible", reason: "target-missing" });
+    expect(failure()).toBeUndefined();
+    await settle();
+    expect(failure()).toEqual({ kind: "missing", at: expect.any(Number) });
+    expect(invalidated).toHaveBeenCalled();
+    const probe = adapter.probe(document);
+    expect(probe.status).toBe("ineligible");
+    expect(adapter.safetyStatus()).toEqual({ state: "declined", reason: "BASELINE_DRIFT" });
+    expect(adapter.apply(document, probe)).toBe(false);
+    expect(document.body.innerHTML).toBe(original);
+  });
+
+  it("records nothing for an element that is only late: it arrives before the page settles", async () => {
+    const list = document.getElementById("rso")!;
+    list.removeAttribute("id");
+    expect(adapter.probe(document)).toEqual({ status: "ineligible", reason: "target-missing" });
+    expect(adapter.safetyStatus().state).toBe("waiting");
+    list.id = "rso";
+    await settle();
+    expect(failure()).toBeUndefined();
+    expect(storage.set).not.toHaveBeenCalled();
+    expect(adapter.probe(document).status).toBe("eligible");
   });
 });

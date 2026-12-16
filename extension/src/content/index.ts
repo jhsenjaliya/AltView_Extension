@@ -9,6 +9,10 @@ import { extractPageContext } from "./context-extractor";
 import { PanelInjector, type ManualResizePayload } from "./injector";
 import { DetectionObservers } from "./observers";
 import { SiteAdapterRegistry } from "./adapters/registry";
+import { GoogleSearchAdapter } from "./adapters/google-search-adapter";
+import { GoogleHeal } from "./adapters/google-heal";
+import { HealRuntime } from "./heal-runtime";
+import { chooseCandidate } from "./repair-model";
 import {
   createPanelRectForCandidate,
   decidePlacement,
@@ -439,6 +443,8 @@ export class ContentRuntime {
   private layoutRoutePending = false;
   private layoutRouteGeneration = 0;
   private lastUrl = typeof window !== "undefined" ? window.location.href : "";
+  /** Self-healing of the built-in Google layout, created the first time the Google adapter runs on this page. */
+  private googleHeal: GoogleHeal | null = null;
 
   get stablePrimaryPlacement(): PanelPlacement | null {
     return this.stablePlacements[0] ?? null;
@@ -630,10 +636,33 @@ export class ContentRuntime {
       this.observers.stop();
     }
     this.adapterRegistry.restoreActive();
+    this.googleHeal?.abort();
     this.stablePlacements = [];
     this.contentCard = null;
     this.contentRequestKey = "";
     this.renderHidden(this.getDisableReason());
+  }
+
+  /**
+   * Gives the Google adapter its learned locators and the heal store. They load in the background: until then
+   * a page that needs a learned locator waits untouched, and the cycle runs again once they are in.
+   */
+  private attachGoogleHeal(adapter: GoogleSearchAdapter): void {
+    if (this.googleHeal || typeof chrome === "undefined" || !chrome.storage?.local) return;
+    const domain = normalizeSiteDomain(window.location.hostname);
+    if (!domain) return;
+    let version = "0";
+    try {
+      version = chrome.runtime?.getManifest?.().version ?? "0";
+    } catch {
+      // An extension context that is going away; the version only scopes a give-up.
+    }
+    const heal = new GoogleHeal(new HealRuntime(chrome.storage.local, Date.now, version), domain, chooseCandidate);
+    this.googleHeal = heal;
+    adapter.useHeal(heal);
+    void heal.load().then(() => {
+      if (!this.destroyed) this.requestRunCycle(true);
+    }, () => undefined);
   }
 
   private getDisableReason(): "BLOCKED_SITE" | "PERMISSION_DISABLED" {
@@ -1238,6 +1267,7 @@ export class ContentRuntime {
           window.location.hostname,
         );
         if (isEnabled) {
+          if (matchingAdapter instanceof GoogleSearchAdapter) this.attachGoogleHeal(matchingAdapter);
           matchingAdapter.configure?.(this.prefs);
           matchingAdapter.setInvalidationHandler?.(() => this.requestRunCycle());
           this.adapterRegistry.setActiveAdapter(matchingAdapter);
@@ -1266,6 +1296,7 @@ export class ContentRuntime {
           this.reportAdapterSafety(matchingAdapter);
         } else {
           this.adapterRegistry.restoreActive();
+          this.googleHeal?.abort();
         }
 
         // On routes explicitly owned by a certified adapter (e.g. Google Search),

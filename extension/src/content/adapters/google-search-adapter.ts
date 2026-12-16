@@ -6,6 +6,8 @@ import { GoogleEdgePanel, HOVER_CLOSE_DELAY_MS } from "./google-edge-panel";
 import { AiOverviewExpander, GOOGLE_AI_ANSWER_EXPANDER } from "./google-ai-expansion";
 import { AiOverviewPin, PINNED_ATTRIBUTE } from "./google-ai-pin";
 import { findSideSections, hasRenderedContent } from "./google-sections";
+import { checkBaseline, roleElement, type GoogleRole } from "./google-roles";
+import type { GoogleHeal, GoogleHealHost } from "./google-heal";
 import { LEGACY_COLUMN_PLAN, nativeStartLine, planColumns, type ColumnPlan } from "./google-grid-plan";
 import {
   attachGoogleToolbarControl,
@@ -223,7 +225,40 @@ export class GoogleSearchAdapter implements SiteAdapter {
   private requestVerification: (() => void) | null = null;
   private detachInteractionWait: (() => void) | null = null;
 
+  /** Self-healing of the roles below; null when the page's storage is not available (tests, other frames). */
+  private heal: GoogleHeal | null = null;
+  /** The role elements the last probe found on Google's own layout, used while the layout is applied. */
+  private roleElements: Partial<Record<GoogleRole, HTMLElement>> = {};
+
   constructor(private aiOverviewSide: "left" | "right" = "right") {}
+
+  /** Gives the adapter its learned locators and lets it record drift (content startup). */
+  useHeal(heal: GoogleHeal | null): void {
+    this.heal = heal;
+  }
+
+  /**
+   * A role's element: the one the last probe found while it is still in the page, else the role resolved now
+   * (a learned locator, or the primary selector). The adapter's own #rhs, created when Google has none, is
+   * found the second way.
+   */
+  private roleElement(doc: Document, role: GoogleRole): HTMLElement | null {
+    const found = this.roleElements[role];
+    if (found?.isConnected && found.ownerDocument === doc) return found;
+    return roleElement(doc, role, this.heal?.learned()[role]);
+  }
+
+  private healHost(doc: Document): GoogleHealHost {
+    const href = doc.location?.href ?? "";
+    return {
+      doc,
+      current: () => this.doc === doc && (doc.location?.href ?? "") === href,
+      active: () => this.transformed && this.lifecycle.state === "active",
+      clean: () => !this.transformed && !this.ledger.isActive() && this.lifecycle.state !== "applying",
+      failed: () => this.lifecycle.terminal,
+      invalidate: () => this.invalidate?.(),
+    };
+  }
 
   configure(prefs: UserPreferences): void {
     const side = prefs.googleSearchAiOverviewSide === "left" ? "left" : "right";
@@ -317,6 +352,18 @@ export class GoogleSearchAdapter implements SiteAdapter {
       return this.decline(key, "EVALUATION_LIMIT", { status: "ineligible", reason: "destination-unsafe" });
     }
 
+    // What the adapter relies on must still be there. Drift is judged on the settled page only (see GoogleHeal):
+    // until then a page that does not hold waits, untouched, as it would for a component that is still loading.
+    const baseline = checkBaseline(doc, this.heal?.learned() ?? {});
+    this.heal?.watch(this.healHost(doc), baseline.ok);
+    if (!baseline.ok) {
+      this.roleElements = {};
+      const declined: AdapterProbeResult = { status: "ineligible", reason: "destination-unsafe" };
+      if (this.heal?.drifted || !this.lifecycle.wait("COMPONENT_LOADING")) return this.decline(key, "BASELINE_DRIFT", declined);
+      return { status: "ineligible", reason: "target-missing" };
+    }
+    this.roleElements = baseline.elements;
+
     const candidates = this.findAiOverviewContainers(doc);
     if (candidates.length && !this.hasAiTwoColumnSpace(doc)) {
       return this.decline(key, "INSUFFICIENT_LAYOUT_SPACE", { status: "ineligible", reason: "destination-unsafe" });
@@ -334,7 +381,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
       const customAnswers = wantSideColumn
         ? findSideSections(doc).map((section) => section.block)
         : this.findFallbackModules(doc);
-      const results = doc.getElementById("rso");
+      const results = this.roleElement(doc, "resultsList");
       if (!customAnswers.length && results && !wantSideColumn && this.shouldExtractVideos(doc)) {
         customAnswers.push(...this.findVideoBlocks(results));
       }
@@ -349,10 +396,10 @@ export class GoogleSearchAdapter implements SiteAdapter {
     // Ordinary search results or main layout containers must exist.
     const hasSearchResults = Boolean(
       doc.getElementById("search") ||
-        doc.getElementById("rso") ||
+        this.roleElement(doc, "resultsList") ||
         doc.querySelector(`${GOOGLE_RESULT_ITEM}, ${GOOGLE_LEGACY_RESULT_ITEM}`) ||
-        doc.getElementById("center_col") ||
-        doc.getElementById("rcnt"),
+        this.roleElement(doc, "centerColumn") ||
+        this.roleElement(doc, "resultsGrid"),
     );
     if (!hasSearchResults) {
       return this.waitOrDecline(key, "NO_SUPPORTED_COMPONENT", { status: "ineligible", reason: "destination-unsafe" });
@@ -484,9 +531,9 @@ export class GoogleSearchAdapter implements SiteAdapter {
   private applyOverview(doc: Document, target: HTMLElement): boolean {
     const customAnswers = null as HTMLElement[] | null;
     // 1. Find main container (#rcnt) and center column (#center_col)
-    const centerCol = doc.getElementById("center_col") ?? target.closest("#center_col");
+    const centerCol = this.roleElement(doc, "centerColumn") ?? target.closest("#center_col");
     const rcnt =
-      doc.getElementById("rcnt") ??
+      this.roleElement(doc, "resultsGrid") ??
       centerCol?.parentElement ??
       target.closest("#rcnt") ??
       doc.body;
@@ -542,7 +589,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
 
     // Hide conflicting right-side divs (Knowledge Panels, ads) in #rhs. Custom answers share the
     // rail with them instead: a knowledge panel is itself a custom answer.
-    const existingRhs = doc.getElementById("rhs");
+    const existingRhs = this.roleElement(doc, "rightRail");
     if (existingRhs && !customAnswers) {
       const children = Array.from(existingRhs.children) as HTMLElement[];
       for (const child of children) {
@@ -680,7 +727,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
     } else {
       // Case B: Fixture / Inside #center_col Layout
       // AI Overview is inside centerCol. We relocate AI Overview to #rhs on the right and keep organic search results on the left.
-      let rhs = doc.getElementById("rhs");
+      let rhs = this.roleElement(doc, "rightRail");
       if (!rhs) {
         rhs = doc.createElement("div");
         rhs.id = "rhs";
@@ -768,7 +815,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
     }
 
     // Restrict internal sub-grid widths so that Google's 20-column grid does not overflow horizontally.
-    const railHost = isDirectRcntChild ? aiUnit : (doc.getElementById("rhs") ?? target);
+    const railHost = isDirectRcntChild ? aiUnit : (this.roleElement(doc, "rightRail") ?? target);
     if (mixedUnit && centerCol && !mixedUnit.contains(centerCol)) {
       // Keep independent native modules with results, not inside the AI pane. A unit that holds
       // the AI root keeps its native place (moving it would move the root); the grid aligns it.
@@ -851,7 +898,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
       }
     }
     this.attachTimeFilter(doc);
-    this.startResultModulesWatcher(doc, railHost, doc.getElementById("rso"));
+    this.startResultModulesWatcher(doc, railHost, this.roleElement(doc, "resultsList"));
     // The sources column is hidden by now when it is going to be: measure what the answer is left.
     if (!this.hasReadableAnswer(target)) {
       this.abortReason = "INSUFFICIENT_LAYOUT_SPACE";
@@ -996,8 +1043,10 @@ export class GoogleSearchAdapter implements SiteAdapter {
   private enterDocument(doc: Document): void {
     const href = doc.location?.href ?? "";
     if (this.doc !== doc) {
+      if (this.doc) this.heal?.newPage();
       this.doc = doc;
       this.lastHref = href;
+      this.roleElements = {};
       this.expander.reset();
       if (!this.transformed && !this.ledger.isActive()) {
         const inherited = inheritedTerminalState(doc);
@@ -1009,6 +1058,8 @@ export class GoogleSearchAdapter implements SiteAdapter {
       this.expander.reset();
       delete doc.documentElement.dataset.myspaceAiOverviewExpanded;
       this.lifecycle.navigated();
+      this.roleElements = {};
+      this.heal?.newPage();
     }
   }
 
@@ -1104,12 +1155,12 @@ export class GoogleSearchAdapter implements SiteAdapter {
     const root = doc.documentElement;
     const clips = new Map<Element, ClipObservation>();
     if (root.clientWidth > 0) {
-      const centerCol = doc.getElementById("center_col");
+      const centerCol = this.roleElement(doc, "centerColumn");
       const measured: Element[] = centerCol ? [centerCol] : [];
       for (let node: Element | null = target; node && node !== doc.body; node = node.parentElement) measured.push(node);
       for (const node of measured) clips.set(node, { scrollWidth: node.scrollWidth, clientWidth: node.clientWidth });
     }
-    const results = doc.getElementById("rso");
+    const results = this.roleElement(doc, "resultsList");
     const fields = new Map<HTMLInputElement | HTMLTextAreaElement, string>();
     for (const field of Array.from(doc.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
       'textarea, input:not([type="hidden"])',
@@ -1303,7 +1354,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
       this.moveRelatedSearches(doc);
     }
     this.mode = "custom-answers";
-    this.startResultModulesWatcher(doc, null, doc.getElementById("rso"));
+    this.startResultModulesWatcher(doc, null, this.roleElement(doc, "resultsList"));
     this.attachTimeFilter(doc);
     this.transformed = true;
     this.currentTarget = modules[0]!;
@@ -1315,8 +1366,8 @@ export class GoogleSearchAdapter implements SiteAdapter {
     if (this.sideHost?.isConnected) return this.sideHost;
     if (this.nativeSidePanel(doc)) return null;
     // Resolved before the host exists or anything is written, from the page's untouched tracks.
-    const gridRcnt = doc.getElementById("rcnt");
-    const gridCenter = doc.getElementById("center_col");
+    const gridRcnt = this.roleElement(doc, "resultsGrid");
+    const gridCenter = this.roleElement(doc, "centerColumn");
     this.columnPlan = null;
     if (gridRcnt && gridCenter && this.layoutParent(gridCenter) === gridRcnt &&
       doc.defaultView?.getComputedStyle(gridRcnt).display === "grid") {
@@ -1328,10 +1379,10 @@ export class GoogleSearchAdapter implements SiteAdapter {
     if (!host) return null;
     this.sideActive = true;
     this.sideHost = host;
-    const results = doc.getElementById("center_col") ?? doc.getElementById("rso");
+    const results = this.roleElement(doc, "centerColumn") ?? this.roleElement(doc, "resultsList");
     if (results) this.panes = { results, overview: host };
-    const centerCol = doc.getElementById("center_col");
-    const rcnt = doc.getElementById("rcnt") ?? centerCol?.parentElement ?? null;
+    const centerCol = this.roleElement(doc, "centerColumn");
+    const rcnt = this.roleElement(doc, "resultsGrid") ?? centerCol?.parentElement ?? null;
     const win = doc.defaultView;
     if (
       rcnt &&
@@ -1376,8 +1427,8 @@ export class GoogleSearchAdapter implements SiteAdapter {
    * columns right of the results, so the page grows with it and nothing overlaps the footer.
    */
   private createSideColumn(doc: Document): HTMLElement | null {
-    const centerCol = doc.getElementById("center_col");
-    const rcnt = doc.getElementById("rcnt");
+    const centerCol = this.roleElement(doc, "centerColumn");
+    const rcnt = this.roleElement(doc, "resultsGrid");
     const win = doc.defaultView;
     if (!centerCol?.parentElement || !win) return null;
     // A side column Google detached is being replaced: drop its resize/scroll tracking.
@@ -1984,7 +2035,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
       });
     }
     const deep = new Set([overview, results, this.pin?.target, this.videoEdgePanel?.panel, this.questionEdgePanel?.panel, this.relatedEdgePanel?.panel]);
-    for (const root of new Set([doc.getElementById("rcnt"), doc.getElementById("center_col"), ...deep])) {
+    for (const root of new Set([this.roleElement(doc, "resultsGrid"), this.roleElement(doc, "centerColumn"), ...deep])) {
       if (root) this.resultModulesObserver.observe(root, {
         childList: deep.has(root),
         subtree: deep.has(root),
@@ -2384,8 +2435,8 @@ export class GoogleSearchAdapter implements SiteAdapter {
   private findAiOverviewContainers(doc: Document): HTMLElement[] {
     const results: HTMLElement[] = [];
     const searchRoot =
-      doc.getElementById("rcnt") ??
-      doc.getElementById("center_col") ??
+      this.roleElement(doc, "resultsGrid") ??
+      this.roleElement(doc, "centerColumn") ??
       doc.getElementById("search") ??
       doc.body;
 
@@ -2507,7 +2558,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
   }
 
   private findRelatedSearchBlocks(doc: Document): HTMLElement[] {
-    const root = doc.getElementById("rcnt") ?? doc.getElementById("center_col") ?? doc.body;
+    const root = this.roleElement(doc, "resultsGrid") ?? this.roleElement(doc, "centerColumn") ?? doc.body;
     const blocks: HTMLElement[] = [];
     // The side column may sit outside #rcnt (positioned layouts) and can hold related searches
     // placed while the Tools row had no room.
@@ -2564,7 +2615,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
 
   /** Google's own side panel when it shows one (a profile), so our sections stack below it. */
   private nativeSidePanel(doc: Document): HTMLElement | null {
-    const rhs = doc.getElementById("rhs");
+    const rhs = this.roleElement(doc, "rightRail");
     if (!rhs || !this.isVisible(rhs)) return null;
     return Array.from(rhs.children).some((child) => !this.sideSections.has(child as HTMLElement) &&
       !child.matches("script, style") && this.isVisible(child as HTMLElement) &&
@@ -2598,8 +2649,8 @@ export class GoogleSearchAdapter implements SiteAdapter {
     const width = doc.defaultView?.innerWidth ?? 0;
     if (width > 0 && width < TWO_COLUMN_MIN_VIEWPORT) return false;
     if (this.nativeSidePanel(doc)) return true;
-    const centerCol = doc.getElementById("center_col");
-    const rcnt = doc.getElementById("rcnt") ?? centerCol?.parentElement ?? null;
+    const centerCol = this.roleElement(doc, "centerColumn");
+    const rcnt = this.roleElement(doc, "resultsGrid") ?? centerCol?.parentElement ?? null;
     const rcntStyle = rcnt ? doc.defaultView?.getComputedStyle(rcnt) : undefined;
     if (rcnt && centerCol && rcntStyle?.display === "grid" && this.layoutParent(centerCol) === rcnt) {
       // On Google's page grid #center_col can span the full width, so measure the tracks the
@@ -2612,13 +2663,13 @@ export class GoogleSearchAdapter implements SiteAdapter {
     // left: once the overview is placed on the left, the results sit in the right column and the
     // space beside them is not the space the layout needs (the monitor would re-plan forever).
     const leftPane = this.transformed ? this.leftOverviewPane : null;
-    const results = (leftPane?.isConnected ? leftPane : null) ?? centerCol ?? doc.getElementById("rso");
+    const results = (leftPane?.isConnected ? leftPane : null) ?? centerCol ?? this.roleElement(doc, "resultsList");
     const right = results?.getBoundingClientRect().right ?? 0;
     return !(width > 0 && right > 0 && width - right - 36 - 24 < minWidthPx);
   }
 
   private findQuestionBlocks(doc: Document): HTMLElement[] {
-    const rso = doc.getElementById("rso");
+    const rso = this.roleElement(doc, "resultsList");
     if (!rso || !this.edgeAllowed(doc) || !canPlaceGoogleToolbar(doc)) return [];
     const blocks: HTMLElement[] = [];
     for (const heading of rso.querySelectorAll<HTMLElement>('h2, h3, [role="heading"]')) {

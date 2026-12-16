@@ -1031,7 +1031,7 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
   it("recognizes the Related searches label outside rso and keeps pagination out of the rail", () => {
     adapter.configure(SIDE_PREFERENCES);
     document.body.innerHTML = relatedSearchPage.replace("People also search for", "Related searches");
-    document.getElementById("rso")!.removeAttribute("id");
+    // The section sits in #botstuff, outside #rso. (A results page without #rso at all is drift now: see google-roles.test.ts.)
     const probe = adapter.probe(document);
     expect(probe.targets?.map((node) => node.id)).toEqual(["related-searches"]);
     expect(adapter.apply(document, probe)).toBe(true);

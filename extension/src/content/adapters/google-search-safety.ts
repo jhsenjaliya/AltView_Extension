@@ -6,6 +6,7 @@
 /** Stable, content-free reasons recorded in diagnostics and shown to the user. */
 export type SafetyReason =
   | "UNSUPPORTED_SURFACE"
+  | "BASELINE_DRIFT"
   | "NO_SUPPORTED_COMPONENT"
   | "COMPONENT_LOADING"
   | "AMBIGUOUS_AI_COMPONENT"
@@ -28,6 +29,7 @@ export type SafetyReason =
 
 export const SAFETY_REASON_TEXT: Record<SafetyReason, string> = {
   UNSUPPORTED_SURFACE: "This Google page is not a supported search layout.",
+  BASELINE_DRIFT: "Google changed this page's layout, so its own layout was kept.",
   NO_SUPPORTED_COMPONENT: "Nothing on this page can be rearranged.",
   COMPONENT_LOADING: "Google is still loading its answer.",
   AMBIGUOUS_AI_COMPONENT: "More than one AI answer was found, so the page was left as Google made it.",
