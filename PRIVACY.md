@@ -29,7 +29,7 @@ AltView uses Chrome's extension storage:
 | `chrome.storage.sync` | Your settings: on/off, per-site layout switch, AI Overview side, extra-section placement, source-card, text-size and content-space choices, plus default values for features that are switched off in this version. | If you have turned on Chrome Sync, Chrome synchronises these settings across your signed-in browsers through your Google account, under Google's privacy policy. AltView itself never receives them. |
 | `chrome.storage.session` | For a tab where AltView stepped back after a layout problem: a status name and reason code, used for the toolbar badge. | Nothing about the page is stored. Cleared when the tab loads a new page, closes, or the browser restarts. |
 
-`chrome.storage.local` keeps saved layouts, local element references, any notes you saved in the layout, the site and path associated with a saved layout, and per-page view choices. These layouts stay in the current Chrome profile. AltView does not save a prompt transcript, Reddit post bodies, or a record of visits.
+`chrome.storage.local` keeps saved layouts, local element references, any notes you saved in the layout, the site and path associated with a saved layout, and per-page view choices. These layouts stay in the current Chrome profile. To keep your views working when a site changes, AltView stores short labels from the page parts a view uses (such as headings) in your browser's local extension storage; they never leave your device. AltView does not save a prompt transcript, Reddit post bodies, or a record of visits.
 
 ## Network requests
 
