@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { ElementFingerprint } from "../../src/shared/fingerprint";
 import {
-  addModelCalls, ATTEMPT_GAP_MS, confirmRebinds, DAILY_MODEL_CALLS, emptyShape, failAttempt, giveUp, HEAL_DAILY_KEY, healKey,
-  HIT_WINDOW, isExpected, mayAttempt, readDailyCalls, readHealState, readRoleLocator, recordHit, resetBudget, shapeKey,
-  startAttempt, undoRepair, type DailyCalls, type ShapeState,
+  addModelCalls, ATTEMPT_GAP_MS, ATTEMPT_TIMEOUT_MS, confirmRebinds, DAILY_MODEL_CALLS, emptyShape, failAttempt, giveUp,
+  HEAL_DAILY_KEY, healKey, HIT_WINDOW, isExpected, MAX_CALLS_PER_ATTEMPT, MAX_CALLS_PER_EPISODE, mayAttempt, readDailyCalls,
+  readHealState, readRoleLocator, recordHit, remainingModelCalls, resetBudget, settle, shapeKey, startAttempt, undoRepair,
+  type DailyCalls, type ShapeState,
 } from "../../src/shared/heal-store";
 
 const fp: ElementFingerprint = {
@@ -65,7 +66,7 @@ describe("mayAttempt", () => {
   });
 
   it("waits until the gap has passed", () => {
-    const shape = startAttempt(emptyShape(), NOW);
+    const shape = failAttempt(startAttempt(emptyShape(), NOW), NOW, "1.0.0");
     expect(mayAttempt(shape, NOW + ATTEMPT_GAP_MS - 1, "1.0.0", noCalls, today)).toBe("wait");
     expect(mayAttempt(shape, NOW + ATTEMPT_GAP_MS, "1.0.0", noCalls, today)).toBe("ok");
   });
@@ -120,7 +121,7 @@ describe("mayAttempt", () => {
 
 describe("attempt bookkeeping", () => {
   it("startAttempt counts the attempt and stamps the time", () => {
-    expect(startAttempt(emptyShape(), NOW)).toMatchObject({ attempts: 1, lastAttempt: NOW });
+    expect(startAttempt(emptyShape(), NOW)).toMatchObject({ attempts: 1, lastAttempt: NOW, open: true });
   });
 
   it("addModelCalls adds to the episode and the day, resetting a stale day first", () => {
@@ -149,7 +150,7 @@ describe("attempt bookkeeping", () => {
     };
     const done = confirmRebinds(shape);
     expect(done.rebinds.a.state).toBe("confirmed");
-    expect(done).toMatchObject({ attempts: 0, failedAttempts: 0, modelCalls: 0 });
+    expect(done).toMatchObject({ attempts: 0, failedAttempts: 0, modelCalls: 0, open: false });
     expect(done.lastFailure).toBeUndefined();
     expect(shape.rebinds.a.state).toBe("pending");
   });
@@ -167,7 +168,7 @@ describe("attempt bookkeeping", () => {
     for (let i = 0; i < 3; i++) shape = failAttempt(startAttempt(shape, NOW), NOW, "1.0.0");
     shape = { ...shape, lastFailure: { kind: "changed", at: NOW } };
     const reset = resetBudget(shape);
-    expect(reset).toMatchObject({ attempts: 0, failedAttempts: 0, modelCalls: 0 });
+    expect(reset).toMatchObject({ attempts: 0, failedAttempts: 0, modelCalls: 0, open: false });
     expect(reset.givenUpAt).toBeUndefined();
     expect(reset.givenUpVersion).toBeUndefined();
     expect(reset.lastFailure).toBeUndefined();
@@ -189,7 +190,7 @@ describe("readHealState", () => {
         a: { target: anchor, fingerprint: fp, state: "pending" },
         b: { target: { kind: "id", id: "rso" }, fingerprint: fp, state: "confirmed" },
       },
-      attempts: 1, failedAttempts: 1, modelCalls: 2, lastAttempt: 5,
+      attempts: 1, failedAttempts: 1, modelCalls: 2, lastAttempt: 5, open: true,
       givenUpAt: 9, givenUpVersion: "1.0.0", lastFailure: { kind: "ambiguous", at: 4 },
       overrides: { a: fp }, hits: { a: [1, 0, 1] },
     };
@@ -222,7 +223,7 @@ describe("readHealState", () => {
     });
     expect(Object.keys(state.shapes)).toEqual([key]);
     const shape = state.shapes[key];
-    expect(shape).toMatchObject({ attempts: 0, failedAttempts: 2, modelCalls: 0, lastAttempt: 0 });
+    expect(shape).toMatchObject({ attempts: 0, failedAttempts: 2, modelCalls: 0, lastAttempt: 0, open: false });
     expect(shape.hits.a).toBeUndefined();
     expect(shape.hits.b).toBeUndefined();
     expect(shape.hits.c).toEqual([1, 1, 1]);
@@ -244,6 +245,7 @@ describe("readHealState", () => {
     expect(readDailyCalls({ day: "x", modelCalls: 4 })).toEqual({ day: "", modelCalls: 0 });
     expect(readDailyCalls(undefined)).toEqual({ day: "", modelCalls: 0 });
     expect(readDailyCalls({ day: today, modelCalls: -1 })).toEqual({ day: "", modelCalls: 0 });
+    expect(readDailyCalls({ day: today, modelCalls: 5_000_000 })).toEqual({ day: today, modelCalls: 100_000 });
   });
 });
 
@@ -269,5 +271,123 @@ describe("readRoleLocator", () => {
     expect(readRoleLocator({ kind: "other" })).toBeNull();
     expect(readRoleLocator(null)).toBeNull();
     expect(readRoleLocator("rso")).toBeNull();
+  });
+});
+
+const pendingRebind = { target: anchor, fingerprint: fp, state: "pending" as const };
+const confirmedRebind = { target: anchor, fingerprint: fp, state: "confirmed" as const };
+
+describe("episodes always end", () => {
+  it("reads open from storage and defaults it to false", () => {
+    const key = shapeKey("a.com", "feed", "/", "google");
+    expect(readHealState({ version: 1, shapes: { [key]: { open: true } } }).shapes[key].open).toBe(true);
+    expect(readHealState({ version: 1, shapes: { [key]: { open: "yes" } } }).shapes[key].open).toBe(false);
+    expect(emptyShape().open).toBe(false);
+  });
+
+  it("closes the attempt on fail, confirm and give-up", () => {
+    const open = startAttempt(emptyShape(), NOW);
+    expect(open.open).toBe(true);
+    expect(failAttempt(open, NOW, "1").open).toBe(false);
+    expect(confirmRebinds(open).open).toBe(false);
+    expect(giveUp(open, NOW, "1").open).toBe(false);
+  });
+
+  it("waits while an attempt is open, even after the gap", () => {
+    const open = startAttempt(emptyShape(), NOW);
+    expect(mayAttempt(open, NOW + 10 * ATTEMPT_GAP_MS, "1", noCalls, today)).toBe("wait");
+  });
+
+  it("settle fails an abandoned attempt that produced no pending rebinds", () => {
+    const open = startAttempt(emptyShape(), NOW);
+    expect(settle(open, NOW + ATTEMPT_TIMEOUT_MS, "1")).toBe(open);
+    const settled = settle(open, NOW + ATTEMPT_TIMEOUT_MS + 1, "1");
+    expect(settled).toMatchObject({ open: false, failedAttempts: 1 });
+    expect(mayAttempt(settled, NOW + ATTEMPT_GAP_MS, "1", noCalls, today)).toBe("ok");
+  });
+
+  it("settle leaves an attempt with pending rebinds open until a later load verifies it", () => {
+    const open = { ...startAttempt(emptyShape(), NOW), rebinds: { a: pendingRebind } };
+    expect(settle(open, NOW + 10_000_000, "1")).toBe(open);
+  });
+
+  it("settle gives up an episode that hit a limit, so it cannot stall at episode-limit", () => {
+    let shape = emptyShape();
+    for (let i = 0; i < 3; i++) shape = startAttempt(shape, NOW + i * 100_000);
+    // Three abandoned attempts: two settles at a time fail them one by one.
+    expect(shape.attempts).toBe(3);
+    const settled = settle(shape, NOW + 10_000_000, "1.0.0");
+    expect(settled).toMatchObject({ open: false, givenUpAt: NOW + 10_000_000, givenUpVersion: "1.0.0" });
+    expect(mayAttempt(settled, NOW + 10_000_000, "1.0.0", noCalls, today)).toBe("given-up");
+    const spent = settle({ ...emptyShape(), modelCalls: MAX_CALLS_PER_EPISODE, attempts: 1 }, NOW, "1.0.0");
+    expect(spent.givenUpAt).toBe(NOW);
+  });
+
+  it("settle does nothing to a healthy shape and does not re-give-up a stale one", () => {
+    const fresh = emptyShape();
+    expect(settle(fresh, NOW, "1")).toBe(fresh);
+    let old = emptyShape();
+    for (let i = 0; i < 3; i++) old = failAttempt(startAttempt(old, NOW), NOW, "1.0.0");
+    expect(settle(old, NOW + 1_000_000, "1.1.0")).toBe(old);
+    expect(mayAttempt(old, NOW + 1_000_000, "1.1.0", noCalls, today)).toBe("ok");
+  });
+
+  it("treats a lastAttempt in the future as elapsed", () => {
+    const future = { ...emptyShape(), lastAttempt: NOW + 5 * ATTEMPT_GAP_MS };
+    expect(mayAttempt(future, NOW, "1", noCalls, today)).toBe("ok");
+    const open = { ...startAttempt(emptyShape(), NOW + 5 * ATTEMPT_GAP_MS) };
+    expect(settle(open, NOW, "1")).toMatchObject({ open: false, failedAttempts: 1 });
+  });
+
+  it("giveUp drops pending rebinds and keeps confirmed ones", () => {
+    const shape = { ...emptyShape(), rebinds: { a: pendingRebind, b: confirmedRebind } };
+    expect(Object.keys(giveUp(shape, NOW, "1").rebinds)).toEqual(["b"]);
+    let failing: ShapeState = shape;
+    for (let i = 0; i < 3; i++) failing = failAttempt(failing, NOW, "1");
+    expect(Object.keys(failing.rebinds)).toEqual(["b"]);
+  });
+
+  it("confirmRebinds clears a give-up", () => {
+    const shape = giveUp({ ...emptyShape(), rebinds: { a: pendingRebind } }, NOW, "1");
+    const confirmed = confirmRebinds({ ...shape, rebinds: { a: pendingRebind } });
+    expect(confirmed.givenUpAt).toBeUndefined();
+    expect(confirmed.givenUpVersion).toBeUndefined();
+  });
+});
+
+describe("model call caps", () => {
+  it("allows only what the attempt, episode and day still permit", () => {
+    expect(remainingModelCalls(emptyShape(), noCalls, today, 0)).toBe(MAX_CALLS_PER_ATTEMPT);
+    expect(remainingModelCalls(emptyShape(), noCalls, today, 3)).toBe(2);
+    expect(remainingModelCalls({ ...emptyShape(), modelCalls: 13 }, noCalls, today, 0)).toBe(2);
+    expect(remainingModelCalls(emptyShape(), { day: today, modelCalls: 29 }, today, 0)).toBe(1);
+    expect(remainingModelCalls(emptyShape(), { day: "2026-12-14", modelCalls: 30 }, today, 0)).toBe(MAX_CALLS_PER_ATTEMPT);
+    expect(remainingModelCalls(emptyShape(), noCalls, today, 9)).toBe(0);
+    expect(remainingModelCalls({ ...emptyShape(), modelCalls: 20 }, noCalls, today, 0)).toBe(0);
+  });
+
+  it("clamps stored counts to the caps", () => {
+    const result = addModelCalls({ ...emptyShape(), modelCalls: 13 }, { day: today, modelCalls: 29 }, today, 5);
+    expect(result.shape.modelCalls).toBe(MAX_CALLS_PER_EPISODE);
+    expect(result.daily.modelCalls).toBe(DAILY_MODEL_CALLS);
+    expect(addModelCalls(emptyShape(), noCalls, today, -3).shape.modelCalls).toBe(0);
+  });
+});
+
+describe("corrupt and oversized values", () => {
+  it("clamps counters above the cap instead of resetting them", () => {
+    const key = shapeKey("a.com", "feed", "/", "google");
+    const shape = readHealState({ version: 1, shapes: { [key]: { attempts: 5_000_000, modelCalls: 7, failedAttempts: -1 } } }).shapes[key];
+    expect(shape).toMatchObject({ attempts: 100_000, modelCalls: 7, failedAttempts: 0 });
+  });
+
+  it("keeps shape keys within what readHealState accepts", () => {
+    const domain = "a".repeat(63) + "." + "b".repeat(63) + "." + "c".repeat(63) + "." + "d".repeat(61);
+    expect(domain).toHaveLength(253);
+    const key = shapeKey(domain, "article", "/" + "x".repeat(400), "v".repeat(200));
+    expect(key.length).toBeLessThanOrEqual(500);
+    expect(Object.keys(readHealState({ version: 1, shapes: { [key]: {} } }).shapes)).toEqual([key]);
+    expect(shapeKey(domain, "article", "/" + "x".repeat(400), "v".repeat(200))).toBe(key);
+    expect(shapeKey("€".repeat(300), "profile", "/€".repeat(300), "€".repeat(100)).length).toBeLessThanOrEqual(500);
   });
 });
