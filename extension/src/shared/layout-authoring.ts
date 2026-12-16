@@ -128,7 +128,7 @@ export function legacyRedditLayoutKey(href: string): string | null {
   return community ? "altview_reddit_layout:" + community[1].toLowerCase() : null;
 }
 
-function anchor(value: unknown): value is LayoutAnchor {
+export function anchor(value: unknown): value is LayoutAnchor {
   if (!value || typeof value !== "object") return false;
   const { tag, signature } = value as Partial<LayoutAnchor>;
   return typeof tag === "string" && /^[a-z][a-z0-9-]{0,39}$/.test(tag) &&
