@@ -54,6 +54,13 @@ const rootIdentities = new WeakMap<Element, number>();
 let nextRootIdentity = 1;
 
 const GOOGLE_WEB_RESULT = ".tF2Cxc, [data-snc]";
+// One organic result: the markup Google serves now (.tF2Cxc inside a .MjjYud module) and, as a fallback
+// for pages that predate it, the older .g. Used to find results, never to decide that a page has none.
+const GOOGLE_RESULT_ITEM = ".MjjYud, .tF2Cxc, [data-snc]";
+const GOOGLE_LEGACY_RESULT_ITEM = ".g";
+// Google's ads modules. They ride in the same grid unit as the AI Overview on the 2026-12 markup but
+// belong with the results, not in the overview's rail.
+const GOOGLE_ADS = "#tads, #tadsb, #tvcap";
 const GOOGLE_AI_CONTENT = '#Odp5De, #ai-overview-block, .ai-overview-container, .hdzaWe, [data-attrid="AIOverview"], [data-component="uni-ai-generated-summary"]';
 // Google's live AI roots. Their native ancestor chain must survive every layout (see apply).
 const GOOGLE_AI_ROOTS = "#eKIzJc, #Odp5De, [data-lf-root]";
@@ -341,8 +348,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
     const hasSearchResults = Boolean(
       doc.getElementById("search") ||
         doc.getElementById("rso") ||
-        doc.querySelector("#center_col .g") ||
-        doc.querySelector(".g") ||
+        doc.querySelector(`${GOOGLE_RESULT_ITEM}, ${GOOGLE_LEGACY_RESULT_ITEM}`) ||
         doc.getElementById("center_col") ||
         doc.getElementById("rcnt"),
     );
@@ -376,7 +382,9 @@ export class GoogleSearchAdapter implements SiteAdapter {
 
     const win = doc.defaultView;
     const anchor = !customAnswers && !this.maximizeContentSpace && this.aiOverviewSide === "right" && win && win.scrollY > 0
-      ? Array.from(doc.querySelectorAll<HTMLElement>("#rso .g")).find((result) => {
+      ? Array.from(doc.querySelectorAll<HTMLElement>(
+        `#rso :is(${GOOGLE_RESULT_ITEM}), #rso ${GOOGLE_LEGACY_RESULT_ITEM}`,
+      )).find((result) => {
         const box = result.getBoundingClientRect();
         return box.bottom > 0 && box.top < win.innerHeight;
       })
@@ -645,6 +653,13 @@ export class GoogleSearchAdapter implements SiteAdapter {
       this.ledger.setStyle(aiUnit, "box-sizing", "border-box", "important");
       this.ledger.setStyle(aiUnit, "position", "relative", "important");
       this.ledger.setStyle(aiUnit, "clear", "none", "important");
+      // Whatever else rides in the unit moves with it, so a module sized for the results column (the
+      // 708px wrapper Google keeps its ads in, even when empty) must shrink to the rail, not overflow it.
+      for (const sibling of Array.from(aiUnit.children) as HTMLElement[]) {
+        if (sibling.contains(target) || sibling.matches("script, style, link")) continue;
+        this.ledger.setAttribute(sibling, "data-myspace-managed", "true");
+        this.ledger.setStyle(sibling, "max-width", "100%", "important");
+      }
     } else {
       // Case B: Fixture / Inside #center_col Layout
       // AI Overview is inside centerCol. We relocate AI Overview to #rhs on the right and keep organic search results on the left.
@@ -820,7 +835,26 @@ export class GoogleSearchAdapter implements SiteAdapter {
     }
     this.attachTimeFilter(doc);
     this.startResultModulesWatcher(doc, railHost, doc.getElementById("rso"));
+    // The sources column is hidden by now when it is going to be: measure what the answer is left.
+    if (!this.hasReadableAnswer(target)) {
+      this.abortReason = "INSUFFICIENT_LAYOUT_SPACE";
+      return false;
+    }
     return true;
+  }
+
+  /**
+   * Whether the overview's answer text still has room to read. The 2026-12 overview lays out its own
+   * answer and sources columns for 1212px; in a 654px rail the sources column leaves the answer a
+   * sliver unless it is hidden, and the pane checks only see the pane around it. Blocks that have
+   * no measured width (no layout yet) say nothing, and a page without answer blocks is not judged.
+   */
+  private hasReadableAnswer(overview: HTMLElement): boolean {
+    let widest = 0;
+    for (const block of overview.querySelectorAll<HTMLElement>(".hdzaWe")) {
+      if (this.isVisible(block)) widest = Math.max(widest, block.getBoundingClientRect().width);
+    }
+    return widest === 0 || widest >= RAIL_MIN_TEXT_WIDTH_PX;
   }
 
   /**
@@ -1001,7 +1035,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
     const target = this.currentTarget;
     if (!target || !doc.contains(target)) return false;
     if (this.mode === "ai-overview") {
-      if (!this.hasAiTwoColumnSpace(doc)) return false;
+      if (!this.hasAiTwoColumnSpace(doc) || !this.hasReadableAnswer(target)) return false;
       if (this.isValidAiOverview(target)) return true;
       const overviewPane = this.panes?.overview ?? target;
       // The pinned AI root (and its Ask anything field) lives outside the rail.
@@ -1163,7 +1197,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
       lastPass = Date.now();
       // Leaving the supported surface, or losing the target, is a planned restore: ask for a cycle.
       if (this.unsupportedSurface(doc) || !this.currentTarget?.isConnected ||
-        (this.mode === "ai-overview" && !this.hasAiTwoColumnSpace(doc)) ||
+        (this.mode === "ai-overview" && (!this.hasAiTwoColumnSpace(doc) || !this.hasReadableAnswer(this.currentTarget))) ||
         // A resize can make room for the side column, or take it away.
         (this.mode === "custom-answers" && !this.planStillHolds(doc))) {
         this.invalidate?.();
@@ -1457,7 +1491,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
       '#Odp5De, #eKIzJc, #ai-overview-block, .ai-overview-container, [data-attrid="AIOverview"], [data-component="uni-ai-generated-summary"]',
     ) ?? answer;
     return Array.from(container.querySelectorAll<HTMLElement>(
-      '.g, .tF2Cxc, [data-snc], .ULSxyf, .MjjYud, h1, h2, [role="heading"][aria-level="2"], g-scrolling-carousel',
+      `.g, .tF2Cxc, [data-snc], .ULSxyf, .MjjYud, ${GOOGLE_ADS}, h1, h2, [role="heading"][aria-level="2"], g-scrolling-carousel`,
     )).some((node) =>
       node !== answer &&
       node !== aiRoot &&
@@ -1468,6 +1502,8 @@ export class GoogleSearchAdapter implements SiteAdapter {
       !this.inSideSection(node) &&
       !node.closest('[data-myspace-side-section], .lACQkd, .eYq7id, .lk8i6, .follow-up-bar, [data-component="follow-up"], .ai-sources, [aria-label="Sources"], [aria-label="Related sources"]') &&
       this.isVisible(node) &&
+      // An empty ads wrapper is not a module: only ads that are shown stay with the results.
+      (!node.matches(GOOGLE_ADS) || hasRenderedContent(node)) &&
       !this.isSearchSuggestion(node) &&
       !node.closest("#topstuff, #taw, .spell, .spell_orig") &&
       !AI_OVERVIEW_TITLE.test(this.cleanHeadingText(node)),
@@ -2299,7 +2335,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
         break;
       }
 
-      if (parent.querySelector("#rso") || parent.querySelector("#search") || parent.querySelector(".g")) {
+      if (parent.querySelector(`#rso, #search, ${GOOGLE_WEB_RESULT}, ${GOOGLE_LEGACY_RESULT_ITEM}`)) {
         break;
       }
       if (this.containsOtherResults(parent, current)) break;
