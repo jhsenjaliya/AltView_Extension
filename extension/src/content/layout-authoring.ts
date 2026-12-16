@@ -38,7 +38,7 @@ import { getUserPreferences, STORAGE_KEYS } from "../shared/storage";
 import type { Rect } from "../shared/types";
 import { TransactionLedger } from "./adapters/transaction-ledger";
 import { captureLayoutFingerprints } from "./fingerprint-capture";
-import { appliedAnchorIds, HealRuntime, substituteAnchors } from "./heal-runtime";
+import { appliedAnchorIds, HealRuntime, substituteAnchors, type BrokenElement } from "./heal-runtime";
 import {
   adjustableBlock, anchorFor, applyEdit, canAdjustGeometry, canGrid, canPin, canRelocate, describeBlock, EDITOR_HOST,
   elementDescription, insertionIndex, isPageElement, isPlainText, listItems, movablePeers, pageParent, pageStructure,
@@ -370,6 +370,7 @@ class LayoutEditor {
   private saving = false;
 
   constructor() {
+    this.heal.onHardDrift = (key, broken) => void this.repairDrifted(key, broken);
     this.host.id = EDITOR_HOST;
     this.root.innerHTML = MARKUP;
     document.documentElement.append(this.host);
@@ -868,6 +869,8 @@ class LayoutEditor {
       this.incomplete = this.retained.length < entry.layout.edits.length;
       break;
     }
+    // A repair reads the site's own layout; once a view's edits are on the page it must stop.
+    if (this.retained.length > 0) this.heal.abortRepair();
     if (this.healTargets.size) this.heal.scheduleIdle(() => void this.healIdle());
     return this.retained.length;
   }
@@ -902,6 +905,23 @@ class LayoutEditor {
       if (verdict === "aborted" || this.lastUrl !== url || this.active) return;
       if (shown?.id === id) await this.heal.afterApply(key, shownApplied);
       else if (verdict === "skip") await this.heal.afterApply(key, new Set());
+    }
+  }
+
+  /**
+   * Called when the idle check finds a saved view hard-drifted. The view was skipped, so the page shows the site's
+   * own layout, which is what repair must read: it starts only while that view is skipped and nothing of any view
+   * is applied, and stops as soon as that stops being true (the heal runtime aborts it on every other change).
+   */
+  private async repairDrifted(key: string, broken: BrokenElement[]): Promise<void> {
+    const url = this.lastUrl;
+    const skipped = [...this.healTargets].some(([id, target]) => target === key && this.healSkipped.has(id));
+    const clean = () => skipped && this.lastUrl === url && this.enabled && !this.active && !this.comparing &&
+      !this.applied && this.retained.length === 0;
+    try {
+      await this.heal.repair(key, broken, { choose: async () => "unavailable", locate: anchorFor, isClean: clean });
+    } catch {
+      // Repair is best effort: the site's own layout stays.
     }
   }
 

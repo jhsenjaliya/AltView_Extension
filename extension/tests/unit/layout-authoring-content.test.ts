@@ -155,7 +155,7 @@ describe("saved views that know what they expect of the page", () => {
 
   const viewId = (name: string) => "altview_layout:" + name.padEnd(8, "0") + "-0000-4000-8000-000000000000";
 
-  async function mount(views: View[], options: { remove?: string[]; heal?: (shapeKeyFor: (id: string) => string) => unknown } = {}) {
+  async function mount(views: View[], options: { remove?: string[]; mutate?: () => void; heal?: (shapeKeyFor: (id: string) => string) => unknown } = {}) {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     mockLayoutRects();
     document.body.innerHTML = HTML;
@@ -190,6 +190,7 @@ describe("saved views that know what they expect of the page", () => {
       Object.assign(values, structuredClone(next));
     });
     for (const name of options.remove ?? []) document.getElementById(name)!.remove();
+    options.mutate?.();
     await import("../../src/content/layout-authoring");
     await vi.advanceTimersByTimeAsync(0);
     return { anchor };
@@ -294,6 +295,35 @@ describe("saved views that know what they expect of the page", () => {
     const shape = healed()!.shapes[shapeId];
     expect(shape.rebinds).toEqual({});
     expect(shape).toMatchObject({ failedAttempts: 1, open: false });
+  });
+
+  // `side` lost its id, so the view's anchor for it no longer resolves, but the element is still plainly there.
+  const renameSide = () => { document.getElementById("side")!.id = "side-2"; };
+
+  it("repairs a hard-drifted view in the background: a pending rebind, and the page itself untouched", async () => {
+    await mount([{ id: A, appliesTo: "page", hides: ["feed", "side"], fingerprinted: true }], { mutate: renameSide });
+    const before = document.body.innerHTML;
+    await vi.advanceTimersByTimeAsync(2100);
+    await vi.advanceTimersByTimeAsync(50);
+    expect(hidden("feed")).toBe(false);
+    expect(document.body.innerHTML).toBe(before);
+    const shape = Object.values(healed()!.shapes)[0];
+    expect(shape).toMatchObject({ attempts: 1, failedAttempts: 0, open: true });
+    const [rebind] = Object.values(shape.rebinds);
+    expect(rebind).toMatchObject({ state: "pending", fingerprint: { tag: "aside", stableId: "side-2" } });
+  });
+
+  it("does not repair while another view is on the page", async () => {
+    await mount([
+      { id: A, appliesTo: "page", hides: ["side"], fingerprinted: true },
+      { id: B, appliesTo: "site", hides: ["feed"], fingerprinted: true },
+    ], { mutate: renameSide });
+    await vi.advanceTimersByTimeAsync(2100);
+    await vi.advanceTimersByTimeAsync(50);
+    expect(hidden("feed")).toBe(true);
+    const shape = Object.entries(healed()!.shapes).find(([name]) => name.endsWith(A))![1];
+    expect(shape).toMatchObject({ attempts: 0, open: false, rebinds: {} });
+    expect(shape.lastFailure?.kind).toBe("missing");
   });
 
   it("applies an older view without fingerprints as before and asks the background to describe it", async () => {

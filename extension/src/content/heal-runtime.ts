@@ -1,12 +1,14 @@
 import type { ElementFingerprint } from "../shared/fingerprint";
 import {
-  confirmRebinds, emptyShape, failAttempt, healKey, readHealState, recordHit, settle, withoutView,
-  type HealState, type ShapeState,
+  addModelCalls, ATTEMPT_TIMEOUT_MS, confirmRebinds, emptyShape, failAttempt, giveUp, HEAL_DAILY_KEY, healKey, MAX_BROKEN,
+  mayAttempt, readDailyCalls, readHealState, recordHit, remainingModelCalls, settle, startAttempt, withoutView,
+  type DailyCalls, type HealState, type RoleLocator, type ShapeState,
 } from "../shared/heal-store";
 import { editAnchors, type LayoutAnchor, type LayoutEdit, type SavedLayout } from "../shared/layout-authoring";
 import type { AppliesTo, LayoutEntry } from "../shared/layout-store";
 import { checkView, viewBlocked, type ElementHealth } from "./drift";
 import { captureLayoutFingerprints } from "./fingerprint-capture";
+import { runRepairAttempt, type Chooser } from "./repair";
 
 /** A view is judged no earlier than this long after the page loaded, so lazily loaded elements have arrived. */
 export const IDLE_MIN_DELAY_MS = 2_000;
@@ -23,6 +25,22 @@ export interface BrokenElement {
  * `aborted`: the runtime was aborted (or has no site loaded); nothing was judged, so nothing should change.
  */
 export type IdleVerdict = "apply" | "skip" | "aborted";
+
+/**
+ * How a repair attempt ended. `blocked`: the budget, the attempt gap or another tab's open attempt says not now.
+ * `not-clean`: the page was not showing the site's own layout, so nothing was started. `too-many`: more broken
+ * elements than a repair covers, so the shape was given up. `aborted`: stopped from outside; nothing was written.
+ */
+export type RepairOutcome = "repaired" | "failed" | "blocked" | "too-many" | "not-clean" | "nothing" | "aborted";
+
+export interface RepairOptions<T extends LayoutAnchor | RoleLocator> {
+  choose: Chooser;
+  /** Builds the new locator for a chosen element; null when it does not resolve uniquely back to that element. */
+  locate: (element: HTMLElement) => T | null;
+  /** Whether the page is showing the site's own layout, with none of the view's edits on it. */
+  isClean: () => boolean;
+  timeoutMs?: number;
+}
 
 const ANCHOR_FIELDS = ["target", "source", "peer", "container"] as const;
 
@@ -68,6 +86,13 @@ function referenceFor(layout: SavedLayout, shape: ShapeState, id: string): Eleme
   return layout.fingerprints && has(layout.fingerprints, id) ? layout.fingerprints[id] : undefined;
 }
 
+/** A repair made on this page load is verified on the next one: until then the page behaves as if it had not happened. */
+function confirmedOnly(shape: ShapeState): ShapeState {
+  const rebinds: ShapeState["rebinds"] = {};
+  for (const [id, rebind] of Object.entries(shape.rebinds)) if (rebind.state === "confirmed") rebinds[id] = rebind;
+  return { ...shape, rebinds };
+}
+
 /**
  * Connects saved views to drift detection on the page. It remembers nothing a storage re-read could not
  * replace: every write re-reads `altview_heal:<domain>` and merges only the shape being changed, so two
@@ -89,6 +114,10 @@ export class HealRuntime {
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
   private idleCancel: (() => void) | null = null;
   private idleDone = false;
+  /** Shape keys repaired during this page load: their pending rebinds wait for the next load, so this one stays unchanged. */
+  private readonly repairedHere = new Set<string>();
+  /** Aborted by `abort`, and by `abortRepair` when the page stops being the clean one a repair reads. */
+  private repairAbort = new AbortController();
 
   constructor(
     private readonly storage: chrome.storage.LocalStorageArea,
@@ -128,7 +157,7 @@ export class HealRuntime {
    */
   beforeApply(key: string, layout: SavedLayout, appliesTo: AppliesTo, idle = false):
       { apply: boolean; anchors: Map<string, LayoutAnchor> } {
-    const shape = this.shape(key);
+    const shape = this.repairedHere.has(key) ? confirmedOnly(this.shape(key)) : this.shape(key);
     const health = checkView(layout, shape, appliesTo);
     this.health.set(key, health);
     if (idle) this.judged.add(key);
@@ -273,6 +302,7 @@ export class HealRuntime {
     this.backfilled.clear();
     this.health.clear();
     this.judged.clear();
+    this.repairedHere.clear();
   }
 
   /**
@@ -280,6 +310,7 @@ export class HealRuntime {
    * A check that already ran stays done: the idle check happens once per page load.
    */
   abort(): void {
+    this.abortRepair();
     this.epoch++;
     if (this.idleTimer !== null) clearTimeout(this.idleTimer);
     this.idleCancel?.();
@@ -287,23 +318,119 @@ export class HealRuntime {
     this.idleCancel = null;
   }
 
+  /** Stops a repair attempt that is running, and only that: scheduled checks and other writes carry on. */
+  abortRepair(): void {
+    this.repairAbort.abort();
+    this.repairAbort = new AbortController();
+  }
+
+  /**
+   * Repairs the broken elements of a hard-drifted view by re-pointing them at what they became, and stores the
+   * result as pending rebinds that the next load verifies (`afterApply`). Only call it while the page shows the
+   * site's own layout (the view was skipped): `isClean` is checked before and after the attempt is recorded.
+   *
+   * The attempt is recorded (and the budget checked) on freshly read state BEFORE any work, so a second tab
+   * that also saw the drift is held off by the attempt gap. Aborting (view switched, site turned off, editor
+   * opened) stops the work and writes nothing; the open attempt is then counted as failed by `settle`. Running
+   * out of its own time counts as a failure straight away.
+   */
+  async repair<T extends LayoutAnchor | RoleLocator>(key: string, broken: BrokenElement[], options: RepairOptions<T>):
+      Promise<RepairOutcome> {
+    if (!broken.length) return "nothing";
+    if (!options.isClean()) return "not-clean";
+    const own = this.repairAbort.signal;
+    const today = this.day();
+    let decision = "blocked" as "ok" | "too-many" | "blocked";
+    let daily: DailyCalls = { day: today, modelCalls: 0 };
+    const started = await this.commit(key, () => this.readDaily(today), (shape, current) => {
+      daily = current;
+      const now = this.now();
+      if (mayAttempt(shape, now, this.version, current, today) !== "ok") return { shape };
+      if (broken.length > MAX_BROKEN) {
+        decision = "too-many";
+        return { shape: giveUp(shape, now, this.version) };
+      }
+      decision = "ok";
+      return { shape: startAttempt(shape, now) };
+    }, () => !own.aborted);
+    if (!started || own.aborted) return "aborted";
+    if (decision !== "ok") return decision;
+    if (!options.isClean()) return "not-clean";
+
+    const signal = AbortSignal.any([own, AbortSignal.timeout(options.timeoutMs ?? ATTEMPT_TIMEOUT_MS)]);
+    let calls = 0;
+    const result = await runRepairAttempt(broken, options.choose, options.locate, signal, {
+      // remainingModelCalls only subtracts this attempt's calls from the attempt cap, so the calls made so far are
+      // added to the episode and day counts here.
+      remaining: (used) => remainingModelCalls({ ...started, modelCalls: started.modelCalls + used },
+        { day: today, modelCalls: (daily.day === today ? daily.modelCalls : 0) + used }, today, used),
+      onModelCall: () => { calls++; },
+    });
+    if (own.aborted) return "aborted";
+    let stored = false;
+    const done = await this.commit(key, () => this.readDaily(today), (shape, current) => {
+      const spent = addModelCalls(shape, current, today, calls);
+      let next = spent.shape;
+      // `settle` already ended an attempt that outlived its time limit as failed, so it is not ended twice.
+      if (next.open) {
+        if (result) {
+          const rebinds = { ...next.rebinds };
+          for (const [id, { target, fingerprint }] of Object.entries(result.rebinds)) rebinds[id] = { target, fingerprint, state: "pending" };
+          next = { ...next, rebinds };
+          stored = true;
+        } else next = failAttempt(next, this.now(), this.version);
+      }
+      return { shape: next, write: calls > 0 ? { [HEAL_DAILY_KEY]: spent.daily } : undefined };
+    }, () => !own.aborted);
+    if (!done || own.aborted) return "aborted";
+    if (stored) this.repairedHere.add(key);
+    return stored ? "repaired" : "failed";
+  }
+
+  private day(): string {
+    return new Date(this.now()).toISOString().slice(0, 10);
+  }
+
+  /** The model calls spent today; when storage cannot be read, the day counts as spent. */
+  private async readDaily(today: string): Promise<DailyCalls> {
+    try {
+      return readDailyCalls((await this.storage.get(HEAL_DAILY_KEY))[HEAL_DAILY_KEY]);
+    } catch {
+      return { day: today, modelCalls: Number.MAX_SAFE_INTEGER };
+    }
+  }
+
   /**
    * Re-reads the stored state, settles this shape, applies `change` and writes it back unless nothing changed.
    * Resolves to the new shape, or null when aborted, unloaded or storage failed.
    */
   private update(key: string, change: (shape: ShapeState) => ShapeState): Promise<ShapeState | null> {
+    return this.commit(key, null, (shape) => ({ shape: change(shape) }));
+  }
+
+  /**
+   * `update` for a change that also reads or writes another key: `extra` is read inside the same exclusive
+   * section, and `write` goes out with the shape. `guard` is checked after the reads, next to the epoch.
+   */
+  private commit<E>(
+    key: string,
+    extra: (() => Promise<E>) | null,
+    change: (shape: ShapeState, extra: E) => { shape: ShapeState; write?: Record<string, unknown> },
+    guard: () => boolean = () => true,
+  ): Promise<ShapeState | null> {
     const domain = this.domain;
     if (!domain) return Promise.resolve(null);
     const epoch = this.epoch;
     return this.exclusive(async () => {
       const storageKey = healKey(domain);
       const stored = readHealState((await this.storage.get(storageKey))[storageKey]);
-      if (epoch !== this.epoch) return null;
+      const more = (extra ? await extra() : undefined) as E;
+      if (epoch !== this.epoch || !guard()) return null;
       const before = has(stored.shapes, key) ? stored.shapes[key] : emptyShape();
-      const after = change(settle(before, this.now(), this.version));
+      const { shape: after, write } = change(settle(before, this.now(), this.version), more);
       stored.shapes[key] = after;
       this.state = stored;
-      if (JSON.stringify(after) !== JSON.stringify(before)) await this.storage.set({ [storageKey]: stored });
+      if (write || JSON.stringify(after) !== JSON.stringify(before)) await this.storage.set({ [storageKey]: stored, ...write });
       return after;
     });
   }
