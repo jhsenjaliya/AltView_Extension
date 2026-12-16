@@ -39,6 +39,8 @@ export interface RepairOptions<T extends LayoutAnchor | RoleLocator> {
   locate: (element: HTMLElement) => T | null;
   /** Whether the page is showing the site's own layout, with none of the view's edits on it. */
   isClean: () => boolean;
+  /** Elements the view's other anchors still resolve to: never candidates. */
+  taken?: ReadonlySet<Element>;
   timeoutMs?: number;
 }
 
@@ -100,7 +102,7 @@ function confirmedOnly(shape: ShapeState): ShapeState {
  */
 export class HealRuntime {
   /** Called at the idle check when a view is hard-blocked, after the failure is stored. Repair attaches here. */
-  onHardDrift?: (key: string, broken: BrokenElement[]) => void;
+  onHardDrift?: (key: string, broken: BrokenElement[], taken: ReadonlySet<HTMLElement>) => void;
 
   private domain: string | null = null;
   private state: HealState = { version: 1, shapes: {} };
@@ -226,7 +228,9 @@ export class HealRuntime {
     });
     if (!written) return "aborted";
     if (!viewBlocked(health)) return "apply";
-    this.onHardDrift?.(key, broken);
+    const taken = new Set<HTMLElement>();
+    for (const item of health) if (item.state === "match" || item.state === "soft") taken.add(item.element);
+    this.onHardDrift?.(key, broken, taken);
     return "skip";
   }
 
@@ -355,18 +359,21 @@ export class HealRuntime {
     }, () => !own.aborted);
     if (!started || own.aborted) return "aborted";
     if (decision !== "ok") return decision;
-    if (!options.isClean()) return "not-clean";
+    // From here a rebind can reach storage (and this.state) at any moment, so this load must already ignore it.
+    this.repairedHere.add(key);
+    if (!options.isClean()) return this.closeAttempt(key, own, 0, today);
 
     const signal = AbortSignal.any([own, AbortSignal.timeout(options.timeoutMs ?? ATTEMPT_TIMEOUT_MS)]);
     let calls = 0;
     const result = await runRepairAttempt(broken, options.choose, options.locate, signal, {
+      taken: options.taken,
       // remainingModelCalls only subtracts this attempt's calls from the attempt cap, so the calls made so far are
       // added to the episode and day counts here.
       remaining: (used) => remainingModelCalls({ ...started, modelCalls: started.modelCalls + used },
         { day: today, modelCalls: (daily.day === today ? daily.modelCalls : 0) + used }, today, used),
       onModelCall: () => { calls++; },
     });
-    if (own.aborted) return "aborted";
+    if (own.aborted) return this.abandoned(calls, today);
     let stored = false;
     const done = await this.commit(key, () => this.readDaily(today), (shape, current) => {
       const spent = addModelCalls(shape, current, today, calls);
@@ -381,10 +388,37 @@ export class HealRuntime {
         } else next = failAttempt(next, this.now(), this.version);
       }
       return { shape: next, write: calls > 0 ? { [HEAL_DAILY_KEY]: spent.daily } : undefined };
-    }, () => !own.aborted);
-    if (!done || own.aborted) return "aborted";
-    if (stored) this.repairedHere.add(key);
+    }, () => !own.aborted && options.isClean());
+    if (!done) return own.aborted || options.isClean() ? this.abandoned(calls, today) : this.closeAttempt(key, own, calls, today);
+    if (own.aborted) return "aborted";
     return stored ? "repaired" : "failed";
+  }
+
+  /**
+   * The page stopped being the site's own layout after the attempt was recorded. That is no fault of the repair, so
+   * the attempt is closed without counting a failure (its attempt still counts toward the cap, and the gap still
+   * applies); model calls already made are charged.
+   */
+  private async closeAttempt(key: string, own: AbortSignal, calls: number, today: string): Promise<RepairOutcome> {
+    const closed = await this.commit(key, () => this.readDaily(today), (shape, current) => {
+      const spent = addModelCalls(shape, current, today, calls);
+      return { shape: { ...spent.shape, open: false }, write: calls > 0 ? { [HEAL_DAILY_KEY]: spent.daily } : undefined };
+    }, () => !own.aborted);
+    return closed ? "not-clean" : "aborted";
+  }
+
+  /**
+   * An aborted attempt writes nothing about the shape (`settle` counts it as abandoned later). The model calls it
+   * already made are charged to the day only, which the next attempt reads; a navigation may lose that one write.
+   */
+  private async abandoned(calls: number, today: string): Promise<RepairOutcome> {
+    if (calls > 0) {
+      await this.exclusive(async () => {
+        const { daily } = addModelCalls(emptyShape(), await this.readDaily(today), today, calls);
+        await this.storage.set({ [HEAL_DAILY_KEY]: daily });
+      });
+    }
+    return "aborted";
   }
 
   private day(): string {

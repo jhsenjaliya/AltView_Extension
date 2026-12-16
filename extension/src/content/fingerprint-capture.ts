@@ -64,8 +64,14 @@ function labelOf(node: Element): string {
     .slice(0, MAX_FINGERPRINT_LABEL) || visibleText(node);
 }
 
+/** Descendants matching `selector`, counted only up to MAX_SHAPE_COUNT: the walk stops there rather than listing every match. */
 function count(node: Element, selector: string): number {
-  return Math.min(node.querySelectorAll(selector).length, MAX_SHAPE_COUNT);
+  const walker = node.ownerDocument.createTreeWalker(node, NodeFilter.SHOW_ELEMENT, {
+    acceptNode: (item) => (item as Element).matches(selector) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP,
+  });
+  let found = 0;
+  while (found < MAX_SHAPE_COUNT && walker.nextNode()) found++;
+  return found;
 }
 
 function fraction(value: number): number {

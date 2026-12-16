@@ -329,7 +329,7 @@ describe("HealRuntime.repair", () => {
 
   it("cannot call the model once the day's budget is used up mid-episode", async () => {
     const twin = savedFingerprint('<main><section id="s"><h2>Results</h2></section></main>', "s");
-    document.body.innerHTML = "<main>" + '<section><h2>Results</h2></section>'.repeat(2) + "</main>";
+    document.body.innerHTML = "<main>" + '<section><h2>Results</h2></section>'.repeat(3) + "</main>";
     store[HEAL_DAILY_KEY] = { day: "1970-01-01", modelCalls: 29 };
     const choose = vi.fn<Chooser>(async () => 1);
     // One call is left today; the first element uses it, the second element must fail without calling.
@@ -340,32 +340,42 @@ describe("HealRuntime.repair", () => {
     expect(store[HEAL_DAILY_KEY]).toEqual({ day: "1970-01-01", modelCalls: 30 });
   });
 
-  it("writes nothing when aborted mid-attempt, and the abandoned attempt is later counted as failed", async () => {
+  it("aborted mid-attempt, it charges only the day's model calls and leaves the shape alone", async () => {
     const twin = savedFingerprint('<main><section id="s"><h2>Results</h2></section></main>', "s");
     document.body.innerHTML = "<main>" + '<section><h2>Results</h2></section>'.repeat(2) + "</main>";
     const choose: Chooser = () => new Promise(() => undefined);
     const pending = runtime.repair(KEY, [{ id: "s", saved: twin }], { choose, locate, isClean: clean });
     await vi.waitFor(() => expect(healed().open).toBe(true));
-    const writes = vi.mocked(storage.set).mock.calls.length;
+    const shapeBefore = JSON.stringify(store[healKey(DOMAIN)]);
     runtime.abort();
     expect(await pending).toBe("aborted");
-    expect(vi.mocked(storage.set).mock.calls.length).toBe(writes);
-    expect(healed().open).toBe(true);
+    expect(JSON.stringify(store[healKey(DOMAIN)])).toBe(shapeBefore);
+    expect(store[HEAL_DAILY_KEY]).toEqual({ day: "1970-01-01", modelCalls: 1 });
+    expect(healed().modelCalls).toBe(0);
     expect(healed().rebinds).toEqual({});
     clock += 11_000;
     expect(runtime.shape(KEY).failedAttempts).toBe(1);
   });
 
-  it("abortRepair alone also stops it without writes", async () => {
-    const twin = savedFingerprint('<main><section id="s"><h2>Results</h2></section></main>', "s");
-    document.body.innerHTML = "<main>" + '<section><h2>Results</h2></section>'.repeat(2) + "</main>";
-    const choose: Chooser = () => new Promise(() => undefined);
-    const pending = runtime.repair(KEY, [{ id: "s", saved: twin }], { choose, locate, isClean: clean });
-    await vi.waitFor(() => expect(healed().open).toBe(true));
-    const writes = vi.mocked(storage.set).mock.calls.length;
-    runtime.abortRepair();
-    expect(await pending).toBe("aborted");
-    expect(vi.mocked(storage.set).mock.calls.length).toBe(writes);
+  it("aborted before any model call, it writes nothing at all", async () => {
+    const first = savedFingerprint();
+    const second = captureFingerprint(document.getElementById("side")!, true);
+    document.body.innerHTML = DRIFTED_PAGE;
+    let resume!: () => void;
+    // The attempt waits between its two elements; no model has been called yet.
+    vi.stubGlobal("scheduler", { yield: () => new Promise<void>((resolve) => { resume = resolve; }) });
+    try {
+      const pending = runtime.repair(KEY, [{ id: "s", saved: first }, { id: "t", saved: second }], { choose: unavailable, locate, isClean: clean });
+      await vi.waitFor(() => expect(resume).toBeDefined());
+      const writes = vi.mocked(storage.set).mock.calls.length;
+      runtime.abortRepair();
+      resume();
+      expect(await pending).toBe("aborted");
+      expect(vi.mocked(storage.set).mock.calls.length).toBe(writes);
+      expect(HEAL_DAILY_KEY in store).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("an attempt that runs past its time limit fails, once", async () => {
@@ -388,10 +398,184 @@ describe("HealRuntime.repair", () => {
     expect(healed().failedAttempts).toBe(1);
   });
 
-  it("is not clean after the attempt is recorded: nothing more happens", async () => {
+  it("is not clean after the attempt is recorded: nothing more happens, and the attempt is closed without a failure", async () => {
+    const twin = savedFingerprint('<main><section id="s"><h2>Results</h2></section></main>', "s");
+    document.body.innerHTML = "<main>" + '<section><h2>Results</h2></section>'.repeat(3) + "</main>";
     let calls = 0;
-    const outcome = await runtime.repair(KEY, broken, { choose: unavailable, locate, isClean: () => ++calls === 1 });
+    const choose = vi.fn<Chooser>(async () => 1);
+    const outcome = await runtime.repair(KEY, [{ id: "s", saved: twin }], { choose, locate, isClean: () => ++calls === 1 });
     expect(outcome).toBe("not-clean");
+    // No work was done: the chooser was never asked.
+    expect(choose).not.toHaveBeenCalled();
+    const shape = healed();
+    expect(shape).toMatchObject({ attempts: 1, failedAttempts: 0, open: false, rebinds: {}, modelCalls: 0 });
+    expect(shape.lastAttempt).toBe(clock);
+  });
+
+  it("an abort that lands while the attempt is being recorded starts nothing", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    let reads = 0;
+    const original = vi.mocked(storage.get).getMockImplementation()!;
+    vi.mocked(storage.get).mockImplementation(async (keys) => {
+      if (++reads === 1) await gate;
+      return (original as (keys: unknown) => Promise<Record<string, unknown>>)(keys);
+    });
+    const pending = runtime.repair(KEY, broken, { choose: unavailable, locate, isClean: clean });
+    await vi.waitFor(() => expect(reads).toBe(1));
+    runtime.abortRepair();
+    release();
+    expect(await pending).toBe("aborted");
+    expect(storage.set).not.toHaveBeenCalled();
+  });
+
+  it("is not clean when the attempt ends: no rebind is stored, the attempt closes, and the calls made are charged", async () => {
+    const twin = savedFingerprint('<main><section id="s"><h2>Results</h2></section></main>', "s");
+    document.body.innerHTML = "<main>" + '<section><h2>Results</h2></section>'.repeat(2) + "</main>";
+    let page = true;
+    const choose: Chooser = async () => { page = false; return 1; };
+    const outcome = await runtime.repair(KEY, [{ id: "s", saved: twin }],
+      { choose, locate: (el) => el as unknown as LayoutAnchor, isClean: () => page });
+    expect(outcome).toBe("not-clean");
+    expect(healed()).toMatchObject({ attempts: 1, failedAttempts: 0, open: false, rebinds: {}, modelCalls: 1 });
+    expect(store[HEAL_DAILY_KEY]).toEqual({ day: "1970-01-01", modelCalls: 1 });
+  });
+
+  it("an abort that lands while the final write is being prepared stops it (the commit guard)", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    let reads = 0;
+    const original = vi.mocked(storage.get).getMockImplementation()!;
+    vi.mocked(storage.get).mockImplementation(async (keys) => {
+      // Reads 1-2 belong to the start commit; read 3 is the final commit's shape read.
+      if (++reads === 3) await gate;
+      return (original as (keys: unknown) => Promise<Record<string, unknown>>)(keys);
+    });
+    const pending = runtime.repair(KEY, broken, { choose: unavailable, locate, isClean: clean });
+    await vi.waitFor(() => expect(reads).toBe(3));
+    runtime.abortRepair();
+    release();
+    expect(await pending).toBe("aborted");
     expect(healed().rebinds).toEqual({});
+  });
+
+  it("a fresh repair never reaches the page on this load, even while its final write is still in flight", async () => {
+    document.body.innerHTML = SAVED_PAGE;
+    const edits = [{ kind: "hide" as const, target: anchorFor(document.getElementById("rso")!)! }];
+    const captured = captureLayoutFingerprints(edits)!;
+    const layout: SavedLayout = { version: 1, name: "View", edits, fingerprints: captured.fingerprints, baseline: captured.baseline };
+    document.body.innerHTML = DRIFTED_PAGE;
+    const id = edits[0].target.signature;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    let writes = 0;
+    let finalWrite = false;
+    vi.mocked(storage.set).mockImplementation(async (values) => {
+      if (++writes === 2) { finalWrite = true; await gate; }
+      Object.assign(store, structuredClone(values));
+    });
+    const pending = runtime.repair(KEY, [{ id, saved: captured.fingerprints[id] }], { choose: unavailable, locate, isClean: clean });
+    await vi.waitFor(() => expect(finalWrite).toBe(true));
+    const midWrite = runtime.beforeApply(KEY, layout, "page");
+    expect(midWrite.apply).toBe(false);
+    expect(midWrite.anchors.size).toBe(0);
+    release();
+    expect(await pending).toBe("repaired");
+  });
+});
+
+describe("candidate scan cost", () => {
+  it("never scores a lone or leading candidate below the accept line", () => {
+    const saved = savedFingerprint('<main><section id="s"><h2>Results</h2><a href="/1">x</a></section></main>', "s");
+    document.body.innerHTML = '<main><section><h2>Other thing entirely</h2></section></main>';
+    const lone = ruleChoice(saved, candidatesFor(saved, document));
+    expect(lone).toHaveProperty("tie");
+    document.body.innerHTML = '<main><section><h2>Results</h2><a href="/1">x</a></section></main>';
+    expect(ruleChoice(saved, candidatesFor(saved, document))).toHaveProperty("element");
+    // A leader above the line that is not far enough ahead is a tie, not a winner.
+    document.body.innerHTML = "<main>" + '<section><h2>Results</h2><a href="/1">x</a></section>'.repeat(2) + "</main>";
+    expect(ruleChoice(saved, candidatesFor(saved, document))).toHaveProperty("tie");
+  });
+
+  it("scores only the 10 closest candidates with geometry, and a tie is still at most 5", () => {
+    const saved = savedFingerprint('<main><section id="s"><h2>Results</h2><a href="/1">x</a></section></main>', "s");
+    document.body.innerHTML = "<main>" + '<section><h2>Results</h2><a href="/1">x</a></section>'.repeat(40) + "</main>";
+    const rect = vi.mocked(HTMLElement.prototype.getBoundingClientRect);
+    rect.mockClear();
+    const choice = ruleChoice(saved, candidatesFor(saved, document));
+    expect(rect.mock.calls.length).toBeLessThanOrEqual(10);
+    expect(choice && "tie" in choice ? choice.tie.length : -1).toBe(5);
+  });
+
+  it("counts shape without materialising every match", () => {
+    document.body.innerHTML = "<main><div>" + '<a href="/x">l</a>'.repeat(200) + "</div></main>";
+    const all = vi.spyOn(Element.prototype, "querySelectorAll");
+    const fingerprint = captureFingerprint(document.querySelector("div")!, true);
+    expect(fingerprint.shape?.links).toBe(50);
+    expect(all.mock.calls.filter(([selector]) => selector === "a[href]")).toEqual([]);
+  });
+
+  it("walks at most 2000 elements and stays fast on a page of 3000 siblings, with few geometry reads", async () => {
+    const rows = (id: string) => Array.from({ length: 3000 }, (_, i) => i === 10 ?
+      `<div${id}><h2>Target</h2><a href="/t">t</a></div>` : `<div><h2>Item ${i}</h2><a href="/${i}">i</a></div>`);
+    const saved = savedFingerprint("<main>" + rows(' id="t"').join("") + "</main>", "t");
+    document.body.innerHTML = "<main>" + rows("").join("") + "</main>";
+    const rect = vi.mocked(HTMLElement.prototype.getBoundingClientRect);
+    rect.mockClear();
+    const started = performance.now();
+    const result = await runRepairAttempt([{ id: "a", saved }], unavailable, (el) => el, signal());
+    expect(performance.now() - started).toBeLessThan(1500);
+    expect(rect.mock.calls.length).toBeLessThanOrEqual(10);
+    expect(result?.rebinds.a.target).toBe(document.querySelectorAll("main > div")[10]);
+  });
+
+  it("yields between broken elements and stops when the attempt is aborted while yielding", async () => {
+    const saved = savedFingerprint(SAVED_PAGE);
+    const other = captureFingerprint(document.getElementById("side")!, true);
+    document.body.innerHTML = DRIFTED_PAGE;
+    const controller = new AbortController();
+    const yielded = vi.fn(async () => { controller.abort(); });
+    vi.stubGlobal("scheduler", { yield: yielded });
+    try {
+      const result = await runRepairAttempt([{ id: "a", saved }, { id: "b", saved: other }], unavailable, locate, controller.signal);
+      expect(yielded).toHaveBeenCalledTimes(1);
+      expect(result).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe("candidates already taken by the view", () => {
+  function cards(): { saved: ElementFingerprint; nodes: HTMLElement[] } {
+    const html = '<main>' + '<section class="card"><h2>Card</h2><a href="/c">c</a></section>'.repeat(3) + "</main>";
+    document.body.innerHTML = html;
+    const nodes = Array.from(document.querySelectorAll<HTMLElement>("section"));
+    return { saved: captureFingerprint(nodes[0], true), nodes };
+  }
+
+  it("leaves elements the view's other anchors still resolve to out of the candidates", () => {
+    const { saved, nodes } = cards();
+    expect(candidatesFor(saved, document)).toHaveLength(3);
+    expect(candidatesFor(saved, document, new Set([nodes[0], nodes[1]]))).toEqual([nodes[2]]);
+  });
+
+  it("turns a tie among repeated cards into a clear choice once the taken ones are excluded", async () => {
+    const { saved, nodes } = cards();
+    const choose = vi.fn(unavailable);
+    expect(await runRepairAttempt([{ id: "a", saved }], choose, (el) => el, signal())).toBeNull();
+    choose.mockClear();
+    const result = await runRepairAttempt([{ id: "a", saved }], choose, (el) => el, signal(), { taken: new Set([nodes[0], nodes[1]]) });
+    expect(result?.rebinds.a.target).toBe(nodes[2]);
+    expect(choose).not.toHaveBeenCalled();
+  });
+
+  it("HealRuntime.repair passes them through", async () => {
+    const { saved, nodes } = cards();
+    const outcome = await runtime.repair(KEY, [{ id: "a", saved }], {
+      choose: unavailable, locate: (el) => ({ tag: "section", signature: "aaaa0000." + nodes.indexOf(el) + "0000000" }), isClean: () => true,
+      taken: new Set([nodes[0], nodes[1]]),
+    });
+    expect(outcome).toBe("repaired");
   });
 });

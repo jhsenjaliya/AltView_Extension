@@ -370,7 +370,7 @@ class LayoutEditor {
   private saving = false;
 
   constructor() {
-    this.heal.onHardDrift = (key, broken) => void this.repairDrifted(key, broken);
+    this.heal.onHardDrift = (key, broken, taken) => void this.repairDrifted(key, broken, taken);
     this.host.id = EDITOR_HOST;
     this.root.innerHTML = MARKUP;
     document.documentElement.append(this.host);
@@ -913,13 +913,13 @@ class LayoutEditor {
    * own layout, which is what repair must read: it starts only while that view is skipped and nothing of any view
    * is applied, and stops as soon as that stops being true (the heal runtime aborts it on every other change).
    */
-  private async repairDrifted(key: string, broken: BrokenElement[]): Promise<void> {
+  private async repairDrifted(key: string, broken: BrokenElement[], taken: ReadonlySet<HTMLElement>): Promise<void> {
     const url = this.lastUrl;
     const skipped = [...this.healTargets].some(([id, target]) => target === key && this.healSkipped.has(id));
     const clean = () => skipped && this.lastUrl === url && this.enabled && !this.active && !this.comparing &&
       !this.applied && this.retained.length === 0;
     try {
-      await this.heal.repair(key, broken, { choose: async () => "unavailable", locate: anchorFor, isClean: clean });
+      await this.heal.repair(key, broken, { choose: async () => "unavailable", locate: anchorFor, isClean: clean, taken });
     } catch {
       // Repair is best effort: the site's own layout stays.
     }

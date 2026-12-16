@@ -12,8 +12,10 @@ export type Chooser = (saved: ElementFingerprint, candidates: ElementFingerprint
 
 export const MAX_CANDIDATES = 50;
 export const MAX_TIE = 5;
-// Elements looked at under the landmark before the field is narrowed to MAX_CANDIDATES; keeps a huge page cheap.
+// Elements looked at (visited, not just matched) under the landmark; keeps a huge page cheap.
 const MAX_SCAN = 2_000;
+// Candidates scored with shape and box (the layout reads); the rest are ranked by what needs no layout.
+const MAX_SCORED = 10;
 
 const FAMILIES: readonly (readonly string[])[] = [["div", "section", "article", "aside", "main"], ["ul", "ol"]];
 
@@ -36,48 +38,86 @@ function landmarkFor(saved: ElementFingerprint, doc: Document): Element | null {
 
 /**
  * Elements the saved one could have become: the same tag family, inside its landmark when that still exists
- * (the whole document otherwise), page elements only, at most MAX_CANDIDATES. Reads the page, never changes it.
+ * (the whole document otherwise), page elements only, at most MAX_CANDIDATES. `exclude` holds elements that
+ * already belong to something else (the view's other anchors). Reads the page, never changes it; it looks at
+ * the first MAX_SCAN elements only, and checks layout (`isPageElement`) only for the closest ones.
  */
-export function candidatesFor(saved: ElementFingerprint, doc: Document): HTMLElement[] {
+export function candidatesFor(saved: ElementFingerprint, doc: Document, exclude?: ReadonlySet<Element>): HTMLElement[] {
   const scope = landmarkFor(saved, doc) ?? doc;
   const tags = new Set(family(saved.tag));
-  const found: HTMLElement[] = [];
-  let scanned = 0;
-  for (const node of Array.from(scope.querySelectorAll("*"))) {
-    if (!tags.has(node.localName)) continue;
-    if (++scanned > MAX_SCAN) break;
-    if (isPageElement(node)) found.push(node);
+  const walker = doc.createTreeWalker(scope, NodeFilter.SHOW_ELEMENT);
+  const matches: HTMLElement[] = [];
+  let visited = 0;
+  for (let node = walker.nextNode(); node && visited < MAX_SCAN; node = walker.nextNode(), visited++) {
+    if (tags.has((node as Element).localName) && node instanceof HTMLElement && !exclude?.has(node)) matches.push(node);
   }
-  if (found.length <= MAX_CANDIDATES) return found;
+  if (matches.length <= MAX_CANDIDATES) return matches.filter((node) => isPageElement(node));
   // Document order would cut off the real element on a big page, so keep the closest by what needs no layout.
-  const ranked = found.map((element, index) => ({ element, index, score: similarity(saved, captureFingerprint(element, false), "detect") }));
+  const ranked = matches.map((element, index) => ({ element, index, score: similarity(saved, captureFingerprint(element, false), "detect") }));
   ranked.sort((a, b) => b.score - a.score || a.index - b.index);
-  return ranked.slice(0, MAX_CANDIDATES).sort((a, b) => a.index - b.index).map(({ element }) => element);
+  const kept: { element: HTMLElement; index: number }[] = [];
+  for (const entry of ranked) {
+    if (kept.length >= MAX_CANDIDATES) break;
+    if (isPageElement(entry.element)) kept.push(entry);
+  }
+  return kept.sort((a, b) => a.index - b.index).map(({ element }) => element);
 }
 
-/** Geometry is compared only when the saved side has it: a missing side would otherwise count as a miss. */
-function currentFor(saved: ElementFingerprint, element: HTMLElement): ElementFingerprint {
-  return captureFingerprint(element, saved.shape !== undefined || saved.box !== undefined);
+interface Scored {
+  element: HTMLElement;
+  fingerprint: ElementFingerprint;
+  score: number;
+}
+
+/**
+ * The MAX_SCORED closest candidates by what needs no layout, then scored the full way (shape and box only when
+ * the saved side has them), best first. Geometry is read for at most MAX_SCORED elements.
+ */
+function scoreCandidates(saved: ElementFingerprint, candidates: HTMLElement[]): Scored[] {
+  const withGeometry = saved.shape !== undefined || saved.box !== undefined;
+  const cheap = candidates.map((element, index) => {
+    const fingerprint = captureFingerprint(element, false);
+    return { element, index, fingerprint, detect: similarity(saved, fingerprint, "detect") };
+  });
+  cheap.sort((a, b) => b.detect - a.detect || a.index - b.index);
+  const scored = cheap.slice(0, MAX_SCORED).map(({ element, index, fingerprint: plain }) => {
+    const fingerprint = withGeometry ? captureFingerprint(element, true) : plain;
+    return { element, index, fingerprint, score: similarity(saved, fingerprint, "repair") };
+  });
+  scored.sort((a, b) => b.score - a.score || a.index - b.index);
+  return scored;
+}
+
+type Decision = { element: HTMLElement; fingerprint: ElementFingerprint } |
+  { tie: HTMLElement[]; fingerprints: ElementFingerprint[] } | null;
+
+function decide(saved: ElementFingerprint, candidates: HTMLElement[]): Decision {
+  if (!candidates.length) return null;
+  const scored = scoreCandidates(saved, candidates);
+  const lead = scored[0].score - (scored[1]?.score ?? 0);
+  if (scored[0].score >= REPAIR_ACCEPT && lead >= REPAIR_LEAD) return { element: scored[0].element, fingerprint: scored[0].fingerprint };
+  const top = scored.slice(0, MAX_TIE);
+  return { tie: top.map(({ element }) => element), fingerprints: top.map(({ fingerprint }) => fingerprint) };
 }
 
 /**
  * The one clear winner (at least REPAIR_ACCEPT, leading the runner-up by REPAIR_LEAD), else the best MAX_TIE
- * for a tie-break, or null when there is nothing to choose from.
+ * for a tie-break, or null when there is nothing to choose from. Only the MAX_SCORED closest candidates by
+ * what needs no layout are scored, so a big candidate list costs little.
  */
 export function ruleChoice(saved: ElementFingerprint, candidates: HTMLElement[]):
     { element: HTMLElement } | { tie: HTMLElement[] } | null {
-  if (!candidates.length) return null;
-  const scored = candidates.map((element, index) => ({ element, index, score: similarity(saved, currentFor(saved, element), "repair") }));
-  scored.sort((a, b) => b.score - a.score || a.index - b.index);
-  const lead = scored[0].score - (scored[1]?.score ?? 0);
-  if (scored[0].score >= REPAIR_ACCEPT && lead >= REPAIR_LEAD) return { element: scored[0].element };
-  return { tie: scored.slice(0, MAX_TIE).map(({ element }) => element) };
+  const choice = decide(saved, candidates);
+  if (!choice) return null;
+  return "element" in choice ? { element: choice.element } : { tie: choice.tie };
 }
 
 export interface RepairOptions {
   doc?: Document;
   /** Model calls still allowed given how many this attempt has made; checked before every call. */
   remaining?: (used: number) => number;
+  /** Elements the view's other anchors still resolve to: never candidates. */
+  taken?: ReadonlySet<Element>;
   /** Called for every model call made, so a failed attempt still reports what it spent. */
   onModelCall?: () => void;
 }
@@ -92,10 +132,17 @@ function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
   });
 }
 
+/** Gives the page's own work a turn between broken elements. */
+function yieldToMain(): Promise<void> {
+  const scheduler = (globalThis as { scheduler?: { yield?: () => Promise<void> } }).scheduler;
+  return typeof scheduler?.yield === "function" ? scheduler.yield() : new Promise((resolve) => setTimeout(resolve, 0));
+}
+
 /**
  * One repair pass over the broken elements: rules first, `choose` only for a tie. All or nothing: it resolves
  * to null when any element cannot be matched to one element that `locate` can point at uniquely, when two
- * broken elements would take the same one, or when `signal` aborts. It only reads the page.
+ * broken elements would take the same one, or when `signal` aborts. It only reads the page, and yields to it
+ * between elements.
  */
 export async function runRepairAttempt<T>(
   broken: { id: string; saved: ElementFingerprint }[],
@@ -107,21 +154,22 @@ export async function runRepairAttempt<T>(
   const doc = options.doc ?? document;
   const remaining = options.remaining ?? ((used: number) => MAX_CALLS_PER_ATTEMPT - used);
   const rebinds: Record<string, { target: T; fingerprint: ElementFingerprint }> = {};
-  const taken = new Set<HTMLElement>();
+  const taken = new Set<Element>(options.taken);
   let modelCalls = 0;
   try {
-    for (const { id, saved } of broken) {
+    for (const [position, { id, saved }] of broken.entries()) {
+      if (position > 0) await yieldToMain();
       if (signal.aborted) return null;
-      const choice = ruleChoice(saved, candidatesFor(saved, doc));
+      const choice = decide(saved, candidatesFor(saved, doc, taken));
       if (!choice) return null;
-      let chosen: HTMLElement | undefined;
-      if ("element" in choice) chosen = choice.element;
+      let chosen: HTMLElement;
+      let fingerprint: ElementFingerprint;
+      if ("element" in choice) ({ element: chosen, fingerprint } = choice);
       else {
         if (remaining(modelCalls) <= 0) return null;
-        const fingerprints = choice.tie.map((element) => currentFor(saved, element));
         let answer: number | "none" | "unavailable" | "failed";
         try {
-          answer = await untilAborted(Promise.resolve().then(() => choose(saved, fingerprints, signal)), signal);
+          answer = await untilAborted(Promise.resolve().then(() => choose(saved, choice.fingerprints, signal)), signal);
         } catch {
           answer = "failed";
         }
@@ -133,12 +181,14 @@ export async function runRepairAttempt<T>(
         if (signal.aborted) return null;
         if (typeof answer !== "number" || !Number.isInteger(answer) || answer < 1 || answer > choice.tie.length) return null;
         chosen = choice.tie[answer - 1];
+        fingerprint = choice.fingerprints[answer - 1];
       }
       if (taken.has(chosen)) return null;
       const target = locate(chosen);
       if (target === null || target === undefined) return null;
       taken.add(chosen);
-      rebinds[id] = { target, fingerprint: captureFingerprint(chosen, true) };
+      // The stored fingerprint keeps geometry so a later repair of this element can use it.
+      rebinds[id] = { target, fingerprint: fingerprint.shape ? fingerprint : captureFingerprint(chosen, true) };
     }
   } catch {
     return null;

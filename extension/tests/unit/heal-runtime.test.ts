@@ -108,7 +108,8 @@ describe("idle check", () => {
     runtime.onHardDrift = onHardDrift;
     expect(await idle(KEY, layout, "page")).toBe("skip");
     expect(healed().shapes[KEY].lastFailure).toEqual({ kind: "missing", at: clock });
-    expect(onHardDrift).toHaveBeenCalledWith(KEY, [{ id: sideId, saved: expect.objectContaining({ tag: "aside" }) }]);
+    expect(onHardDrift).toHaveBeenCalledWith(KEY, [{ id: sideId, saved: expect.objectContaining({ tag: "aside" }) }],
+      new Set([byId("feed")]));
   });
 
   it("does not count an element that arrives late as missing", async () => {

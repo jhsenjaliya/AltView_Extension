@@ -313,6 +313,32 @@ describe("saved views that know what they expect of the page", () => {
     expect(rebind).toMatchObject({ state: "pending", fingerprint: { tag: "aside", stableId: "side-2" } });
   });
 
+  it("stops a repair in flight when a view gets applied to the page after all", async () => {
+    let resume!: () => void;
+    vi.stubGlobal("scheduler", { yield: () => new Promise<void>((resolve) => { resume = resolve; }) });
+    try {
+      await mount([{ id: A, appliesTo: "page", hides: ["feed", "side"], fingerprinted: true }], {
+        mutate: () => { document.getElementById("feed")!.id = "feed-2"; renameSide(); },
+      });
+      await vi.advanceTimersByTimeAsync(1990);
+      await vi.advanceTimersByTimeAsync(20);
+      // The first of two broken elements is repaired; the attempt waits before the second.
+      expect(resume).toBeDefined();
+      expect(hidden("feed-2")).toBe(false);
+      // The site puts its markup back, and the next replay applies the view.
+      document.getElementById("feed-2")!.id = "feed";
+      document.getElementById("side-2")!.id = "side";
+      await vi.advanceTimersByTimeAsync(200);
+      expect(hidden("feed")).toBe(true);
+      resume();
+      await vi.advanceTimersByTimeAsync(50);
+      const shape = Object.values(healed()!.shapes)[0];
+      expect(shape).toMatchObject({ attempts: 1, failedAttempts: 0, open: true, rebinds: {} });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("does not repair while another view is on the page", async () => {
     await mount([
       { id: A, appliesTo: "page", hides: ["side"], fingerprinted: true },
