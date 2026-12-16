@@ -34,7 +34,8 @@ export function checkElement(
   }
   const current = captureFingerprint(element, false);
   const reference = override ?? saved;
-  if (!reference) return { id, state: "match", element, current };
+  // Only an expected element is judged: one this shape does not normally have applies as it always did.
+  if (!reference || !expected) return { id, state: "match", element, current };
   const score = similarity(reference, current, "detect");
   if (score >= DETECT_MATCH) return { id, state: "match", element, current };
   if (score >= DETECT_HARD) return { id, state: "soft", element, current };

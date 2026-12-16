@@ -51,6 +51,14 @@ describe("checkElement", () => {
     expect(checkElement("a", rso(), 1, far, undefined, true)).toEqual({ id: "a", state: "hard", failure: "changed" });
   });
 
+  it("does not judge a resolved element the shape does not expect", () => {
+    const far: ElementFingerprint = {
+      ...saved(), tag: "ul", role: "list", stableId: "zzz", label: "Totally different", classes: ["x"],
+      landmark: null, parent: { tag: "section", id: "p" }, siblings: { count: 9, index: 7 },
+    };
+    expect(checkElement("a", rso(), 1, far, undefined, false)).toMatchObject({ id: "a", state: "match", element: rso() });
+  });
+
   it("compares against the override instead of the saved fingerprint", () => {
     const far: ElementFingerprint = {
       ...saved(), tag: "ul", role: "list", stableId: "zzz", label: "Totally different", classes: ["x"],
