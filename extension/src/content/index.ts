@@ -479,7 +479,10 @@ export class ContentRuntime {
       return;
     }
 
+    // Google's learned locators are read alongside the settings, so the first probe already has them.
+    const healReady = this.prepareGoogleHeal();
     const [prefs, override, selection] = await (startup ?? loadStartupState(window.location.href));
+    await healReady;
     if (this.destroyed) {
       return;
     }
@@ -643,14 +646,25 @@ export class ContentRuntime {
     this.renderHidden(this.getDisableReason());
   }
 
+  /** Starts reading Google's learned locators when this page is a Google search; resolves once they are read. */
+  private prepareGoogleHeal(): Promise<void> {
+    try {
+      const adapter = this.adapterRegistry.findMatchingAdapter(new URL(window.location.href));
+      if (adapter instanceof GoogleSearchAdapter) return this.attachGoogleHeal(adapter);
+    } catch {
+      // Not a page the Google adapter handles.
+    }
+    return Promise.resolve();
+  }
+
   /**
-   * Gives the Google adapter its learned locators and the heal store. They load in the background: until then
-   * a page that needs a learned locator waits untouched, and the cycle runs again once they are in.
+   * Gives the Google adapter its learned locators and the heal store. Startup waits for them (see
+   * `prepareGoogleHeal`); when the adapter is first met later, the cycle runs again once they are in.
    */
-  private attachGoogleHeal(adapter: GoogleSearchAdapter): void {
-    if (this.googleHeal || typeof chrome === "undefined" || !chrome.storage?.local) return;
+  private attachGoogleHeal(adapter: GoogleSearchAdapter): Promise<void> {
+    if (this.googleHeal || typeof chrome === "undefined" || !chrome.storage?.local) return Promise.resolve();
     const domain = normalizeSiteDomain(window.location.hostname);
-    if (!domain) return;
+    if (!domain) return Promise.resolve();
     let version = "0";
     try {
       version = chrome.runtime?.getManifest?.().version ?? "0";
@@ -660,8 +674,8 @@ export class ContentRuntime {
     const heal = new GoogleHeal(new HealRuntime(chrome.storage.local, Date.now, version), domain, chooseCandidate);
     this.googleHeal = heal;
     adapter.useHeal(heal);
-    void heal.load().then(() => {
-      if (!this.destroyed) this.requestRunCycle(true);
+    return heal.load().then(() => {
+      if (!this.destroyed && this.started) this.requestRunCycle(true);
     }, () => undefined);
   }
 
@@ -1267,7 +1281,7 @@ export class ContentRuntime {
           window.location.hostname,
         );
         if (isEnabled) {
-          if (matchingAdapter instanceof GoogleSearchAdapter) this.attachGoogleHeal(matchingAdapter);
+          if (matchingAdapter instanceof GoogleSearchAdapter) void this.attachGoogleHeal(matchingAdapter);
           matchingAdapter.configure?.(this.prefs);
           matchingAdapter.setInvalidationHandler?.(() => this.requestRunCycle());
           this.adapterRegistry.setActiveAdapter(matchingAdapter);

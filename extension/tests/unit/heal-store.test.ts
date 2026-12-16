@@ -258,6 +258,19 @@ describe("readRoleLocator", () => {
       .toEqual({ kind: "path", tag: "ul", landmarkId: null, nth: 0 });
   });
 
+  it("reads a child path's steps and rejects malformed or overlong ones", () => {
+    const via = [{ tag: "div", nth: 0 }, { tag: "section", nth: 2 }];
+    expect(readRoleLocator({ kind: "path", tag: "div", landmarkId: "search", nth: 0, via }))
+      .toEqual({ kind: "path", tag: "div", landmarkId: "search", nth: 0, via });
+    expect(readRoleLocator({ kind: "path", tag: "div", landmarkId: "search", nth: 0, via: [] }))
+      .toEqual({ kind: "path", tag: "div", landmarkId: "search", nth: 0 });
+    expect(readRoleLocator({ kind: "path", tag: "div", landmarkId: null, nth: 0, via: [{ tag: "DIV", nth: 0 }] })).toBeNull();
+    expect(readRoleLocator({ kind: "path", tag: "div", landmarkId: null, nth: 0, via: [{ tag: "div", nth: 200 }] })).toBeNull();
+    expect(readRoleLocator({ kind: "path", tag: "div", landmarkId: null, nth: 0, via: "div" })).toBeNull();
+    expect(readRoleLocator({ kind: "path", tag: "div", landmarkId: null, nth: 0, via: Array(13).fill({ tag: "div", nth: 0 }) }))
+      .toBeNull();
+  });
+
   it("rejects anything that could reach a selector or is out of range", () => {
     expect(readRoleLocator({ kind: "id", id: "a b" })).toBeNull();
     expect(readRoleLocator({ kind: "id", id: "#rso" })).toBeNull();

@@ -4,7 +4,7 @@ import { captureFingerprint } from "../../src/content/fingerprint-capture";
 import { HealRuntime, type BrokenElement } from "../../src/content/heal-runtime";
 import { anchorFor } from "../../src/content/layout-dom";
 import { candidatesFor, ruleChoice, runRepairAttempt, type Chooser } from "../../src/content/repair";
-import { similarity, type ElementFingerprint } from "../../src/shared/fingerprint";
+import { REPAIR_CLEAR, REPAIR_CLEAR_CLASSES, similarity, type ElementFingerprint } from "../../src/shared/fingerprint";
 import {
   emptyShape, HEAL_DAILY_KEY, healKey, readHealState, shapeKey, type ShapeState,
 } from "../../src/shared/heal-store";
@@ -515,6 +515,32 @@ describe("rule decision", () => {
     expect(choice).toHaveProperty("tie");
   });
 
+  it("exports the class bar for the clear path", () => expect(REPAIR_CLEAR_CLASSES).toBe(0.5));
+
+  it("without a saved label, accepts a clear candidate whose classes match (Google's roles carry no label)", () => {
+    saved = { ...saved, label: "" };
+    const { scores, choice } = judge(`<main><div role="feed" class="g-res">${FEED}</div></main>`);
+    expect(scores[0]).toBeGreaterThanOrEqual(REPAIR_CLEAR);
+    expect(scores[0]).toBeLessThan(0.75);
+    expect(choice).toHaveProperty("element");
+  });
+
+  it("without a saved label, leaves a clear candidate of other classes to the model", () => {
+    saved = { ...saved, label: "" };
+    const { scores, choice } = judge(`<main><div role="feed" class="other-list">${FEED}</div></main>`);
+    expect(scores[0]).toBeGreaterThanOrEqual(REPAIR_CLEAR);
+    expect(scores[0]).toBeLessThan(0.75);
+    expect(choice).toHaveProperty("tie");
+  });
+
+  it("without a saved label or classes, never takes the clear path", () => {
+    saved = { ...saved, label: "", classes: [] };
+    const { scores, choice } = judge(`<main><div role="feed">${FEED}</div></main>`);
+    expect(scores[0]).toBeGreaterThanOrEqual(REPAIR_CLEAR);
+    expect(scores[0]).toBeLessThan(0.75);
+    expect(choice).toHaveProperty("tie");
+  });
+
   it("accepts a lone candidate at about 0.65 with no competitor", () => {
     const { scores, choice } = judge(`<main><div>${FEED}</div></main>`);
     expect(scores).toHaveLength(1);
@@ -531,11 +557,12 @@ describe("rule decision", () => {
     expect(choice && "tie" in choice ? choice.tie : []).toHaveLength(1);
   });
 
-  it("never takes the clear path when the saved element had no label", () => {
+  it("takes the clear path for an element without a label only when its classes match", () => {
     const BARE = '<a href="/1"><img src="1.png"></a><a href="/2"><img src="2.png"></a><a href="/3"><img src="3.png"></a>';
     saved = savedFingerprint(`<main><div id="rso" role="feed" class="g-res">${BARE}</div></main>`, "rso");
     expect(saved.label).toBe("");
-    const { scores, choice } = judge(`<main><div class="g-res">${BARE}</div></main>`);
+    expect(judge(`<main><div class="g-res">${BARE}</div></main>`).choice).toHaveProperty("element");
+    const { scores, choice } = judge(`<main><div class="x-res">${BARE}</div></main>`);
     expect(scores).toHaveLength(1);
     expect(scores[0]).toBeGreaterThanOrEqual(0.6);
     expect(scores[0]).toBeLessThan(0.75);

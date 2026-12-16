@@ -392,6 +392,12 @@ export class SafetyLifecycle {
     return this.evaluationCount <= this.limits.evaluations;
   }
 
+  /** Milliseconds left of the readiness wait; 0 when not waiting or when the wait has run out. */
+  get waitRemaining(): number {
+    if (this.current !== "waiting" || this.waitingSince === null) return 0;
+    return Math.max(0, this.limits.waitMs - (this.now() - this.waitingSince));
+  }
+
   /** Evidence is incomplete but may arrive. Returns false once the waiting limit expired. */
   wait(reason: SafetyReason): boolean {
     if (this.waitingSince === null) this.waitingSince = this.now();

@@ -9,9 +9,15 @@ import type { PageKind } from "./page-kind";
  * function is pure and returns new objects; callers re-read storage before each write so that two tabs
  * of one site do not spend the budget twice.
  */
+/**
+ * `path`: a child path from the element with `landmarkId` (the body when null). Each step of `via`, then the final
+ * `tag`/`nth`, picks the nth direct child with that tag, so content elsewhere on the page cannot shift it.
+ */
 export type RoleLocator =
   | { kind: "id"; id: string }
-  | { kind: "path"; tag: string; landmarkId: string | null; nth: number };
+  | { kind: "path"; tag: string; landmarkId: string | null; nth: number; via?: { tag: string; nth: number }[] };
+
+export const MAX_PATH_STEPS = 12;
 
 export type FailureKind = "missing" | "ambiguous" | "changed";
 
@@ -123,16 +129,31 @@ function readTime(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
 }
 
+function readStep(value: unknown): { tag: string; nth: number } | null {
+  const item = record(value);
+  if (!item) return null;
+  const { tag, nth } = item;
+  if (typeof tag !== "string" || !TAG.test(tag) || typeof nth !== "number" || !Number.isInteger(nth) || nth < 0 ||
+      nth > MAX_RELOCATE_INDEX) return null;
+  return { tag, nth };
+}
+
 export function readRoleLocator(value: unknown): RoleLocator | null {
   const item = record(value);
   if (!item) return null;
   if (item.kind === "id") return typeof item.id === "string" && ELEMENT_ID.test(item.id) ? { kind: "id", id: item.id } : null;
   if (item.kind !== "path") return null;
-  const { tag, landmarkId, nth } = item;
-  if (typeof tag !== "string" || !TAG.test(tag) || typeof nth !== "number" || !Number.isInteger(nth) || nth < 0 ||
-      nth > MAX_RELOCATE_INDEX) return null;
+  const last = readStep(item);
+  const { landmarkId, via } = item;
+  if (!last) return null;
   if (landmarkId !== null && (typeof landmarkId !== "string" || !ELEMENT_ID.test(landmarkId))) return null;
-  return { kind: "path", tag, landmarkId, nth };
+  const locator: RoleLocator = { kind: "path", tag: last.tag, landmarkId, nth: last.nth };
+  if (via === undefined) return locator;
+  if (!Array.isArray(via) || via.length > MAX_PATH_STEPS) return null;
+  const steps = via.map(readStep);
+  if (steps.some((step) => step === null)) return null;
+  if (steps.length) locator.via = steps as { tag: string; nth: number }[];
+  return locator;
 }
 
 function readRebind(value: unknown): Rebind | null {

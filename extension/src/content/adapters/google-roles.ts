@@ -1,5 +1,5 @@
 import type { ElementFingerprint } from "../../shared/fingerprint";
-import type { FailureKind, RoleLocator } from "../../shared/heal-store";
+import { MAX_PATH_STEPS, type FailureKind, type RoleLocator } from "../../shared/heal-store";
 import { MAX_RELOCATE_INDEX } from "../../shared/layout-authoring";
 import { stableId } from "../layout-dom";
 
@@ -41,7 +41,7 @@ const PRIMARY_SELECTORS: Record<Exclude<GoogleRole, "resultItem">, string> = {
 };
 
 const ELEMENT_ID = /^[A-Za-z][\w-]{0,63}$/;
-// Elements visited when walking a path locator: keeps a corrupt or adversarial page cheap.
+// Elements visited when gathering a learned result's fellows: keeps a corrupt or adversarial page cheap.
 const MAX_WALK = 5_000;
 
 const MAIN = { tag: "div", role: "main", id: null };
@@ -80,25 +80,31 @@ export const GOOGLE_ROLE_FINGERPRINTS: Record<GoogleRole, ElementFingerprint> = 
   },
 };
 
-/** The landmark a path locator counts under: the element with that id, or the body when it has none. */
+/** The landmark a path locator starts from: the element with that id, or the body when it has none. */
 function pathRoot(doc: Document, landmarkId: string | null): Element | null {
   if (landmarkId === null) return doc.body;
   return ELEMENT_ID.test(landmarkId) ? doc.getElementById(landmarkId) : null;
 }
 
-/** The `nth` element named `tag` under the root, in document order. It compares names; no stored text reaches a selector. */
-function walkPath(doc: Document, locator: Extract<RoleLocator, { kind: "path" }>): HTMLElement | null {
-  const root = pathRoot(doc, locator.landmarkId);
-  if (!root) return null;
-  const walker = doc.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
+/** The nth direct child of `parent` named `tag`. It compares names; no stored text reaches a selector. */
+function childByTag(parent: Element, tag: string, nth: number): Element | null {
   let seen = 0;
-  let visited = 0;
-  for (let node = walker.nextNode(); node && visited < MAX_WALK; node = walker.nextNode(), visited++) {
-    if ((node as Element).localName !== locator.tag) continue;
-    if (seen === locator.nth) return node instanceof HTMLElement ? node : null;
+  for (const child of Array.from(parent.children)) {
+    if (child.localName !== tag) continue;
+    if (seen === nth) return child;
     seen++;
   }
   return null;
+}
+
+/** Follows the child path from the landmark: each step picks the nth direct child with that tag. */
+function walkPath(doc: Document, locator: Extract<RoleLocator, { kind: "path" }>): HTMLElement | null {
+  let node = pathRoot(doc, locator.landmarkId);
+  for (const step of [...(locator.via ?? []), { tag: locator.tag, nth: locator.nth }]) {
+    if (!node) return null;
+    node = childByTag(node, step.tag, step.nth);
+  }
+  return node instanceof HTMLElement ? node : null;
 }
 
 function locate(doc: Document, locator: RoleLocator): HTMLElement | null {
@@ -123,21 +129,29 @@ function fellowItems(item: HTMLElement): HTMLElement[] {
   return out.includes(item) ? out : [item, ...out];
 }
 
-/**
- * The elements a role resolves to now. A learned locator, when given, replaces the primary selector. Every role
- * resolves to at most one element except `resultItem`, which resolves to all results. Stored values are only
- * ever compared with ids and tag names; they never reach `querySelector`.
- */
-export function resolveRole(doc: Document, role: GoogleRole, learned?: RoleLocator): HTMLElement[] {
-  if (learned) {
-    const element = locate(doc, learned);
-    if (!element) return [];
-    return role === "resultItem" ? fellowItems(element) : [element];
-  }
+/** The elements the primary selector finds: today's selector, or for #ids every element carrying that id. */
+function primaryElements(doc: Document, role: GoogleRole): HTMLElement[] {
   if (role === "resultItem") return Array.from(doc.querySelectorAll<HTMLElement>(RESULT_ITEM_SELECTOR));
   // getElementById finds the first of duplicates; querySelectorAll counts them, so a duplicated id reads as ambiguous.
   if (!doc.getElementById(PRIMARY_IDS[role])) return [];
   return Array.from(doc.querySelectorAll<HTMLElement>(PRIMARY_SELECTORS[role]));
+}
+
+function learnedElements(doc: Document, role: GoogleRole, learned: RoleLocator): HTMLElement[] {
+  const element = locate(doc, learned);
+  if (!element) return [];
+  return role === "resultItem" ? fellowItems(element) : [element];
+}
+
+/**
+ * The elements a role resolves to now: the primary selector while it finds anything, else the learned locator.
+ * (`checkBaseline` goes further: it falls back to the learned locator whenever the primary does not hold.) Every
+ * role resolves to at most one element except `resultItem`, which resolves to all results. Stored values are
+ * only ever compared with ids and tag names; they never reach `querySelector`.
+ */
+export function resolveRole(doc: Document, role: GoogleRole, learned?: RoleLocator): HTMLElement[] {
+  const primary = primaryElements(doc, role);
+  return primary.length || !learned ? primary : learnedElements(doc, role, learned);
 }
 
 /** The first element of a role, read the cheap way when there is no learned locator. */
@@ -179,47 +193,99 @@ function unmatchedBlocks(list: Element, items: HTMLElement[]): number {
 export interface BaselineAssessment {
   failures: RoleFailure[];
   elements: Partial<Record<GoogleRole, HTMLElement>>;
+  /** Roles whose element came from a learned locator because the primary selector did not hold. */
+  learnedRoles: GoogleRole[];
+}
+
+function inside(outer: Element | undefined, inner: Element | undefined): boolean {
+  return Boolean(outer && inner && outer !== inner && outer.contains(inner));
 }
 
 /**
- * Judges every role. A role that does not resolve is drift only when the page shows the content it should hold:
- * a page without #rso and without result titles is a page with no results, not a renamed list, and is left alone.
+ * Judges every role, each against the role that holds it. The primary selector is tried first; a learned
+ * locator is used only when the primary does not hold, and only if it holds itself. A role that does not resolve
+ * is drift only when the page shows what it should hold: a page without #rso and without result titles is a
+ * page with no results, not a renamed list, and is left alone.
  */
 function judgeAll(doc: Document, learned: Partial<Record<GoogleRole, RoleLocator>>, stopAtFirst: boolean): BaselineAssessment {
   const failures: RoleFailure[] = [];
   const elements: Partial<Record<GoogleRole, HTMLElement>> = {};
-  const fail = (role: GoogleRole, failure: FailureKind) => { failures.push({ role, failure }); return stopAtFirst; };
+  const learnedRoles: GoogleRole[] = [];
+  const done = () => ({ failures, elements, learnedRoles });
 
-  const grid = resolveRole(doc, "resultsGrid", learned.resultsGrid);
-  if (grid.length !== 1) { if (fail("resultsGrid", grid.length ? "ambiguous" : "missing")) return { failures, elements }; }
-  else {
+  /** Primary first; then the learned locator; the primary's failure is reported when neither holds. */
+  const pick = (role: GoogleRole, judge: (found: HTMLElement[]) => FailureKind | null): HTMLElement[] | FailureKind => {
+    const primary = primaryElements(doc, role);
+    const failure = judge(primary);
+    if (!failure) return primary;
+    const locator = learned[role];
+    if (locator) {
+      const found = learnedElements(doc, role, locator);
+      if (found.length && !judge(found)) {
+        learnedRoles.push(role);
+        return found;
+      }
+    }
+    return failure;
+  };
+  const one = (found: HTMLElement[]): FailureKind | null => found.length === 0 ? "missing" : found.length > 1 ? "ambiguous" : null;
+
+  const center = pick("centerColumn", one);
+  const grid = pick("resultsGrid", (found) => {
+    const failure = one(found);
+    if (failure) return failure;
     const view = doc.defaultView;
-    const display = view && typeof view.getComputedStyle === "function" ? view.getComputedStyle(grid[0]!).display : "block";
-    if (!LAYOUT_DISPLAYS.includes(display)) { if (fail("resultsGrid", "changed")) return { failures, elements }; }
-    else elements.resultsGrid = grid[0];
-  }
-
-  const center = resolveRole(doc, "centerColumn", learned.centerColumn);
-  if (center.length !== 1) { if (fail("centerColumn", center.length ? "ambiguous" : "missing")) return { failures, elements }; }
+    const display = view && typeof view.getComputedStyle === "function" ? view.getComputedStyle(found[0]!).display : "block";
+    if (!LAYOUT_DISPLAYS.includes(display)) return "changed";
+    // The grid must hold the results column.
+    return typeof center === "string" || inside(found[0], center[0]) ? null : "changed";
+  });
+  if (typeof grid === "string") { failures.push({ role: "resultsGrid", failure: grid }); if (stopAtFirst) return done(); }
+  else elements.resultsGrid = grid[0];
+  if (typeof center === "string") { failures.push({ role: "centerColumn", failure: center }); if (stopAtFirst) return done(); }
   else elements.centerColumn = center[0];
 
-  const list = resolveRole(doc, "resultsList", learned.resultsList);
-  if (list.length > 1) { if (fail("resultsList", "ambiguous")) return { failures, elements }; }
-  else if (list.length === 0) {
-    const scope = elements.centerColumn ?? elements.resultsGrid;
-    if (scope && hasTitles(scope) && fail("resultsList", "missing")) return { failures, elements };
+  const column = elements.centerColumn;
+  const columnHasTitles = (column ?? elements.resultsGrid) ? hasTitles((column ?? elements.resultsGrid)!) : false;
+  const columnItems = column ? Array.from(column.querySelectorAll<HTMLElement>(RESULT_ITEM_SELECTOR)) : [];
+  const list = pick("resultsList", (found) => {
+    const failure = one(found);
+    if (failure) return failure;
+    const candidate = found[0]!;
+    if (column && !inside(column, candidate)) return "changed";
+    // A list that lost the results the column still shows is no longer the list.
+    if (columnHasTitles && !hasTitles(candidate)) return "changed";
+    if (columnItems.some((item) => !inside(candidate, item) && !item.contains(candidate) && candidate !== item)) return "changed";
+    return null;
+  });
+  if (typeof list === "string") {
+    // No list and nothing a list would hold: a page without results.
+    const noResults = list === "missing" && !columnHasTitles;
+    if (!noResults) { failures.push({ role: "resultsList", failure: list }); if (stopAtFirst) return done(); }
   } else {
-    elements.resultsList = list[0];
-    const items = resolveRole(doc, "resultItem", learned.resultItem).filter((item) => list[0]!.contains(item));
-    const unmatched = unmatchedBlocks(list[0]!, items);
-    if ((items.length === 0 && unmatched > 0) || (items.length < MIN_RESULT_ITEMS && unmatched >= MIN_RESULT_ITEMS)) {
-      if (fail("resultItem", "missing")) return { failures, elements };
-    } else if (items.length) elements.resultItem = items[0];
+    const listElement = list[0]!;
+    elements.resultsList = listElement;
+    const items = pick("resultItem", (found) => {
+      const held = found.filter((item) => inside(listElement, item));
+      const unmatched = unmatchedBlocks(listElement, held);
+      return (held.length === 0 && unmatched > 0) || (held.length < MIN_RESULT_ITEMS && unmatched >= MIN_RESULT_ITEMS) ? "missing" : null;
+    });
+    if (typeof items === "string") { failures.push({ role: "resultItem", failure: items }); if (stopAtFirst) return done(); }
+    else {
+      const held = items.filter((item) => inside(listElement, item));
+      if (held.length) elements.resultItem = held[0];
+    }
   }
 
-  const rail = resolveRole(doc, "rightRail", learned.rightRail);
-  if (rail.length === 1) elements.rightRail = rail[0];
-  return { failures, elements };
+  // Optional: a right rail is used only inside the grid.
+  const rail = primaryElements(doc, "rightRail");
+  const railLearned = learned.rightRail ? learnedElements(doc, "rightRail", learned.rightRail) : [];
+  const railFound = rail.length ? rail : railLearned;
+  if (railFound.length === 1 && (!elements.resultsGrid || inside(elements.resultsGrid, railFound[0]))) {
+    elements.rightRail = railFound[0];
+    if (!rail.length) learnedRoles.push("rightRail");
+  }
+  return done();
 }
 
 /** Every required role that does not resolve as the adapter needs it (in REQUIRED_ROLES order), and the elements of those that do. */
@@ -233,6 +299,7 @@ export function assessBaseline(doc: Document, learned: Partial<Record<GoogleRole
  */
 export function checkBaseline(doc: Document, learned: Partial<Record<GoogleRole, RoleLocator>>): BaselineResult {
   const { failures, elements } = judgeAll(doc, learned, true);
+  // Failures are reported in REQUIRED_ROLES order whatever order they were judged in.
   return failures.length ? { ok: false, ...failures[0]! } : { ok: true, elements };
 }
 
@@ -245,9 +312,9 @@ function closestWithId(element: Element): Element | null {
 }
 
 /**
- * A locator for an element chosen by repair: its id when that is stable, else its tag and position among
- * same-tag elements under the nearest ancestor with a stable id. Null when the result would not point back
- * at exactly this element.
+ * A locator for an element chosen by repair: its id when that is stable and unique, else its child path from the
+ * nearest ancestor with a stable id (at each step, the tag and position among same-tag direct children), which
+ * content elsewhere on the page cannot shift. Null when the result would not point back at exactly this element.
  */
 export function roleLocatorFor(element: HTMLElement): RoleLocator | null {
   const doc = element.ownerDocument;
@@ -261,16 +328,19 @@ export function roleLocatorFor(element: HTMLElement): RoleLocator | null {
   const landmarkId = landmark ? landmark.id : null;
   const root = pathRoot(doc, landmarkId);
   if (!root || !root.contains(element) || root === element) return null;
-  const tag = element.localName;
-  if (!/^[a-z][a-z0-9-]{0,39}$/.test(tag)) return null;
-  const walker = doc.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
-  let nth = 0;
-  let visited = 0;
-  for (let node = walker.nextNode(); node && visited < MAX_WALK; node = walker.nextNode(), visited++) {
-    if (node === element) break;
-    if ((node as Element).localName === tag) nth++;
+  const steps: { tag: string; nth: number }[] = [];
+  for (let node: Element = element; node !== root; node = node.parentElement!) {
+    const parent = node.parentElement;
+    if (!parent) return null;
+    const tag = node.localName;
+    if (!/^[a-z][a-z0-9-]{0,39}$/.test(tag)) return null;
+    const nth = Array.from(parent.children).filter((child) => child.localName === tag).indexOf(node);
+    if (nth < 0 || nth > MAX_RELOCATE_INDEX) return null;
+    steps.unshift({ tag, nth });
   }
-  if (nth > MAX_RELOCATE_INDEX) return null;
-  const path: RoleLocator = { kind: "path", tag, landmarkId, nth };
+  if (!steps.length || steps.length > MAX_PATH_STEPS + 1) return null;
+  const last = steps.pop()!;
+  const path: RoleLocator = { kind: "path", tag: last.tag, landmarkId, nth: last.nth };
+  if (steps.length) path.via = steps;
   return walkPath(doc, path) === element ? path : null;
 }

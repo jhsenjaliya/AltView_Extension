@@ -37,6 +37,12 @@ export const REPAIR_LEAD = 0.15;
 export const REPAIR_CLEAR = 0.6;
 export const REPAIR_CLEAR_LEAD = 0.3;
 export const REPAIR_CLEAR_LABEL = 0.5;
+/**
+ * Without a saved label (Google's roles carry none: their text changes with every query), the clear path asks for
+ * the classes to match instead: their Jaccard index at least REPAIR_CLEAR_CLASSES, never when the saved element had
+ * no classes. A look-alike of other classes still goes to the model.
+ */
+export const REPAIR_CLEAR_CLASSES = 0.5;
 
 export const MAX_FINGERPRINT_LABEL = 80;
 export const MAX_FINGERPRINT_CLASSES = 5;
@@ -200,6 +206,12 @@ export function labelScore(a: string, b: string): number {
   // Nothing but symbols or emoji on either side: only an exact match counts.
   if (wordsX.size === 0 || wordsY.size === 0) return 0;
   return needsBigrams(wordsX) || needsBigrams(wordsY) ? dice(bigrams(wordsX), bigrams(wordsY)) : jaccard(wordsX, wordsY);
+}
+
+/** Jaccard index of two class lists: 0 when either is empty. */
+export function classScore(a: readonly string[], b: readonly string[]): number {
+  if (!a.length || !b.length) return 0;
+  return jaccard(new Set(a), new Set(b));
 }
 
 /** Closeness of two counts; inputs are clamped because the current side is not validated. */

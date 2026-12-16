@@ -229,6 +229,10 @@ export class GoogleSearchAdapter implements SiteAdapter {
   private heal: GoogleHeal | null = null;
   /** The role elements the last probe found on Google's own layout, used while the layout is applied. */
   private roleElements: Partial<Record<GoogleRole, HTMLElement>> = {};
+  /** The page those elements were found on: a same-document navigation makes them stale. */
+  private roleElementsHref = "";
+  /** Whether the probe that found them ran with the learned locators already read. */
+  private roleElementsLearned = false;
 
   constructor(private aiOverviewSide: "left" | "right" = "right") {}
 
@@ -244,7 +248,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
    */
   private roleElement(doc: Document, role: GoogleRole): HTMLElement | null {
     const found = this.roleElements[role];
-    if (found?.isConnected && found.ownerDocument === doc) return found;
+    if (found?.isConnected && found.ownerDocument === doc && this.roleElementsHref === (doc.location?.href ?? "")) return found;
     return roleElement(doc, role, this.heal?.learned()[role]);
   }
 
@@ -257,6 +261,9 @@ export class GoogleSearchAdapter implements SiteAdapter {
       clean: () => !this.transformed && !this.ledger.isActive() && this.lifecycle.state !== "applying",
       failed: () => this.lifecycle.terminal,
       invalidate: () => this.invalidate?.(),
+      element: (role) => this.roleElements[role] ?? null,
+      appliedWithLearned: () => this.roleElementsLearned,
+      waitRemaining: () => this.lifecycle.waitRemaining,
     };
   }
 
@@ -363,6 +370,8 @@ export class GoogleSearchAdapter implements SiteAdapter {
       return { status: "ineligible", reason: "target-missing" };
     }
     this.roleElements = baseline.elements;
+    this.roleElementsHref = doc.location?.href ?? "";
+    this.roleElementsLearned = this.heal?.loaded ?? false;
 
     const candidates = this.findAiOverviewContainers(doc);
     if (candidates.length && !this.hasAiTwoColumnSpace(doc)) {

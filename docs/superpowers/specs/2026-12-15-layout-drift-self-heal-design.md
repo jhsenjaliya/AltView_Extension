@@ -157,13 +157,38 @@ value and never containing free text that is passed to `querySelector`:
 ```
 type RoleLocator =
   | { kind: "id"; id: string }                       // id matches /^[A-Za-z][\w-]{0,63}$/
-  | { kind: "path"; tag: string; landmarkId: string | null; nth: number }
+  | { kind: "path"; tag: string; landmarkId: string | null; nth: number;
+      via?: { tag: string; nth: number }[] }        // child path, at most 12 steps before the last
 ```
 
-The extension builds it from the chosen element; it is resolved with `getElementById` or by walking
-`tag` children under the landmark, not with a selector string.
+The extension builds it from the chosen element; it is resolved with `getElementById` or by following
+direct children (at each step the nth child with that tag) from the landmark, not with a selector
+string. A child path cannot be shifted by query-dependent content elsewhere on the page.
 
-`.g`-based fallbacks are removed in favour of `resultItem`.
+**As built (Task 8 and its review), differences from the above:**
+
+- *Primary first.* A role is resolved by its primary selector; a learned locator is used only when the
+  primary does not hold, and only if the learned element passes the same checks. So a confirmed repair
+  never overrides Google's own markup if Google goes back to it.
+- *Nesting.* `#rcnt` must contain the center column, the center column must contain the results list,
+  and a right rail is used only inside the grid. A list that holds no result titles while the column
+  shows them, or that leaves result items outside it, is `changed`.
+- *`#rcnt` display.* `grid`, `flex` or `block` all hold: older pages the adapter still supports (and its
+  fixtures) lay `#rcnt` out as flex or block. Anything else (`contents`, `none`, inline) is `changed`.
+- *`resultItem`* is `.tF2Cxc, [data-snc], .g` and is judged against the list's blocks (its children)
+  that show a linked h3 title: drift when no item is found but such a block exists, or when fewer than
+  3 items are found while 3 or more such blocks hold none. A fixed "≥ 3 items" would reject supported
+  pages with one or two results and pages with no organic results at all. A page with neither `#rso`
+  nor result titles is a page without results, not drift.
+- *`.g` is kept,* in `resultItem` and in the adapter's existing fallbacks: seven of the ten Google
+  fixtures mark results only with `.g`, and the baseline would reject them without it.
+- *Empty labels.* The shipped role fingerprints have empty labels: on these containers the label is the
+  first result's title, which changes with every query. Detection does not compare Google fingerprints
+  (only resolution, ambiguity, nesting and display); they are used for repair.
+- *Settling.* Drift is recorded only at an idle check after the adapter's readiness wait (20 s) is over;
+  until then a failing baseline only waits, untouched. A pending locator is confirmed only when the layout
+  applied with the learned locators read and the role resolved through that locator to the element the
+  adapter used; otherwise it is dropped as a failed attempt.
 
 ### 3. Detection
 
@@ -208,7 +233,10 @@ Runs only after hard drift, in the background, on the drifted page itself, after
 2. **Rule score.** Similarity to the saved fingerprint. Choose the best when it is ≥ 0.75 and leads the
    second by ≥ 0.15, or when it is ≥ 0.6, leads the second by ≥ 0.3 (a lone candidate leads by its
    whole score) and its label matches the saved, non-empty label by ≥ 0.5 (so a lone look-alike left
-   behind after the real element was removed is not taken for it). The second rule exists because the commonest drift, a block that loses its id and
+   behind after the real element was removed is not taken for it); when the saved label is empty (Google's
+   roles, whose text changes with every query, and elements without text) its classes must match the saved,
+   non-empty ones instead, with a Jaccard index ≥ 0.5 (`REPAIR_CLEAR_CLASSES`), so a look-alike of other
+   classes still goes to the model. The second rule exists because the commonest drift, a block that loses its id and
    gains one wrapper, scores only about 0.65–0.75 (its parent and sibling count change), so under the
    first rule alone it was never repaired even when nothing else came close. When look-alike siblings
    stay behind (same tag, classes and old parent) they score close to it, and the model judges.

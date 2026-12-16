@@ -91,7 +91,8 @@ describe("Google roles and the baseline check", () => {
     const list = document.querySelector<HTMLElement>(".dURPMd")!;
     list.removeAttribute("id");
     const locator = roleLocatorFor(list)!;
-    expect(locator).toEqual({ kind: "path", tag: "div", landmarkId: "search", nth: 1 });
+    // A child path from #search: its first div child, then that div's first div child.
+    expect(locator).toEqual({ kind: "path", tag: "div", landmarkId: "search", nth: 0, via: [{ tag: "div", nth: 0 }] });
     const spies = [
       vi.spyOn(Document.prototype, "querySelector"), vi.spyOn(Document.prototype, "querySelectorAll"),
       vi.spyOn(Element.prototype, "querySelector"), vi.spyOn(Element.prototype, "querySelectorAll"),
@@ -99,6 +100,79 @@ describe("Google roles and the baseline check", () => {
     expect(resolveRole(document, "resultsList", locator)).toEqual([list]);
     for (const spy of spies) expect(spy).not.toHaveBeenCalled();
   });
+
+  it("requires each role inside the one that holds it", () => {
+    // #center_col outside #rcnt: the grid no longer holds the results.
+    document.body.append($("#center_col"));
+    expect(checkBaseline(document, {})).toEqual({ ok: false, role: "resultsGrid", failure: "changed" });
+    load(FIXTURE);
+    // #rso outside #center_col.
+    document.body.append($("#rso"));
+    expect(checkBaseline(document, {})).toEqual({ ok: false, role: "resultsList", failure: "changed" });
+    load(FIXTURE);
+    // A right rail outside the grid is not taken for the grid's rail.
+    const rail = document.createElement("div");
+    rail.id = "rhs";
+    document.body.append(rail);
+    const outside = checkBaseline(document, {});
+    expect(outside.ok && outside.elements.rightRail).toBeUndefined();
+    $("#rcnt").append(rail);
+    expect(checkBaseline(document, {})).toMatchObject({ ok: true, elements: { rightRail: rail } });
+  });
+
+  it("reports a list that lost its results while the column still shows them as changed", () => {
+    const list = $("#rso");
+    const moved = document.createElement("div");
+    moved.append(...Array.from(list.children));
+    list.after(moved);
+    expect(checkBaseline(document, {})).toEqual({ ok: false, role: "resultsList", failure: "changed" });
+  });
+
+  it("prefers the primary selector over a learned locator while the primary holds", () => {
+    const decoy = document.createElement("div");
+    decoy.id = "results-2";
+    $("#center_col").append(decoy);
+    expect(checkBaseline(document, { resultsList: { kind: "id", id: "results-2" } })).toMatchObject({
+      ok: true, elements: { resultsList: $("#rso") },
+    });
+    expect(resolveRole(document, "resultsList", { kind: "id", id: "results-2" })).toEqual([$("#rso")]);
+  });
+
+  it("keeps a child path independent of what the page shows before it", () => {
+    $("#rso").removeAttribute("id");
+    $("#search").removeAttribute("id");
+    const list = $(".dURPMd");
+    const locator = roleLocatorFor(list)!;
+    expect(locator).toMatchObject({ kind: "path", landmarkId: "gevUs" });
+    // Query-dependent content before the list (a "did you mean" block) does not move the path.
+    const notice = document.createElement("div");
+    notice.innerHTML = "<div><div>Showing results for solar panels</div></div>";
+    $("#topstuff").append(notice);
+    expect(resolveRole(document, "resultsList", locator)).toEqual([list]);
+  });
+
+  it("rejects a learned path that now lands on a title-less block", () => {
+    $("#rso").removeAttribute("id");
+    const list = $(".dURPMd");
+    const locator = roleLocatorFor(list)!;
+    const empty = document.createElement("div");
+    list.before(empty);
+    expect(resolveRole(document, "resultsList", locator)).toEqual([empty]);
+    expect(checkBaseline(document, { resultsList: locator })).toEqual({ ok: false, role: "resultsList", failure: "missing" });
+  });
+
+  it.each(["google-search-solar-panels.html", "google-search-standard-no-ai.html", "google-search-with-ai-overview.html"])(
+    "never resolves a path learned on the 2026-12-15 page to a wrong element on %s", (name) => {
+      $("#rso").removeAttribute("id");
+      const locator = roleLocatorFor($(".dURPMd"))!;
+      load(readFileSync(`tests/fixtures/${name}`, "utf8"));
+      const list = $("#rso");
+      list.removeAttribute("id");
+      const result = checkBaseline(document, { resultsList: locator });
+      // Found correctly, rejected, or (titles without links read as a page without results) not used at all.
+      if (result.ok) expect([list, undefined]).toContain(result.elements.resultsList);
+      else expect(result.role).toBe("resultsList");
+    });
 
   it("builds an id locator for a stable id and none for an id the page uses twice", () => {
     const list = $("#rso");
@@ -127,7 +201,7 @@ describe("Google self-healing", () => {
   let store: Record<string, unknown>;
   let clock: number;
   let storage: chrome.storage.LocalStorageArea;
-  let state: { active: boolean; clean: boolean; failed: boolean };
+  let state: { active: boolean; clean: boolean; failed: boolean; learnedLoaded: boolean; wait: number };
   const invalidate = vi.fn();
 
   function fakeStorage() {
@@ -144,11 +218,20 @@ describe("Google self-healing", () => {
   async function newLoad(choose: Chooser = pickFirst): Promise<GoogleHeal> {
     const heal = new GoogleHeal(new HealRuntime(storage, () => clock, VERSION, vi.fn(async () => undefined)), DOMAIN, choose);
     await heal.load();
+    probedWith = heal;
     return heal;
   }
 
+  // What the adapter's last probe found: the baseline as the adapter judged it, with the learned locators of `heal`.
+  let probedWith: GoogleHeal | null = null;
   const host = (): GoogleHealHost => ({
     doc: document, current: () => true, active: () => state.active, clean: () => state.clean, failed: () => state.failed, invalidate,
+    element: (role) => {
+      const result = checkBaseline(document, probedWith?.learned() ?? {});
+      return result.ok ? result.elements[role] ?? null : null;
+    },
+    appliedWithLearned: () => state.learnedLoaded,
+    waitRemaining: () => state.wait,
   });
 
   const shape = (): ShapeState => readHealState(store[healKey(DOMAIN)]).shapes[KEY] ?? emptyShape();
@@ -159,7 +242,8 @@ describe("Google self-healing", () => {
     store = {};
     clock = 1_000_000;
     storage = fakeStorage();
-    state = { active: false, clean: true, failed: false };
+    state = { active: false, clean: true, failed: false, learnedLoaded: true, wait: 0 };
+    probedWith = null;
     invalidate.mockClear();
   });
 
@@ -185,7 +269,7 @@ describe("Google self-healing", () => {
     const next = await newLoad();
     expect(next.learned()).toEqual({ resultsList: { kind: "id", id: "results-2" } });
     expect(checkBaseline(document, next.learned()).ok).toBe(true);
-    state = { active: true, clean: false, failed: false };
+    state = { ...state, active: true, clean: false };
     expect(await next.idle(host())).toBe("verified");
     expect(shape().rebinds.resultsList.state).toBe("confirmed");
     expect(shape().attempts).toBe(0);
@@ -222,7 +306,7 @@ describe("Google self-healing", () => {
     $("#rso").id = "results-2";
     await (await newLoad()).idle(host());
     clock += 120_000;
-    state = { active: false, clean: true, failed: true };
+    state = { ...state, failed: true };
     expect(await (await newLoad()).idle(host())).toBe("dropped");
     expect(shape().rebinds.resultsList).toBeUndefined();
   });
@@ -242,8 +326,82 @@ describe("Google self-healing", () => {
 
   it("does not repair while the page is not Google's own layout", async () => {
     $("#rso").id = "results-2";
-    state = { active: false, clean: false, failed: false };
+    state = { ...state, clean: false };
     expect(await (await newLoad()).idle(host())).toBe("aborted");
     expect(storage.set).not.toHaveBeenCalled();
+  });
+
+  function seedPending(locator: { kind: "id"; id: string }): void {
+    store[healKey(DOMAIN)] = { version: 1, shapes: { [KEY]: {
+      ...emptyShape(), attempts: 1, lastAttempt: clock - 120_000, open: true,
+      rebinds: { resultsList: { target: locator, fingerprint: GOOGLE_ROLE_FINGERPRINTS.resultsList, state: "pending" } },
+    } } };
+  }
+
+  it("drops a pending locator when Google went back to its old markup, instead of confirming it", async () => {
+    // A/B revert: the repair pointed at #rso2, the page is back to #rso and the layout applied through #rso.
+    seedPending({ kind: "id", id: "rso2" });
+    const heal = await newLoad();
+    state = { ...state, active: true, clean: false };
+    expect(await heal.idle(host())).toBe("dropped");
+    expect(shape().rebinds.resultsList).toBeUndefined();
+    expect(shape().failedAttempts).toBe(1);
+  });
+
+  it("does not judge a pending locator by a layout applied before the learned locators were read", async () => {
+    $("#rso").id = "rso2";
+    seedPending({ kind: "id", id: "rso2" });
+    const heal = await newLoad();
+    state = { ...state, active: true, clean: false, learnedLoaded: false };
+    expect(await heal.idle(host())).toBe("ok");
+    expect(shape().rebinds.resultsList.state).toBe("pending");
+  });
+
+  it("does not record drift while the adapter still waits for the page to be ready", async () => {
+    $("#rso").id = "results-2";
+    state = { ...state, wait: 12_000 };
+    const heal = await newLoad();
+    expect(await heal.idle(host())).toBe("waiting");
+    expect(storage.set).not.toHaveBeenCalled();
+    expect(heal.drifted).toBeNull();
+  });
+});
+
+describe("serialised heal writes", () => {
+  it("loses no write when two runtimes of one site write at once", async () => {
+    const store: Record<string, unknown> = {};
+    const tick = () => new Promise((resolve) => setTimeout(resolve, 1));
+    const storage = {
+      get: vi.fn(async (keys: string | string[]) => {
+        const out = Object.fromEntries([keys].flat().filter((key) => key in store).map((key) => [key, structuredClone(store[key])]));
+        await tick();
+        return out;
+      }),
+      set: vi.fn(async (values: Record<string, unknown>) => { await tick(); Object.assign(store, structuredClone(values)); }),
+    } as unknown as chrome.storage.LocalStorageArea;
+    // The Web Locks API, as one origin's scripts share it.
+    const queues = new Map<string, Promise<unknown>>();
+    vi.stubGlobal("navigator", Object.assign(Object.create(navigator), {
+      locks: {
+        request: (name: string, run: () => Promise<unknown>) => {
+          const next = (queues.get(name) ?? Promise.resolve()).then(run, run);
+          queues.set(name, next.catch(() => undefined));
+          return next;
+        },
+      },
+    }));
+    try {
+      const a = new HealRuntime(storage, () => 1_000_000, VERSION, vi.fn(async () => undefined));
+      const b = new HealRuntime(storage, () => 1_000_000, VERSION, vi.fn(async () => undefined));
+      await Promise.all([a.load(DOMAIN), b.load(DOMAIN)]);
+      const keyA = KEY;
+      const keyB = KEY.replace("google", "other-view");
+      await Promise.all([a.recordFailure(keyA, "missing"), b.recordFailure(keyB, "changed")]);
+      const shapes = readHealState(store[healKey(DOMAIN)]).shapes;
+      expect(shapes[keyA]?.lastFailure?.kind).toBe("missing");
+      expect(shapes[keyB]?.lastFailure?.kind).toBe("changed");
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

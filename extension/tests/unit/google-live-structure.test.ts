@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GoogleHeal, googleShapeKey } from "../../src/content/adapters/google-heal";
 import { GoogleSearchAdapter } from "../../src/content/adapters/google-search-adapter";
+import { LIFECYCLE_LIMITS } from "../../src/content/adapters/google-search-safety";
 import { HealRuntime, IDLE_MIN_DELAY_MS } from "../../src/content/heal-runtime";
 import { healKey, readHealState } from "../../src/shared/heal-store";
 import { DEFAULT_PREFERENCES } from "../../src/shared/constants";
@@ -417,12 +418,16 @@ describe("Google's baseline on the live structure", () => {
         Object.fromEntries([keys].flat().filter((key) => key in store).map((key) => [key, structuredClone(store[key])]))),
       set: vi.fn(async (values: Record<string, unknown>) => { Object.assign(store, structuredClone(values)); }),
     } as unknown as chrome.storage.LocalStorageArea;
+    await attach();
+  });
+
+  async function attach(): Promise<void> {
     const heal = new GoogleHeal(new HealRuntime(storage, () => clock, "1.2.3", vi.fn(async () => undefined)), DOMAIN, async () => "unavailable");
     await heal.load();
     adapter = new GoogleSearchAdapter();
     adapter.configure({ ...EDGE_PREFERENCES, googleSearchAiOverviewSide: "left" });
     adapter.useHeal(heal);
-  });
+  }
 
   afterEach(() => {
     adapter.restore();
@@ -430,9 +435,14 @@ describe("Google's baseline on the live structure", () => {
     document.head.innerHTML = head;
   });
 
+  async function advance(ms: number): Promise<void> {
+    clock += ms;
+    await vi.advanceTimersByTimeAsync(ms);
+  }
+
+  /** Past the adapter's readiness wait, then every idle check that is due. */
   async function settle(): Promise<void> {
-    clock += IDLE_MIN_DELAY_MS;
-    await vi.advanceTimersByTimeAsync(IDLE_MIN_DELAY_MS);
+    await advance(LIFECYCLE_LIMITS.waitMs + IDLE_MIN_DELAY_MS);
     await vi.runAllTimersAsync();
   }
 
@@ -468,5 +478,46 @@ describe("Google's baseline on the live structure", () => {
     expect(failure()).toBeUndefined();
     expect(storage.set).not.toHaveBeenCalled();
     expect(adapter.probe(document).status).toBe("eligible");
+  });
+
+  it("records nothing for a list that arrives eight seconds after load, inside the readiness wait", async () => {
+    const list = document.getElementById("rso")!;
+    list.removeAttribute("id");
+    expect(adapter.probe(document)).toEqual({ status: "ineligible", reason: "target-missing" });
+    await advance(8_000);
+    expect(failure()).toBeUndefined();
+    list.id = "rso";
+    await settle();
+    expect(failure()).toBeUndefined();
+    expect(storage.set).not.toHaveBeenCalled();
+    expect(adapter.probe(document).status).toBe("eligible");
+  });
+
+  it("applies through the primary selector while it holds, whatever locator was learned", async () => {
+    store[healKey(DOMAIN)] = { version: 1, shapes: { [googleShapeKey(DOMAIN)]: {
+      rebinds: { resultsList: {
+        target: { kind: "id", id: "rso-old-repair" }, state: "confirmed",
+        fingerprint: { tag: "div", role: null, landmark: null, label: "", stableId: "rso-old-repair", classes: [],
+          parent: { tag: "div", id: null }, siblings: { count: 1, index: 0 } },
+      } },
+      attempts: 0, failedAttempts: 0, modelCalls: 0, lastAttempt: 0, open: false, overrides: {}, hits: {},
+    } } };
+    adapter.restore();
+    await attach();
+    expect(adapter.probe(document).status).toBe("eligible");
+    expect(adapter.safetyStatus().reason).not.toBe("BASELINE_DRIFT");
+  });
+
+  it("never reuses a role element from before a same-document navigation", () => {
+    expect(adapter.probe(document).status).toBe("eligible");
+    const before = document.getElementById("rso")!;
+    // Google's next search keeps the old list in the page but gives #rso to a new one.
+    window.history.pushState({}, "", "/search?q=solar+battery");
+    before.removeAttribute("id");
+    const next = document.createElement("div");
+    next.id = "rso";
+    before.after(next);
+    const lookup = (adapter as unknown as { roleElement(doc: Document, role: string): HTMLElement | null }).roleElement(document, "resultsList");
+    expect(lookup).toBe(next);
   });
 });

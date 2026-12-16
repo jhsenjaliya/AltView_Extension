@@ -22,7 +22,7 @@ All paths below are relative to `extension/`. Run tests from `extension/`.
 - Repairs only re-point existing edits. They never add, remove or change edits, and they never modify the saved view record's edits or as-saved fingerprints.
 - No visible page change on the load where drift is found or repaired.
 - Detection uses no layout reads. `box` and `shape` are captured at save and used only in repair.
-- Thresholds: detect match ≥ 0.8; soft drift 0.5–0.8; hard drift < 0.5. Repair accept ≥ 0.75 with a lead ≥ 0.15 over the second candidate, or ≥ 0.6 with a lead ≥ 0.3 (a lone candidate leads by its whole score) and a label matching the saved, non-empty one by ≥ 0.5, because a block that loses its id and gains one wrapper scores only about 0.65–0.75; otherwise the candidates ≥ 0.5 (at most 5) go to the model, and below 0.5 there is no repair.
+- Thresholds: detect match ≥ 0.8; soft drift 0.5–0.8; hard drift < 0.5. Repair accept ≥ 0.75 with a lead ≥ 0.15 over the second candidate, or ≥ 0.6 with a lead ≥ 0.3 (a lone candidate leads by its whole score) and a label matching the saved, non-empty one by ≥ 0.5 (when the saved label is empty: classes matching the saved, non-empty ones by Jaccard ≥ 0.5), because a block that loses its id and gains one wrapper scores only about 0.65–0.75; otherwise the candidates ≥ 0.5 (at most 5) go to the model, and below 0.5 there is no repair.
 - Budget per page shape: 3 attempts per episode, 5 model calls per attempt, 15 per episode, 10 s per attempt, attempts ≥ 60 s apart, give up after 3 failed attempts, no repair when more than 5 elements are broken. Global: 30 model calls per day.
 - Expected element: resolved on ≥ 3 of the last 5 loads of the shape. Every anchor of an `appliesTo: "page"` view is always expected.
 - Limits: label ≤ 80 chars, ≤ 5 class tokens, ≤ 50 candidates, `shape` counts capped at 50, outline ≤ 40 nodes.
@@ -484,6 +484,8 @@ git commit -m "Break repair ties with the on-device model"
   ```
   New `SafetyReason` `"BASELINE_DRIFT"` with text "Google changed this page's layout, so its own layout was kept."
   Primary locators: `resultsGrid` `#rcnt` (computed `display: grid`), `centerColumn` `#center_col`, `resultsList` `#rso`, `resultItem` `.tF2Cxc, [data-snc]` (≥ 3), `rightRail` `#rhs`.
+
+**As built:** see the spec, section 2, "As built". In short: primary selector first and learned locators only as a fallback; nesting checks; `#rcnt` may be grid, flex or block; `resultItem` is `.tF2Cxc, [data-snc], .g` judged against the list's titled blocks rather than a flat "≥ 3" (older supported fixtures carry one or two results, some pages none); `.g` stays (seven of ten fixtures use only `.g`), so the "no `.g`" assertion below was dropped; role fingerprints ship with empty labels; path locators are child paths; drift is recorded only after the adapter's 20 s readiness wait; heal writes hold a Web Lock per storage key. The repair glue lives in `src/content/adapters/google-heal.ts`.
 
 - [ ] **Step 1: Write the failing tests**
 

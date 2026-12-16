@@ -26,6 +26,12 @@ export interface GoogleHealHost {
   failed(): boolean;
   /** Asks the runtime to probe again. */
   invalidate(): void;
+  /** The element the adapter's last probe found for a role (null when it found none). */
+  element(role: GoogleRole): HTMLElement | null;
+  /** Whether the probe that applied the layout ran with the learned locators already read. */
+  appliedWithLearned(): boolean;
+  /** Milliseconds the adapter still waits for the page to be ready; 0 when it is not waiting. */
+  waitRemaining(): number;
 }
 
 function isGoogleRole(id: string): id is GoogleRole {
@@ -47,6 +53,9 @@ export class GoogleHeal {
   /** Drift judged on the settled page of this load; the adapter then declines without waiting. */
   private settledDrift: RoleFailure | null = null;
   private scheduled = false;
+  private loadedState = false;
+  /** A judgement put off until the adapter's readiness wait is over. */
+  private later: (() => void) | null = null;
 
   constructor(
     private readonly runtime: HealRuntime,
@@ -56,8 +65,14 @@ export class GoogleHeal {
     this.key = googleShapeKey(domain);
   }
 
-  load(): Promise<void> {
-    return this.runtime.load(this.domain);
+  async load(): Promise<void> {
+    await this.runtime.load(this.domain);
+    this.loadedState = true;
+  }
+
+  /** Whether the learned locators have been read; until then `learned()` is empty. */
+  get loaded(): boolean {
+    return this.loadedState;
   }
 
   get drifted(): RoleFailure | null {
@@ -93,6 +108,7 @@ export class GoogleHeal {
 
   /** A new search (same-document navigation): forget this page's judgement. */
   newPage(): void {
+    this.cancelLater();
     this.runtime.newPage();
     this.settledDrift = null;
     this.scheduled = false;
@@ -100,8 +116,29 @@ export class GoogleHeal {
 
   /** The layout was turned off, or the page changed under a repair: stop it, writing nothing. */
   abort(): void {
+    this.cancelLater();
     this.runtime.abort();
     this.scheduled = false;
+  }
+
+  private cancelLater(): void {
+    this.later?.();
+    this.later = null;
+  }
+
+  /** Runs the judgement again once the adapter's readiness wait is over, at the next idle moment. */
+  private judgeLater(host: GoogleHealHost, delay: number): void {
+    this.cancelLater();
+    let idleHandle: number | null = null;
+    const timer = setTimeout(() => {
+      const run = () => { this.later = null; void this.idle(host).catch(() => undefined); };
+      if (typeof requestIdleCallback === "function") idleHandle = requestIdleCallback(run, { timeout: 5_000 });
+      else run();
+    }, delay);
+    this.later = () => {
+      clearTimeout(timer);
+      if (idleHandle !== null) cancelIdleCallback(idleHandle);
+    };
   }
 
   private reference(shape: ShapeState, role: GoogleRole): ElementFingerprint {
@@ -110,33 +147,45 @@ export class GoogleHeal {
     return rebind && rebind.state === "confirmed" ? rebind.fingerprint : GOOGLE_ROLE_FINGERPRINTS[role];
   }
 
-  /** The idle check: verify a pending repair, or record settled drift and try to repair it. */
-  async idle(host: GoogleHealHost): Promise<RepairOutcome | "verified" | "dropped" | "ok" | "aborted"> {
+  /**
+   * The idle check. A pending locator is confirmed only when the layout applied with the learned locators read
+   * and the page resolved that role through the pending locator to the very element the adapter used; when the
+   * page resolves the role some other way (Google went back to its old markup) it is dropped as a failed attempt.
+   * Drift is recorded only once the adapter's readiness wait is over: an element still arriving is not drift.
+   */
+  async idle(host: GoogleHealHost): Promise<RepairOutcome | "verified" | "dropped" | "ok" | "waiting" | "aborted"> {
     await this.runtime.reload();
     if (!host.current()) return "aborted";
     const pending = this.pendingRoles();
+    const learned = this.learned();
+    const { failures, elements, learnedRoles } = assessBaseline(host.doc, learned);
     if (host.active()) {
-      // The layout applied with the pending locators and passed its post-apply checks.
       if (!pending.length) return "ok";
-      await this.runtime.afterApply(this.key, new Set(pending));
-      return "verified";
+      // A layout applied before the learned locators were read says nothing about them; a later load judges them.
+      if (!host.appliedWithLearned()) return "ok";
+      const held = pending.every((role) => learnedRoles.includes(role) && elements[role] !== undefined &&
+        elements[role] === host.element(role));
+      await this.runtime.afterApply(this.key, held ? new Set(pending) : new Set());
+      return held ? "verified" : "dropped";
     }
     if (!host.clean()) return "aborted";
-    const learned = this.learned();
-    const { failures, elements } = assessBaseline(host.doc, learned);
     if (!failures.length) {
-      // The page holds; the layout is off for another reason. A safety failure drops a pending repair.
-      if (pending.length && host.failed()) {
+      // The page holds; the layout is off for another reason. A safety failure, or a pending locator the page no
+      // longer needs (the primary holds again), drops the pending repair.
+      if (pending.length && (host.failed() || pending.some((role) => !learnedRoles.includes(role)))) {
         await this.runtime.afterApply(this.key, new Set());
         return "dropped";
       }
       host.invalidate();
       return "ok";
     }
-    // A pending locator that does not hold on the settled page fails its attempt.
-    if (pending.some((role) => failures.some((failure) => failure.role === role)) || (pending.length && host.failed())) {
-      await this.runtime.afterApply(this.key, new Set());
+    const wait = host.waitRemaining();
+    if (wait > 0) {
+      this.judgeLater(host, wait);
+      return "waiting";
     }
+    // A pending locator that does not hold on the settled page fails its attempt.
+    if (pending.length) await this.runtime.afterApply(this.key, new Set());
     if (!(await this.runtime.recordFailure(this.key, failures[0]!.failure)) || !host.current()) return "aborted";
     this.settledDrift = failures[0]!;
     host.invalidate();

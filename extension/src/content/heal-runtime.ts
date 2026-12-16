@@ -97,8 +97,10 @@ function confirmedOnly(shape: ShapeState): ShapeState {
 
 /**
  * Connects saved views to drift detection on the page. It remembers nothing a storage re-read could not
- * replace: every write re-reads `altview_heal:<domain>` and merges only the shape being changed, so two
- * tabs of one site never overwrite each other. Writes are serialised within a tab.
+ * replace: every write re-reads `altview_heal:<domain>` and merges only the shape being changed. Each
+ * read-modify-write holds a Web Lock named after the key it writes (`altview_heal:<domain>`, `altview_heal_daily`),
+ * which every script of the site's origin shares, in every tab, so no two of them interleave and none overwrites
+ * another. Where Web Locks are missing, writes are only serialised within this runtime.
  */
 export class HealRuntime {
   /** Called at the idle check when a view is hard-blocked, after the failure is stored. Repair attaches here. */
@@ -275,7 +277,7 @@ export class HealRuntime {
   async clearView(viewId: string, site: string | null = this.domain): Promise<void> {
     const domain = site;
     if (!domain) return;
-    await this.exclusive(async () => {
+    await this.exclusive([healKey(domain)], async () => {
       const storageKey = healKey(domain);
       const stored = readHealState((await this.storage.get(storageKey))[storageKey]);
       const next = withoutView(stored, viewId);
@@ -427,7 +429,7 @@ export class HealRuntime {
    */
   private async abandoned(calls: number, today: string): Promise<RepairOutcome> {
     if (calls > 0) {
-      await this.exclusive(async () => {
+      await this.exclusive([HEAL_DAILY_KEY], async () => {
         const { daily } = addModelCalls(emptyShape(), await this.readDaily(today), today, calls);
         await this.storage.set({ [HEAL_DAILY_KEY]: daily });
       });
@@ -469,7 +471,7 @@ export class HealRuntime {
     const domain = this.domain;
     if (!domain) return Promise.resolve(null);
     const epoch = this.epoch;
-    return this.exclusive(async () => {
+    return this.exclusive(extra ? [healKey(domain), HEAL_DAILY_KEY] : [healKey(domain)], async () => {
       const storageKey = healKey(domain);
       const stored = readHealState((await this.storage.get(storageKey))[storageKey]);
       const more = (extra ? await extra() : undefined) as E;
@@ -483,8 +485,16 @@ export class HealRuntime {
     });
   }
 
-  private exclusive<T>(run: () => Promise<T>): Promise<T | null> {
-    const next = this.queue.then(run, run);
+  /**
+   * Runs `run` after this runtime's earlier writes, holding the Web Lock of every storage key it writes. Locks
+   * are taken in one fixed (sorted) order, so two writers that need both keys cannot deadlock.
+   */
+  private exclusive<T>(keys: string[], run: () => Promise<T>): Promise<T | null> {
+    const locks = (globalThis.navigator as { locks?: LockManager } | undefined)?.locks;
+    const held = typeof locks?.request === "function"
+      ? [...keys].sort().reduceRight<() => Promise<T>>((inner, name) => () => locks.request(name, inner) as Promise<T>, run)
+      : run;
+    const next = this.queue.then(held, held);
     this.queue = next.catch(() => undefined);
     return next.catch(() => null);
   }
