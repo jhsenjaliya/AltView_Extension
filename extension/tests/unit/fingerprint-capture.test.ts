@@ -103,6 +103,25 @@ describe("captureFingerprint", () => {
   });
 });
 
+describe("labels", () => {
+  it("never include script, style, template or textarea contents", () => {
+    page('<div id="x"><script>window.__T="secret"</script><style>.a{}</style><template>tpl</template>' +
+      '<textarea>typed</textarea><noscript>ns</noscript><p hidden>gone</p><p aria-hidden="true">gone</p><p>Hi</p></div>');
+    expect(captureFingerprint(byId("x"), false).label).toBe("Hi");
+  });
+
+  it("applies to headings and the page outline too", () => {
+    page('<main><h2 id="h"><script>secret()</script>Title</h2></main>');
+    expect(captureFingerprint(byId("h"), false).label).toBe("Title");
+    expect(capturePageBaseline(document).outline.map((node) => node.label)).toEqual(["Title", "Title"]);
+  });
+
+  it("stops reading once the label is full", () => {
+    page('<div id="x">' + "<p>word</p>".repeat(1000) + "</div>");
+    expect(captureFingerprint(byId("x"), false).label).toHaveLength(80);
+  });
+});
+
 describe("capturePageBaseline", () => {
   it("records the kind, viewport and outline", () => {
     const baseline = capturePageBaseline(document);
@@ -139,6 +158,13 @@ describe("captureLayoutFingerprints", () => {
     page('<main><section id="a"><h2>Alpha</h2></section></main>');
     const edits = [hide("a")];
     byId("a").insertAdjacentHTML("afterend", '<section id="a"><h2>Alpha</h2></section>');
+    expect(captureLayoutFingerprints(edits)).toBeNull();
+  });
+
+  it("returns null instead of throwing when reading an element fails", () => {
+    page('<main><section id="a"><h2>Alpha</h2></section></main>');
+    const edits = [hide("a")];
+    byId("a").getBoundingClientRect = () => { throw new Error("detached"); };
     expect(captureLayoutFingerprints(edits)).toBeNull();
   });
 

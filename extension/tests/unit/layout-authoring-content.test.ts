@@ -26,6 +26,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -45,7 +46,7 @@ it("survives an unreachable background worker and tells the panel to reload", as
   process.off("unhandledRejection", unhandled);
 });
 
-it("stores fingerprints for every anchor and a baseline when a view is saved", async () => {
+async function saveView(breakCapture: boolean) {
   vi.spyOn(HTMLElement.prototype, "getClientRects").mockReturnValue([{}] as unknown as DOMRectList);
   document.body.innerHTML = '<main><section id="feed"><h2>Feed</h2></section><aside id="side"><h2>Side</h2></aside></main>';
   const { anchorFor } = await import("../../src/content/layout-dom");
@@ -96,11 +97,24 @@ it("stores fingerprints for every anchor and a baseline when a view is saved", a
       entry.listener({ type, isTrusted: true, target: form, preventDefault: () => undefined });
     }
   };
+  if (breakCapture) {
+    document.getElementById("side")!.getBoundingClientRect = () => { throw new Error("detached"); };
+  }
   fire(root, "click");
   fire(form, "submit");
   await vi.waitFor(() => expect(saves).toHaveLength(1));
+  return { layout: saves[0].layout, targets };
+}
 
-  const { layout } = saves[0];
+it("stores fingerprints for every anchor and a baseline when a view is saved", async () => {
+  const { layout, targets } = await saveView(false);
   expect(Object.keys(layout.fingerprints ?? {}).sort()).toEqual(targets.map((target) => target.signature).sort());
   expect(layout.baseline).toMatchObject({ kind: expect.any(String), outline: expect.any(Array) });
+});
+
+it("still saves the view when capturing a fingerprint throws", async () => {
+  const { layout } = await saveView(true);
+  expect(layout).toMatchObject({ name: "Mine" });
+  expect(layout.fingerprints).toBeUndefined();
+  expect(layout.baseline).toBeUndefined();
 });

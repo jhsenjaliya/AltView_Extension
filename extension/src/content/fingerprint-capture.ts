@@ -41,11 +41,27 @@ function idOf(node: Element): string | null {
   return token(stableId(node));
 }
 
-/** Heading text, then `aria-label`, then the first text, with whitespace collapsed and cut to the label limit. */
+const HIDDEN_TEXT = 'script, style, template, textarea, noscript, [hidden], [aria-hidden="true"]';
+
+/** The first label-length run of text a visitor could read: never script, style, template or form-field contents. */
+function visibleText(root: Element): string {
+  if (root.matches(HIDDEN_TEXT)) return "";
+  const walker = root.ownerDocument.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
+    acceptNode: (node) => node.nodeType === Node.TEXT_NODE ? NodeFilter.FILTER_ACCEPT :
+      (node as Element).matches(HIDDEN_TEXT) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_SKIP,
+  });
+  let text = "";
+  for (let node = walker.nextNode(); node && text.trim().length < MAX_FINGERPRINT_LABEL; node = walker.nextNode()) {
+    text = (text + node.nodeValue).replace(/\s+/g, " ");
+  }
+  return text.trim().slice(0, MAX_FINGERPRINT_LABEL);
+}
+
+/** Heading text, then `aria-label`, then the first visible text, with whitespace collapsed and cut to the label limit. */
 function labelOf(node: Element): string {
   const heading = node.matches(HEADINGS) ? node : node.querySelector(HEADINGS);
-  return (heading?.textContent || node.getAttribute("aria-label") || node.textContent || "")
-    .replace(/\s+/g, " ").trim().slice(0, MAX_FINGERPRINT_LABEL);
+  return (heading && visibleText(heading)) || node.getAttribute("aria-label")?.replace(/\s+/g, " ").trim()
+    .slice(0, MAX_FINGERPRINT_LABEL) || visibleText(node);
 }
 
 function count(node: Element, selector: string): number {
@@ -113,20 +129,25 @@ export function capturePageBaseline(doc: Document): PageBaseline {
 
 /**
  * Fingerprints for every anchor the edits depend on, keyed by anchor signature, plus the page baseline.
- * Null when any anchor does not resolve to exactly one element, since a fingerprint of the wrong
+ * Null when any anchor does not resolve to exactly one element, or when reading the page throws, since a fingerprint of the wrong
  * element would be worse than none.
  */
 export function captureLayoutFingerprints(
   edits: LayoutEdit[],
 ): { fingerprints: Record<string, ElementFingerprint>; baseline: PageBaseline } | null {
-  const fingerprints: Record<string, ElementFingerprint> = {};
-  for (const edit of edits) {
-    for (const anchor of editAnchors(edit)) {
-      if (fingerprints[anchor.signature]) continue;
-      const { element, count: matches } = resolveAnchorDetailed(anchor);
-      if (!element || matches !== 1) return null;
-      fingerprints[anchor.signature] = captureFingerprint(element, true);
+  try {
+    const fingerprints: Record<string, ElementFingerprint> = {};
+    for (const edit of edits) {
+      for (const anchor of editAnchors(edit)) {
+        if (fingerprints[anchor.signature]) continue;
+        const { element, count: matches } = resolveAnchorDetailed(anchor);
+        if (!element || matches !== 1) return null;
+        fingerprints[anchor.signature] = captureFingerprint(element, true);
+      }
     }
+    return { fingerprints, baseline: capturePageBaseline(document) };
+  } catch {
+    // A save must never fail because the page could not be described; the view just goes without a fingerprint.
+    return null;
   }
-  return { fingerprints, baseline: capturePageBaseline(document) };
 }
