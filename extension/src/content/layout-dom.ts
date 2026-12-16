@@ -8,7 +8,7 @@ import { applyGeometry, inspectGeometry } from "./layout-geometry";
 export const EDITOR_HOST = "altview-layout-editor";
 const OWNED = "[data-altview-created], #" + EDITOR_HOST;
 const PROTECTED = "script, style, link, template, iframe, object, embed, nav, form, input, textarea, select, dialog, [contenteditable=true]";
-const HEADINGS = "h1, h2, h3, h4, [role=heading], shreddit-post [slot=title]";
+export const HEADINGS = "h1, h2, h3, h4, [role=heading], shreddit-post [slot=title]";
 const MAIN_REGION = "main, [role=main], shreddit-feed, #main-content";
 const STABLE_REGION = "main, [role=main], shreddit-feed, #right-sidebar-container, aside";
 const MAX_MATCHES = 1200;
@@ -27,8 +27,15 @@ function hash(text: string): string {
   return (value >>> 0).toString(16).padStart(8, "0");
 }
 
+const GENERATED_ID = /^(?:ember\d+|radix|:r)/i;
+
+/** The element's id when the site chose it, and null when it is empty or generated per load. */
+export function stableId(node: Element): string | null {
+  return node.id && !GENERATED_ID.test(node.id) ? node.id : null;
+}
+
 function identity(node: HTMLElement, legacy = false): string {
-  const semanticId = node.id && !/^(?:ember\d+|radix|:r)/i.test(node.id) ? node.id : "";
+  const semanticId = stableId(node) ?? "";
   if (!legacy && semanticId) return semanticId;
   if (!legacy && node.matches(MAIN_REGION)) return node.localName + ":" + (node.getAttribute("role") ?? "");
   const post = node.matches("shreddit-post") ? node : node.querySelector("shreddit-post");
@@ -49,20 +56,30 @@ function structureKey(node: HTMLElement): string | null {
   return hash(structure);
 }
 
-export function resolveAnchor(anchor: LayoutAnchor): HTMLElement | null {
+/**
+ * Finds the one element an anchor points at, and says how many it found. `count` is 0 (none), 1, or 2,
+ * where 2 means two or more: the scan stops at the second match. A page with more than MAX_MATCHES
+ * candidates is not scanned and reports count 0 with a null element, the same as "not found".
+ * `element` is set only when `count` is 1.
+ */
+export function resolveAnchorDetailed(anchor: LayoutAnchor): { element: HTMLElement | null; count: number } {
   let result: HTMLElement | null = null;
   const [identityKey, structure] = anchor.signature.split(".");
   const all = document.getElementsByTagName(anchor.tag);
   const candidates = all.length <= MAX_MATCHES ? all : document.querySelectorAll(anchor.tag + "[id]");
-  if (candidates.length > MAX_MATCHES) return null;
+  if (candidates.length > MAX_MATCHES) return { element: null, count: 0 };
   for (const node of Array.from(candidates)) {
     if (!(node instanceof HTMLElement) || structureKey(node) !== structure ||
         (hash(identity(node)) !== identityKey && hash(identity(node, true)) !== identityKey) ||
         !isPageElement(node)) continue;
-    if (result) return null;
+    if (result) return { element: null, count: 2 };
     result = node;
   }
-  return result;
+  return { element: result, count: result ? 1 : 0 };
+}
+
+export function resolveAnchor(anchor: LayoutAnchor): HTMLElement | null {
+  return resolveAnchorDetailed(anchor).element;
 }
 
 export function anchorFor(node: HTMLElement): LayoutAnchor | null {

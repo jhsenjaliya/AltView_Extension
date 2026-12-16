@@ -1,0 +1,177 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { captureFingerprint, captureLayoutFingerprints, capturePageBaseline } from "../../src/content/fingerprint-capture";
+import { anchorFor, resolveAnchor, resolveAnchorDetailed } from "../../src/content/layout-dom";
+import { readBaseline, readFingerprint } from "../../src/shared/fingerprint";
+import type { LayoutEdit } from "../../src/shared/layout-authoring";
+
+function page(html: string): void {
+  document.body.innerHTML = html;
+}
+
+function byId(id: string): HTMLElement {
+  return document.getElementById(id) as HTMLElement;
+}
+
+function stubRect(node: HTMLElement, rect: Partial<DOMRect>): void {
+  node.getBoundingClientRect = () => ({ left: 0, top: 0, width: 0, height: 0, ...rect }) as DOMRect;
+}
+
+beforeEach(() => {
+  // jsdom has no layout, and page elements must have client rects.
+  vi.spyOn(HTMLElement.prototype, "getClientRects").mockReturnValue([{}] as unknown as DOMRectList);
+  Object.defineProperty(window, "innerWidth", { value: 1665, configurable: true });
+  page('<main id="content"><div id="search"><div id="rso" class="dURPMd"><h2>Web results</h2>' +
+    '<a href="/a">A</a><a href="/b">B</a><img src="x.png"><ul><li>1</li><li>2</li></ul></div></div></main>');
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe("captureFingerprint", () => {
+  it("describes an element without layout reads", () => {
+    expect(captureFingerprint(byId("rso"), false)).toEqual({
+      tag: "div", role: null, landmark: { tag: "main", role: null, id: "content" }, label: "Web results",
+      stableId: "rso", classes: ["dURPMd"], parent: { tag: "div", id: "search" }, siblings: { count: 1, index: 0 },
+    });
+  });
+
+  it("adds shape and box with geometry", () => {
+    const rso = byId("rso");
+    stubRect(rso, { left: 226, width: 708, top: 2200, height: 2227 });
+    const fingerprint = captureFingerprint(rso, true);
+    expect(fingerprint.box).toEqual({ left: 0.136, width: 0.425, top: 2200, height: "xl" });
+    expect(fingerprint.shape).toEqual({ links: 2, images: 1, headings: 1, items: 2 });
+  });
+
+  it("buckets heights", () => {
+    const rso = byId("rso");
+    const heights = [99, 100, 399, 400, 1199, 1200].map((height) => {
+      stubRect(rso, { height });
+      return captureFingerprint(rso, true).box?.height;
+    });
+    expect(heights).toEqual(["s", "m", "m", "l", "l", "xl"]);
+  });
+
+  it("caps shape counts at 50", () => {
+    const rso = byId("rso");
+    rso.innerHTML = '<a href="/x">x</a>'.repeat(80);
+    expect(captureFingerprint(rso, true).shape?.links).toBe(50);
+  });
+
+  it("cuts labels to 80 characters and keeps at most 5 classes", () => {
+    const rso = byId("rso");
+    rso.innerHTML = "<h2>" + "word ".repeat(40) + "</h2>";
+    rso.className = "a b c d e f g";
+    const fingerprint = captureFingerprint(rso, false);
+    expect(fingerprint.label.length).toBeLessThanOrEqual(80);
+    expect(fingerprint.classes).toEqual(["a", "b", "c", "d", "e"]);
+  });
+
+  it("gives generated ids no stableId", () => {
+    const rso = byId("rso");
+    for (const id of ["ember12", ":r1:"]) {
+      rso.id = id;
+      expect(captureFingerprint(rso, false).stableId).toBeNull();
+    }
+  });
+
+  it("uses implicit and explicit roles", () => {
+    page('<nav id="n"></nav><div id="d" role="search"></div><ul id="u"><li id="l"></li></ul>');
+    expect(captureFingerprint(byId("n"), false).role).toBe("navigation");
+    expect(captureFingerprint(byId("d"), false).role).toBe("search");
+    expect(captureFingerprint(byId("u"), false).role).toBe("list");
+    expect(captureFingerprint(byId("l"), false).role).toBe("listitem");
+  });
+
+  it("counts same-tag siblings and the element's index", () => {
+    page('<div id="p"><div id="a"></div><p></p><div id="b"></div><div id="c"></div></div>');
+    expect(captureFingerprint(byId("b"), false).siblings).toEqual({ count: 3, index: 1 });
+  });
+
+  it("produces values readFingerprint accepts and keeps, even for extreme nodes", () => {
+    const rso = byId("rso");
+    rso.id = "i".repeat(100);
+    rso.className = "c".repeat(120) + " a b c d e f";
+    rso.innerHTML = "<h2>" + "é".repeat(200) + "</h2>" + '<a href="/x">x</a>'.repeat(70);
+    stubRect(rso, { left: -50, width: 99_999, top: -30, height: 5000 });
+    const fingerprint = captureFingerprint(rso, true);
+    expect(fingerprint.classes).toEqual(["a", "b", "c", "d", "e"]);
+    expect(fingerprint.stableId).toBeNull();
+    expect(fingerprint.box).toMatchObject({ left: 0, width: 1, top: 0 });
+    expect(readFingerprint(fingerprint)).toEqual(fingerprint);
+  });
+});
+
+describe("capturePageBaseline", () => {
+  it("records the kind, viewport and outline", () => {
+    const baseline = capturePageBaseline(document);
+    expect(baseline.viewportWidth).toBe(1665);
+    expect(baseline.outline).toEqual([
+      { tag: "main", role: "main", label: "Web results" },
+      { tag: "h2", role: null, label: "Web results" },
+    ]);
+    expect(readBaseline(baseline)).toEqual(baseline);
+  });
+
+  it("stops at 40 outline nodes", () => {
+    page("<main>" + "<h2>Heading</h2>".repeat(60) + "</main>");
+    expect(capturePageBaseline(document).outline).toHaveLength(40);
+  });
+});
+
+describe("captureLayoutFingerprints", () => {
+  function hide(id: string): LayoutEdit {
+    return { kind: "enhance", target: anchorFor(byId(id)), enhancement: { kind: "headings" } };
+  }
+
+  it("fingerprints every anchor, once, with a baseline", () => {
+    page('<main><section id="a"><h2>Alpha</h2></section><section id="b"><h2>Beta</h2></section></main>');
+    const edits = [hide("a"), hide("b"), hide("a")];
+    const result = captureLayoutFingerprints(edits);
+    expect(result).not.toBeNull();
+    expect(Object.keys(result!.fingerprints)).toHaveLength(2);
+    expect(Object.values(result!.fingerprints).map((f) => f.label).sort()).toEqual(["Alpha", "Beta"]);
+    expect(result!.baseline.outline.length).toBeGreaterThan(0);
+  });
+
+  it("returns null when an anchor matches two elements", () => {
+    page('<main><section id="a"><h2>Alpha</h2></section></main>');
+    const edits = [hide("a")];
+    byId("a").insertAdjacentHTML("afterend", '<section id="a"><h2>Alpha</h2></section>');
+    expect(captureLayoutFingerprints(edits)).toBeNull();
+  });
+
+  it("returns null when an anchor no longer resolves", () => {
+    page('<main><section id="a"><h2>Alpha</h2></section></main>');
+    const edits = [hide("a")];
+    byId("a").remove();
+    expect(captureLayoutFingerprints(edits)).toBeNull();
+  });
+});
+
+describe("resolveAnchorDetailed", () => {
+  it("reports none, one and two or more", () => {
+    page('<main><section id="a"><h2>Alpha</h2></section></main>');
+    const anchor = anchorFor(byId("a"))!;
+    expect(resolveAnchorDetailed(anchor)).toEqual({ element: byId("a"), count: 1 });
+    expect(resolveAnchor(anchor)).toBe(byId("a"));
+    byId("a").insertAdjacentHTML("afterend", '<section id="a"><h2>Alpha</h2></section>');
+    expect(resolveAnchorDetailed(anchor)).toEqual({ element: null, count: 2 });
+    expect(resolveAnchor(anchor)).toBeNull();
+    document.querySelectorAll("section").forEach((node) => node.remove());
+    expect(resolveAnchorDetailed(anchor)).toEqual({ element: null, count: 0 });
+  });
+
+  it("reports count 0 and no element when the page has too many candidates", () => {
+    page('<main><section id="a"><h2>Alpha</h2></section></main>');
+    const anchor = anchorFor(byId("a"))!;
+    document.body.append(...Array.from({ length: 1300 }, (_, index) => {
+      const section = document.createElement("section");
+      section.id = "s" + index;
+      return section;
+    }));
+    expect(resolveAnchorDetailed(anchor)).toEqual({ element: null, count: 0 });
+    expect(resolveAnchor(anchor)).toBeNull();
+  });
+});

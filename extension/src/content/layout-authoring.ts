@@ -36,6 +36,7 @@ import { isAlternateSiteViewEnabled, normalizeSiteDomain } from "../shared/domai
 import { getUserPreferences, STORAGE_KEYS } from "../shared/storage";
 import type { Rect } from "../shared/types";
 import { TransactionLedger } from "./adapters/transaction-ledger";
+import { captureLayoutFingerprints } from "./fingerprint-capture";
 import {
   adjustableBlock, anchorFor, applyEdit, canAdjustGeometry, canGrid, canPin, canRelocate, describeBlock, EDITOR_HOST,
   elementDescription, insertionIndex, isPageElement, isPlainText, listItems, movablePeers, pageParent, pageStructure,
@@ -2098,6 +2099,12 @@ class LayoutEditor {
     if (!layout) return;
     this.clearApplied();
     layout.structure = pageStructure(layout.edits);
+    // Taken from the unedited page, like the structure: after applyView the elements are where the user put them.
+    const captured = captureLayoutFingerprints(layout.edits);
+    if (captured) {
+      layout.fingerprints = captured.fingerprints;
+      layout.baseline = captured.baseline;
+    }
     if (this.applyView() !== this.draft.length) {
       this.message = "Some edited elements changed. Undo those edits before saving.";
       this.render();
