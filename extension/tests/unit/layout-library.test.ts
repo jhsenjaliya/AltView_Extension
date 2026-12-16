@@ -6,6 +6,7 @@ import { initializeLayoutAuthoring } from "../../src/settings/layout-authoring";
 import { renderCreateStatus } from "../../src/settings/create-status";
 import { pageLayoutKey, type SavedLayout } from "../../src/shared/layout-authoring";
 import { MIGRATION_KEY, siteIndexKey, type LayoutRecord } from "../../src/shared/layout-store";
+import { emptyShape, giveUp, healKey, shapeKey, type HealState, type ShapeState } from "../../src/shared/heal-store";
 
 const url = "https://example.com/docs";
 const layout: SavedLayout = { version: 1, name: "Docs", edits: [{ kind: "enhance", target: null, enhancement: { kind: "headings" } }] };
@@ -286,4 +287,104 @@ it("lists each layout on one row with its description, a visible Delete, and a s
   Array.from(document.querySelectorAll<HTMLButtonElement>(".layout-confirm button"))
     .find((node) => node.textContent === "Delete layout")!.click();
   await vi.waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({ action: "delete", id: "altview_layout:b" })));
+});
+
+const VERSION = "0.1.0";
+const anchor = { tag: "div", signature: "0123abcd.89ef4567" };
+const fingerprint = {
+  tag: "div", role: null, landmark: null, label: "Results", stableId: "rso", classes: [],
+  parent: { tag: "div", id: null }, siblings: { count: 1, index: 0 },
+};
+const viewId = "altview_layout:docs";
+const shapeOf = (template: string, id = viewId) => shapeKey("example.com", "other", template, id);
+const confirmed = (): ShapeState => ({
+  ...emptyShape(), rebinds: { a: { target: anchor, fingerprint, state: "confirmed" } },
+  overrides: { a: fingerprint },
+});
+const givenUp = (version = VERSION): ShapeState => giveUp(emptyShape(), 5, version);
+const healState = (shapes: Record<string, ShapeState>): HealState => ({ version: 1, shapes });
+const healLine = () => document.querySelector<HTMLElement>(".layout-heal-status");
+const healButton = (label: string) =>
+  Array.from(healLine()?.querySelectorAll("button") ?? []).find((node) => node.textContent === label);
+
+async function healLibrary(heal: unknown) {
+  const stored: Record<string, unknown> = { ...done, [viewId]: await saved() };
+  if (heal !== undefined) stored[healKey("example.com")] = heal;
+  const listeners: Array<(changes: Record<string, unknown>, area: string) => void> = [];
+  vi.stubGlobal("chrome", {
+    storage: {
+      local: {
+        get: vi.fn(async (keys: unknown) => keys === null ? { ...stored } :
+          Object.fromEntries([keys].flat().map((key) => [key as string, stored[key as string]]))),
+        set: vi.fn(async (values: Record<string, unknown>) => { Object.assign(stored, values); }),
+      },
+      onChanged: { addListener: vi.fn((listener) => listeners.push(listener)) },
+    },
+    runtime: { sendMessage: vi.fn(async () => ({ ok: true })), getManifest: () => ({ version: VERSION }) },
+  });
+  const library = new LayoutLibrary(sites(), () => ({ id: 7, url }));
+  await library.refresh();
+  return { stored, library, listeners };
+}
+
+it("shows no repair line when the heal store is empty or holds nothing for the view", async () => {
+  await healLibrary(undefined);
+  expect(healLine()).toBeNull();
+  await healLibrary(healState({ [shapeOf("/", "altview_layout:other")]: confirmed() }));
+  expect(healLine()).toBeNull();
+  await healLibrary(healState({ [shapeOf("/")]: emptyShape() }));
+  expect(healLine()).toBeNull();
+});
+
+it("says a view was repaired and undoes the repair of every shape of that view only", async () => {
+  const other = shapeOf("/", "altview_layout:other");
+  const { stored } = await healLibrary(healState({ [shapeOf("/a")]: confirmed(), [shapeOf("/b")]: confirmed(), [other]: confirmed() }));
+  expect(healLine()!.textContent).toContain("Repaired automatically after the site changed");
+  expect(healLine()!.closest(".layout-row")!.textContent).toContain("Docs");
+  expect(healButton("Edit view")).toBeUndefined();
+  // Another tab writes a shape while the card is open: it must survive the undo.
+  const late = shapeOf("/c", "altview_layout:late");
+  (stored[healKey("example.com")] as HealState).shapes[late] = confirmed();
+  healButton("Undo repair")!.click();
+  await vi.waitFor(() => {
+    const shapes = (stored[healKey("example.com")] as HealState).shapes;
+    expect(shapes[shapeOf("/a")].rebinds).toEqual({});
+    expect(shapes[shapeOf("/a")].overrides).toEqual({});
+    expect(shapes[shapeOf("/b")].rebinds).toEqual({});
+    expect(Object.keys(shapes[other].rebinds)).toEqual(["a"]);
+    expect(Object.keys(shapes[late].rebinds)).toEqual(["a"]);
+  });
+});
+
+it("says a given-up view could not be repaired and opens the editor like Edit on page", async () => {
+  await healLibrary(healState({ [shapeOf("/")]: givenUp() }));
+  expect(healLine()!.textContent).toContain("The site changed and this view could not be repaired");
+  expect(healButton("Undo repair")).toBeUndefined();
+  const seen: Array<string | undefined> = [];
+  startButton().addEventListener("click", () => seen.push(startButton().dataset.editLayout));
+  const edit = healButton("Edit view") as HTMLButtonElement;
+  edit.disabled = false;
+  edit.click();
+  expect(seen).toEqual([viewId]);
+  expect(startButton().dataset.editLayout).toBeUndefined();
+});
+
+it("ignores a give-up from another extension version", async () => {
+  await healLibrary(healState({ [shapeOf("/")]: givenUp("0.0.9") }));
+  expect(healLine()).toBeNull();
+});
+
+it("shows only the given-up line when a view has both a repair and a give-up", async () => {
+  await healLibrary(healState({ [shapeOf("/a")]: confirmed(), [shapeOf("/b")]: givenUp() }));
+  const text = healLine()!.textContent!;
+  expect(text).toContain("The site changed and this view could not be repaired");
+  expect(text).not.toContain("Repaired automatically");
+});
+
+it("updates the line when a content script writes heal state", async () => {
+  const { stored, listeners } = await healLibrary(undefined);
+  expect(healLine()).toBeNull();
+  stored[healKey("example.com")] = healState({ [shapeOf("/")]: confirmed() });
+  for (const listener of listeners) listener({ [healKey("example.com")]: {} }, "local");
+  await vi.waitFor(() => expect(healLine()!.textContent).toContain("Repaired automatically after the site changed"));
 });

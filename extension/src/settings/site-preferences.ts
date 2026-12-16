@@ -6,6 +6,8 @@ import {
   supportsAlternateSiteView, type SiteViewConfiguration,
 } from "../shared/site-view-catalog";
 import { saveUserPreferences } from "../shared/storage";
+import { isViewShape, resetBudget, type HealState } from "../shared/heal-store";
+import { hasGivenUp, isHealKey, readSiteHealState, updateHealShapes } from "./heal-status";
 import { listedSiteDomains, pruneDomainSettings } from "./site-list";
 import type { DomainSettings, UserPreferences } from "../shared/types";
 
@@ -27,12 +29,23 @@ export class SitePreferencesController {
   private lastActiveHostname = "";
   private patternSaveTimer: ReturnType<typeof setTimeout> | undefined;
   private aiOverviewSide: UserPreferences["googleSearchAiOverviewSide"] = "right";
+  /** Repair state of the selected site; it only matters for the built-in Google layout. */
+  private heal: HealState | undefined;
+  private healDomain = "";
+  private googleSection = false;
 
   constructor(
     private readonly status: (message: string) => void,
     private readonly onContentBoxesVisibilityChange?: (visible: boolean) => void,
     private readonly onSiteRendered?: () => void,
   ) {
+    try {
+      chrome.storage?.onChanged?.addListener((changes, area) => {
+        if (area === "local" && this.healDomain && Object.keys(changes).some((key) => isHealKey(key))) void this.loadHeal(this.healDomain);
+      });
+    } catch {
+      // No extension storage (a plain page): there is no repair state to follow.
+    }
     this.selector.addEventListener("change", () => {
       if (!this.validate()) { this.selector.value = this.selected; return; }
       this.selected = this.selector.value;
@@ -239,6 +252,48 @@ export class SitePreferencesController {
     }
   }
 
+  /** Reads the selected site's repair state; the line is drawn from it once it arrives. */
+  private async loadHeal(domain: string): Promise<void> {
+    let state: HealState | undefined;
+    try {
+      state = await readSiteHealState(domain);
+    } catch {
+      state = undefined;
+    }
+    if (domain !== this.selected) return;
+    this.heal = state;
+    this.renderHeal();
+  }
+
+  /** One line when Google changed its page and the alternate view gave up; it needs the user to say "Try again". */
+  private renderHeal(): void {
+    const line = element<HTMLElement>("googleHealStatus");
+    const show = this.googleSection && hasGivenUp(this.heal, "google");
+    line.hidden = !show;
+    if (!show) {
+      line.replaceChildren();
+      return;
+    }
+    if (line.childElementCount) return;
+    const retry = document.createElement("button");
+    retry.type = "button";
+    retry.className = "ghost-btn";
+    retry.textContent = "Try again";
+    retry.addEventListener("click", () => void this.tryAgain());
+    line.append("Google changed its page; the alternate view is off until AltView can match it again ", retry);
+  }
+
+  private async tryAgain(): Promise<void> {
+    const domain = this.selected;
+    if (!domain) return;
+    try {
+      await updateHealShapes(domain, (key, shape) => isViewShape(key, "google") && shape.givenUpAt !== undefined, resetBudget);
+    } catch {
+      this.status("Could not reset the repair. Try again.");
+    }
+    await this.loadHeal(domain);
+  }
+
   private update(settings: DomainSettings): void {
     if (!this.selected) return;
     this.draft[this.selected] = { ...this.draft[this.selected], ...settings };
@@ -328,6 +383,9 @@ export class SitePreferencesController {
       element<HTMLDivElement>("siteViewTags").replaceChildren();
       element<HTMLDivElement>("contentBoxDescription").textContent = "Use whitespace to display content you choose.";
       element<HTMLDivElement>("googleSearchLayout").hidden = true;
+      this.googleSection = false;
+      this.healDomain = "";
+      this.renderHeal();
       element<HTMLDetailsElement>("sitePageRules").hidden = true;
       element<HTMLDivElement>("siteUrlPatternField").hidden = true;
       element<HTMLDivElement>("siteRuleError").textContent = "";
@@ -360,6 +418,15 @@ export class SitePreferencesController {
     alternate.disabled = !switchable;
     alternate.checked = switchable && preferences.alternateViewEnabled;
     element<HTMLDivElement>("googleSearchLayout").hidden = !supported || !google;
+    this.googleSection = supported && google;
+    // Leaving the Google section forgets its state, so coming back reads it afresh.
+    if (!this.googleSection) this.healDomain = "";
+    else if (this.healDomain !== this.selected) {
+      this.healDomain = this.selected;
+      this.heal = undefined;
+      void this.loadHeal(this.selected);
+    }
+    this.renderHeal();
 
     const sideContainer = element<HTMLElement>("googleSearchAiOverviewSide");
     sideContainer.dataset.value = this.aiOverviewSide;

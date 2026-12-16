@@ -11,6 +11,8 @@ import { describeLayoutWithModel } from "./layout-ai";
 import { pageKindLabel } from "../shared/page-kind";
 import { renderCreateStatus } from "./create-status";
 import type { SitePreferencesController } from "./site-preferences";
+import { healKey, isViewShape, readHealState, undoRepair, type HealState } from "../shared/heal-store";
+import { isHealKey, updateHealShapes, viewHealStatus } from "./heal-status";
 
 function element<T extends HTMLElement = HTMLElement>(id: string): T {
   return document.getElementById(id) as T;
@@ -64,6 +66,8 @@ interface LoadedPage {
 
 export class LayoutLibrary {
   private entries: LayoutEntry[] = [];
+  /** Repair state of each site that has layouts, read with the layouts. */
+  private heal = new Map<string, HealState>();
   private current: LoadedPage | null = null;
   private generation = 0;
   private busy = false;
@@ -91,7 +95,7 @@ export class LayoutLibrary {
     document.addEventListener("altview-editor-status", () => this.render());
     chrome.storage?.onChanged.addListener((changes, area) => {
       if (area === "local" && Object.keys(changes).some((key) => /^altview_(layout|site_layouts):/.test(key) ||
-          key === MIGRATION_KEY || key.endsWith(PAGE_VIEW_SUFFIX))) {
+          key === MIGRATION_KEY || key.endsWith(PAGE_VIEW_SUFFIX) || isHealKey(key))) {
         void this.refresh();
       }
     });
@@ -115,6 +119,7 @@ export class LayoutLibrary {
         deleted: isDeletedPage(values, pageKey),
       } : null;
       this.entries = listLayoutEntries(values);
+      this.heal = new Map(this.entries.map(({ domain }) => [domain, readHealState(values[healKey(domain)])]));
       this.sites.setLayoutDomains(new Set(this.entries.map(({ domain }) => domain)));
       this.render();
       void this.autoDescribe();
@@ -214,7 +219,8 @@ export class LayoutLibrary {
     const list = element("savedLayoutList");
     list.hidden = entries.length === 0;
     // Card buttons also depend on the site switch and on whether Create is blocked.
-    const signature = JSON.stringify([entries, current ? [this.current?.pageKey, [...page.covering]] : null,
+    const signature = JSON.stringify([entries, entries.map((entry) => this.healStatus(entry)),
+      current ? [this.current?.pageKey, [...page.covering]] : null,
       customActive ? page.entry?.id : null, enabled, this.editing, this.busy, siteOn,
       element("createAltView").dataset.blocked ?? ""]);
     if (signature === this.renderedCards) return;
@@ -227,6 +233,50 @@ export class LayoutLibrary {
       .find((control) => control.dataset.layoutAction === focusedId)?.focus();
     if (this.reviewed && !entries.some((entry) => entry.id === this.reviewed?.id &&
         JSON.stringify(entry.layout) === JSON.stringify(this.reviewed.layout))) this.closeReview();
+  }
+
+  private healStatus(entry: LayoutEntry): "given-up" | "repaired" | null {
+    return viewHealStatus(this.heal.get(entry.domain), entry.id);
+  }
+
+  /** The same start as the card's "Edit on page" action. */
+  private startEdit(entry: LayoutEntry): void {
+    const start = element<HTMLButtonElement>("createAltView");
+    start.dataset.editLayout = entry.id;
+    start.click();
+    delete start.dataset.editLayout;
+  }
+
+  private get canEditHere(): boolean {
+    return this.sites.enabled && !this.editing && element<HTMLButtonElement>("createAltView").dataset.blocked !== "true";
+  }
+
+  /** One status line under a view's description when the site changed under it. */
+  private healLine(entry: LayoutEntry, isCurrent: boolean): HTMLElement | null {
+    const status = this.healStatus(entry);
+    if (!status) return null;
+    const line = document.createElement("p");
+    line.className = "hint layout-heal-status";
+    line.setAttribute("role", "status");
+    line.dataset.status = status;
+    if (status === "repaired") {
+      line.append("Repaired automatically after the site changed ", button("Undo repair", () => void this.undoRepair(entry), undefined, false));
+    } else {
+      const edit = button("Edit view", () => this.startEdit(entry), undefined, false);
+      // Editing happens on the page the view covers, like the card's own edit action.
+      edit.disabled = !isCurrent || !this.canEditHere;
+      line.append("The site changed and this view could not be repaired ", edit);
+    }
+    return line;
+  }
+
+  private async undoRepair(entry: LayoutEntry): Promise<void> {
+    try {
+      await updateHealShapes(entry.domain, (key) => isViewShape(key, entry.id), undoRepair);
+    } catch {
+      this.status("Could not undo the repair. Try again.");
+    }
+    await this.refresh();
   }
 
   /** One button for each layout that can show on this page, or a list when there are several. */
@@ -308,7 +358,8 @@ export class LayoutLibrary {
     address.className = "site-description";
     const url = new URL(entry.url);
     address.textContent = url.hostname + url.pathname;
-    main.append(head, description, address);
+    const heal = this.healLine(entry, isCurrent);
+    main.append(head, description, ...(heal ? [heal] : []), address);
 
     const actions = document.createElement("div");
     actions.className = "authoring-actions layout-row-actions";
@@ -323,13 +374,8 @@ export class LayoutLibrary {
         use.disabled = this.busy || !this.sites.enabled || !this.siteOn || this.editing;
         actions.append(use);
       }
-      const edit = action("edit", "Edit on page", () => {
-        const start = element<HTMLButtonElement>("createAltView");
-        start.dataset.editLayout = entry.id;
-        start.click();
-        delete start.dataset.editLayout;
-      }, "icon-edit");
-      edit.disabled = !this.sites.enabled || this.editing || element<HTMLButtonElement>("createAltView").dataset.blocked === "true";
+      const edit = action("edit", "Edit on page", () => this.startEdit(entry), "icon-edit");
+      edit.disabled = !this.canEditHere;
       actions.append(edit);
     } else {
       const use = action("use", entry.enabled ? "Pause layout" : "Resume layout", () => void this.mutate(entry, "enabled", {

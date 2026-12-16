@@ -1,8 +1,9 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { SitePreferencesController } from "../../src/settings/site-preferences";
 import { DEFAULT_PREFERENCES } from "../../src/shared/constants";
+import { emptyShape, giveUp, healKey, shapeKey, type HealState, type ShapeState } from "../../src/shared/heal-store";
 
 describe("Google layout configuration", () => {
   it("retains the side choice across site changes", async () => {
@@ -141,5 +142,78 @@ describe("Google module placement controls", () => {
     expect((document.getElementById("googleSearchExtraSections") as HTMLSelectElement).disabled).toBe(true);
     expect(maximize.disabled).toBe(true);
     expect(controller.getGoogleLayoutPreferences().googleSearchExtraSections).toBe("edge");
+  });
+});
+
+describe("Google layout repair state", () => {
+  const VERSION = "0.1.0";
+  const google = (template = "/search") => shapeKey("google.com", "search", template, "google");
+  const line = () => document.getElementById("googleHealStatus") as HTMLElement;
+  const tryAgain = () => Array.from(line().querySelectorAll("button")).find((node) => node.textContent === "Try again");
+
+  function open(heal: Record<string, ShapeState> | undefined, hostname = "google.com") {
+    const html = readFileSync(resolve(process.cwd(), "config.html"), "utf8");
+    document.body.innerHTML = new DOMParser().parseFromString(html, "text/html").body.innerHTML;
+    const stored: Record<string, unknown> = {};
+    if (heal) stored[healKey("google.com")] = { version: 1, shapes: heal } satisfies HealState;
+    const listeners: Array<(changes: Record<string, unknown>, area: string) => void> = [];
+    vi.stubGlobal("chrome", {
+      storage: {
+        local: {
+          get: vi.fn(async (keys: unknown) => Object.fromEntries([keys].flat().map((key) => [key as string, stored[key as string]]))),
+          set: vi.fn(async (values: Record<string, unknown>) => { Object.assign(stored, values); }),
+        },
+        onChanged: { addListener: vi.fn((listener) => listeners.push(listener)) },
+      },
+      runtime: { getManifest: () => ({ version: VERSION }) },
+    });
+    const controller = new SitePreferencesController(() => {});
+    controller.load(DEFAULT_PREFERENCES, hostname);
+    return { stored, listeners, controller };
+  }
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("shows nothing when the heal store is empty or the shape is not given up", async () => {
+    open(undefined);
+    await vi.waitFor(() => expect(vi.mocked(chrome.storage.local.get)).toHaveBeenCalled());
+    await new Promise((done) => setTimeout(done, 0));
+    expect(line().hidden).toBe(true);
+    open({ [google()]: emptyShape(), [shapeKey("google.com", "search", "/", "docs")]: giveUp(emptyShape(), 5, VERSION) });
+    await new Promise((done) => setTimeout(done, 0));
+    expect(line().hidden).toBe(true);
+  });
+
+  it("explains that the alternate view is off and resets the budget with Try again", async () => {
+    const { stored } = open({ [google()]: giveUp(emptyShape(), 5, VERSION), [google("/x")]: giveUp(emptyShape(), 6, VERSION) });
+    await vi.waitFor(() => expect(line().hidden).toBe(false));
+    expect(line().textContent).toContain("Google changed its page; the alternate view is off until AltView can match it again");
+    // A shape another tab wrote meanwhile is kept as is.
+    const mine = shapeKey("google.com", "search", "/y", "docs");
+    (stored[healKey("google.com")] as HealState).shapes[mine] = giveUp(emptyShape(), 7, VERSION);
+    tryAgain()!.click();
+    await vi.waitFor(() => {
+      const shapes = (stored[healKey("google.com")] as HealState).shapes;
+      expect(shapes[google()].givenUpAt).toBeUndefined();
+      expect(shapes[google("/x")].givenUpAt).toBeUndefined();
+      expect(shapes[google()].attempts).toBe(0);
+      expect(shapes[mine].givenUpAt).toBe(7);
+    });
+    await vi.waitFor(() => expect(line().hidden).toBe(true));
+  });
+
+  it("ignores a give-up from another extension version and appears when a content script writes one", async () => {
+    const { stored, listeners } = open({ [google()]: giveUp(emptyShape(), 5, "0.0.9") });
+    await new Promise((done) => setTimeout(done, 0));
+    expect(line().hidden).toBe(true);
+    stored[healKey("google.com")] = { version: 1, shapes: { [google()]: giveUp(emptyShape(), 9, VERSION) } };
+    for (const listener of listeners) listener({ [healKey("google.com")]: {} }, "local");
+    await vi.waitFor(() => expect(line().hidden).toBe(false));
+  });
+
+  it("stays hidden for a site without the Google layout", async () => {
+    open({ [google()]: giveUp(emptyShape(), 5, VERSION) }, "unlisted.example.com");
+    await new Promise((done) => setTimeout(done, 0));
+    expect(line().hidden).toBe(true);
   });
 });
