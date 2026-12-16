@@ -39,6 +39,7 @@ import type { Rect } from "../shared/types";
 import { TransactionLedger } from "./adapters/transaction-ledger";
 import { captureLayoutFingerprints } from "./fingerprint-capture";
 import { appliedAnchorIds, HealRuntime, substituteAnchors, type BrokenElement } from "./heal-runtime";
+import { chooseCandidate } from "./repair-model";
 import {
   adjustableBlock, anchorFor, applyEdit, canAdjustGeometry, canGrid, canPin, canRelocate, describeBlock, EDITOR_HOST,
   elementDescription, insertionIndex, isPageElement, isPlainText, listItems, movablePeers, pageParent, pageStructure,
@@ -919,7 +920,7 @@ class LayoutEditor {
     const clean = () => skipped && this.lastUrl === url && this.enabled && !this.active && !this.comparing &&
       !this.applied && this.retained.length === 0;
     try {
-      await this.heal.repair(key, broken, { choose: async () => "unavailable", locate: anchorFor, isClean: clean, taken });
+      await this.heal.repair(key, broken, { choose: chooseCandidate, locate: anchorFor, isClean: clean, taken });
     } catch {
       // Repair is best effort: the site's own layout stays.
     }

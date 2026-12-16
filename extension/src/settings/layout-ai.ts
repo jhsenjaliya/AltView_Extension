@@ -1,30 +1,8 @@
+import { languageModel, MODEL_OPTIONS, type Availability } from "../shared/language-model";
 import { AI_EDITS_SCHEMA, readAiEdits, type AiEdit } from "../shared/layout-ai-edits";
 
-type Availability = "available" | "downloadable" | "downloading" | "unavailable";
-interface ModelSession {
-  prompt(input: string, options: { responseConstraint: object; signal: AbortSignal }): Promise<string>;
-  destroy(): void;
-}
-interface ModelOptions {
-  expectedInputs: { type: "text"; languages: string[] }[];
-  expectedOutputs: { type: "text"; languages: string[] }[];
-}
-interface PromptApi {
-  availability(options: ModelOptions): Promise<Availability>;
-  create(options: ModelOptions & {
-    signal: AbortSignal;
-    monitor: (target: EventTarget) => void;
-  }): Promise<ModelSession>;
-}
-
-const options: ModelOptions = {
-  expectedInputs: [{ type: "text", languages: ["en"] }],
-  expectedOutputs: [{ type: "text", languages: ["en"] }],
-};
-
-function api(): PromptApi | undefined {
-  return (globalThis as unknown as { LanguageModel?: PromptApi }).LanguageModel;
-}
+const options = MODEL_OPTIONS;
+const api = languageModel;
 
 export async function aiAvailability(): Promise<Availability> {
   return await api()?.availability(options) ?? "unavailable";
