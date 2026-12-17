@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { GoogleSearchAdapter } from "../../src/content/adapters/google-search-adapter";
+import { checkBaseline } from "../../src/content/adapters/google-roles";
 import { boxesOverlap, toBox } from "../../src/content/adapters/google-search-safety";
 import { DEFAULT_PREFERENCES } from "../../src/shared/constants";
 
@@ -229,6 +230,25 @@ describe("Google 2026-12-15 markup: wide AI unit above the five-track grid", () 
     adapter.restore();
     expect(document.body.innerHTML).toBe(original);
     expect(document.documentElement.dataset.myspaceAdapterState).toBe("restored");
+  });
+
+  // Google's own #rso is trusted as the list whatever else the column shows (see google-roles.ts).
+  it.each([
+    ["a stray result block in #botstuff", () => {
+      $("#bres").insertAdjacentHTML("beforeend", '<div class="tF2Cxc"><a href="https://example.com/x"><h3>Stray</h3></a></div>');
+    }],
+    ["a linked title inside the AI Overview", () => {
+      $("#aio-answer-text").insertAdjacentHTML("beforeend", '<a href="https://example.com/aio"><h3>Cited page</h3></a>');
+    }],
+    ["no linked titles in #rso but one elsewhere in the column", () => {
+      for (const link of Array.from(document.querySelectorAll<HTMLAnchorElement>("#rso a"))) link.replaceWith(...Array.from(link.childNodes));
+      $("#bres").insertAdjacentHTML("beforeend", '<a href="https://example.com/more"><h3>More results</h3></a>');
+    }],
+  ])("keeps the baseline and applies with %s", (_label, mutate) => {
+    mutate();
+    expect(checkBaseline(document, {})).toMatchObject({ ok: true, elements: { resultsList: $("#rso") } });
+    expect(adapter.apply(document, adapter.probe(document))).toBe(true);
+    expect(adapter.safetyStatus()).toEqual({ state: "active", reason: null });
   });
 
   it("also fits when there are no ads: the empty ads wrapper must not push the unit past the viewport", () => {

@@ -65,9 +65,12 @@ export class GoogleHeal {
     this.key = googleShapeKey(domain);
   }
 
-  async load(): Promise<void> {
-    await this.runtime.load(this.domain);
-    this.loadedState = true;
+  private loading: Promise<void> | null = null;
+
+  /** Reads the learned locators; later calls share the first read. */
+  load(): Promise<void> {
+    this.loading ??= this.runtime.load(this.domain).then(() => { this.loadedState = true; });
+    return this.loading;
   }
 
   /** Whether the learned locators have been read; until then `learned()` is empty. */

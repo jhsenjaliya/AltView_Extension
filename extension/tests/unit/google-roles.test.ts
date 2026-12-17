@@ -120,14 +120,6 @@ describe("Google roles and the baseline check", () => {
     expect(checkBaseline(document, {})).toMatchObject({ ok: true, elements: { rightRail: rail } });
   });
 
-  it("reports a list that lost its results while the column still shows them as changed", () => {
-    const list = $("#rso");
-    const moved = document.createElement("div");
-    moved.append(...Array.from(list.children));
-    list.after(moved);
-    expect(checkBaseline(document, {})).toEqual({ ok: false, role: "resultsList", failure: "changed" });
-  });
-
   it("prefers the primary selector over a learned locator while the primary holds", () => {
     const decoy = document.createElement("div");
     decoy.id = "results-2";
@@ -158,6 +150,16 @@ describe("Google roles and the baseline check", () => {
     const empty = document.createElement("div");
     list.before(empty);
     expect(resolveRole(document, "resultsList", locator)).toEqual([empty]);
+    expect(checkBaseline(document, { resultsList: locator })).toEqual({ ok: false, role: "resultsList", failure: "missing" });
+  });
+
+  it("rejects a learned list without titles while the column shows them, even with no result items to compare", () => {
+    $("#rso").removeAttribute("id");
+    const list = $(".dURPMd");
+    const locator = roleLocatorFor(list)!;
+    // No element carries a result class any more, so only the titles tell the learned list is wrong.
+    for (const item of Array.from(document.querySelectorAll(".tF2Cxc"))) item.className = "Zx91q";
+    list.before(document.createElement("div"));
     expect(checkBaseline(document, { resultsList: locator })).toEqual({ ok: false, role: "resultsList", failure: "missing" });
   });
 
@@ -337,6 +339,35 @@ describe("Google self-healing", () => {
       rebinds: { resultsList: { target: locator, fingerprint: GOOGLE_ROLE_FINGERPRINTS.resultsList, state: "pending" } },
     } } };
   }
+
+  it.each([
+    ["a stray result block in #botstuff", () => {
+      $("#bres").insertAdjacentHTML("beforeend", '<div class="tF2Cxc"><a href="https://example.com/x"><h3>Stray</h3></a></div>');
+    }],
+    ["a linked title inside the AI Overview", () => {
+      $("#aio-answer-text").insertAdjacentHTML("beforeend", '<a href="https://example.com/aio"><h3>Cited page</h3></a>');
+    }],
+    ["no linked titles in #rso but one elsewhere in the column", () => {
+      for (const link of Array.from(document.querySelectorAll<HTMLAnchorElement>("#rso a"))) link.replaceWith(...Array.from(link.childNodes));
+      $("#bres").insertAdjacentHTML("beforeend", '<a href="https://example.com/more"><h3>More results</h3></a>');
+    }],
+  ])("records nothing for Google's own #rso with %s", async (_label, mutate) => {
+    mutate();
+    const heal = await newLoad();
+    expect(await heal.idle(host())).toBe("ok");
+    expect(storage.set).not.toHaveBeenCalled();
+  });
+
+  it("drops a pending locator that resolves to another element than the one the layout used", async () => {
+    $("#rso").id = "rso2";
+    seedPending({ kind: "id", id: "rso2" });
+    const heal = await newLoad();
+    state = { ...state, active: true, clean: false };
+    const other = document.createElement("div");
+    const real = host();
+    expect(await heal.idle({ ...real, element: (role) => role === "resultsList" ? other : real.element(role) })).toBe("dropped");
+    expect(shape().rebinds.resultsList).toBeUndefined();
+  });
 
   it("drops a pending locator when Google went back to its old markup, instead of confirming it", async () => {
     // A/B revert: the repair pointed at #rso2, the page is back to #rso and the layout applied through #rso.

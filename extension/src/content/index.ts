@@ -393,6 +393,32 @@ function loadStartupState(href: string): Promise<StartupState> {
  * The read is taken when the runtime starts; a setting saved in between, or a URL change, makes
  * it stale, so it is read again then.
  */
+/** Self-healing for the built-in Google layout of this page's site; null without extension storage or a site name. */
+function createGoogleHeal(): GoogleHeal | null {
+  if (typeof chrome === "undefined" || !chrome.storage?.local) return null;
+  const domain = normalizeSiteDomain(window.location.hostname);
+  if (!domain) return null;
+  let version = "0";
+  try {
+    version = chrome.runtime?.getManifest?.().version ?? "0";
+  } catch {
+    // An extension context that is going away; the version only scopes a give-up.
+  }
+  return new GoogleHeal(new HealRuntime(chrome.storage.local, Date.now, version), domain, chooseCandidate);
+}
+
+/** On a Google search, starts reading the learned locators at document_start, next to the settings read. */
+function prefetchGoogleHeal(): GoogleHeal | null {
+  try {
+    if (!new GoogleSearchAdapter().matches(new URL(window.location.href))) return null;
+  } catch {
+    return null;
+  }
+  const heal = createGoogleHeal();
+  void heal?.load().catch(() => undefined);
+  return heal;
+}
+
 function prefetchStartupState(): () => Promise<StartupState> {
   const href = window.location.href;
   const changes = typeof chrome !== "undefined" ? chrome.storage?.onChanged : undefined;
@@ -470,7 +496,7 @@ export class ContentRuntime {
   private focusListener: (() => void) | null = null;
 
   /** `startup` is a settings read already in flight (see `prefetchStartupState`). */
-  async start(startup?: Promise<StartupState>): Promise<void> {
+  async start(startup?: Promise<StartupState>, googleHeal?: GoogleHeal | null): Promise<void> {
     if (this.started) {
       return;
     }
@@ -479,10 +505,10 @@ export class ContentRuntime {
       return;
     }
 
-    // Google's learned locators are read alongside the settings, so the first probe already has them.
-    const healReady = this.prepareGoogleHeal();
+    // Google's learned locators: read since document_start when prefetched. The first cycle does not wait for
+    // them; a layout applied before they arrive never judges a pending repair (see GoogleHeal.idle).
+    this.prepareGoogleHeal(googleHeal);
     const [prefs, override, selection] = await (startup ?? loadStartupState(window.location.href));
-    await healReady;
     if (this.destroyed) {
       return;
     }
@@ -646,35 +672,25 @@ export class ContentRuntime {
     this.renderHidden(this.getDisableReason());
   }
 
-  /** Starts reading Google's learned locators when this page is a Google search; resolves once they are read. */
-  private prepareGoogleHeal(): Promise<void> {
+  /** Attaches Google's heal (the prefetched one, else a new one) when this page is a Google search. */
+  private prepareGoogleHeal(prefetched?: GoogleHeal | null): void {
     try {
       const adapter = this.adapterRegistry.findMatchingAdapter(new URL(window.location.href));
-      if (adapter instanceof GoogleSearchAdapter) return this.attachGoogleHeal(adapter);
+      if (adapter instanceof GoogleSearchAdapter) this.attachGoogleHeal(adapter, prefetched ?? createGoogleHeal());
     } catch {
       // Not a page the Google adapter handles.
     }
-    return Promise.resolve();
   }
 
   /**
-   * Gives the Google adapter its learned locators and the heal store. Startup waits for them (see
-   * `prepareGoogleHeal`); when the adapter is first met later, the cycle runs again once they are in.
+   * Gives the Google adapter its learned locators and the heal store. Once they are read the cycle runs again,
+   * so a page that needed a learned locator is judged with it.
    */
-  private attachGoogleHeal(adapter: GoogleSearchAdapter): Promise<void> {
-    if (this.googleHeal || typeof chrome === "undefined" || !chrome.storage?.local) return Promise.resolve();
-    const domain = normalizeSiteDomain(window.location.hostname);
-    if (!domain) return Promise.resolve();
-    let version = "0";
-    try {
-      version = chrome.runtime?.getManifest?.().version ?? "0";
-    } catch {
-      // An extension context that is going away; the version only scopes a give-up.
-    }
-    const heal = new GoogleHeal(new HealRuntime(chrome.storage.local, Date.now, version), domain, chooseCandidate);
+  private attachGoogleHeal(adapter: GoogleSearchAdapter, heal: GoogleHeal | null = createGoogleHeal()): void {
+    if (this.googleHeal || !heal) return;
     this.googleHeal = heal;
     adapter.useHeal(heal);
-    return heal.load().then(() => {
+    void heal.load().then(() => {
       if (!this.destroyed && this.started) this.requestRunCycle(true);
     }, () => undefined);
   }
@@ -1281,7 +1297,7 @@ export class ContentRuntime {
           window.location.hostname,
         );
         if (isEnabled) {
-          if (matchingAdapter instanceof GoogleSearchAdapter) void this.attachGoogleHeal(matchingAdapter);
+          if (matchingAdapter instanceof GoogleSearchAdapter) this.attachGoogleHeal(matchingAdapter);
           matchingAdapter.configure?.(this.prefs);
           matchingAdapter.setInvalidationHandler?.(() => this.requestRunCycle());
           this.adapterRegistry.setActiveAdapter(matchingAdapter);
@@ -1721,16 +1737,18 @@ export function installPageLifecycle(
   });
 }
 
-function bootstrap(startup?: () => Promise<StartupState>): void {
+function bootstrap(startup?: () => Promise<StartupState>, googleHeal?: GoogleHeal | null): void {
   const runtime = new ContentRuntime();
-  void runtime.start(startup?.());
+  void runtime.start(startup?.(), googleHeal);
   installPageLifecycle(runtime);
 }
 
 if (document.readyState === "loading") {
   // Settings are read while the page parses, so the first cycle can run at DOMContentLoaded.
-  const startup = window.top === window.self ? prefetchStartupState() : undefined;
-  document.addEventListener("DOMContentLoaded", () => bootstrap(startup), { once: true });
+  const top = window.top === window.self;
+  const startup = top ? prefetchStartupState() : undefined;
+  const googleHeal = top ? prefetchGoogleHeal() : null;
+  document.addEventListener("DOMContentLoaded", () => bootstrap(startup, googleHeal), { once: true });
 } else {
   bootstrap();
 }

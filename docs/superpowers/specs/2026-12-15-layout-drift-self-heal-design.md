@@ -171,8 +171,10 @@ string. A child path cannot be shifted by query-dependent content elsewhere on t
   primary does not hold, and only if the learned element passes the same checks. So a confirmed repair
   never overrides Google's own markup if Google goes back to it.
 - *Nesting.* `#rcnt` must contain the center column, the center column must contain the results list,
-  and a right rail is used only inside the grid. A list that holds no result titles while the column
-  shows them, or that leaves result items outside it, is `changed`.
+  and a right rail is used only inside the grid. Google's own `#rso` is trusted as the list once it sits
+  in the column (the column may also show stray result blocks or titles elsewhere); a *learned* list
+  that holds no result titles while the column shows them, or that leaves result items outside it, is
+  `changed`.
 - *`#rcnt` display.* `grid`, `flex` or `block` all hold: older pages the adapter still supports (and its
   fixtures) lay `#rcnt` out as flex or block. Anything else (`contents`, `none`, inline) is `changed`.
 - *`resultItem`* is `.tF2Cxc, [data-snc], .g` and is judged against the list's blocks (its children)
@@ -188,7 +190,12 @@ string. A child path cannot be shifted by query-dependent content elsewhere on t
 - *Settling.* Drift is recorded only at an idle check after the adapter's readiness wait (20 s) is over;
   until then a failing baseline only waits, untouched. A pending locator is confirmed only when the layout
   applied with the learned locators read and the role resolved through that locator to the element the
-  adapter used; otherwise it is dropped as a failed attempt.
+  adapter used; otherwise it is dropped as a failed attempt. The learned locators are read from
+  document_start, next to the settings; the first cycle does not wait for them.
+- *Lock visibility.* Heal writes from content scripts hold a Web Lock per storage key, shared by every
+  script and tab of the page's origin. The Configuration Center runs in the extension's origin and cannot
+  share those locks: its Undo repair and Try again read the state back after writing and write once more
+  if another writer put an older copy over it. This is left as is.
 
 ### 3. Detection
 

@@ -213,15 +213,18 @@ function judgeAll(doc: Document, learned: Partial<Record<GoogleRole, RoleLocator
   const learnedRoles: GoogleRole[] = [];
   const done = () => ({ failures, elements, learnedRoles });
 
-  /** Primary first; then the learned locator; the primary's failure is reported when neither holds. */
-  const pick = (role: GoogleRole, judge: (found: HTMLElement[]) => FailureKind | null): HTMLElement[] | FailureKind => {
+  /**
+   * Primary first; then the learned locator; the primary's failure is reported when neither holds. `judge` is told
+   * which it is judging: a learned element has to prove more than Google's own selector does.
+   */
+  const pick = (role: GoogleRole, judge: (found: HTMLElement[], isLearned: boolean) => FailureKind | null): HTMLElement[] | FailureKind => {
     const primary = primaryElements(doc, role);
-    const failure = judge(primary);
+    const failure = judge(primary, false);
     if (!failure) return primary;
     const locator = learned[role];
     if (locator) {
       const found = learnedElements(doc, role, locator);
-      if (found.length && !judge(found)) {
+      if (found.length && !judge(found, true)) {
         learnedRoles.push(role);
         return found;
       }
@@ -248,12 +251,15 @@ function judgeAll(doc: Document, learned: Partial<Record<GoogleRole, RoleLocator
   const column = elements.centerColumn;
   const columnHasTitles = (column ?? elements.resultsGrid) ? hasTitles((column ?? elements.resultsGrid)!) : false;
   const columnItems = column ? Array.from(column.querySelectorAll<HTMLElement>(RESULT_ITEM_SELECTOR)) : [];
-  const list = pick("resultsList", (found) => {
+  const list = pick("resultsList", (found, isLearned) => {
     const failure = one(found);
     if (failure) return failure;
     const candidate = found[0]!;
     if (column && !inside(column, candidate)) return "changed";
-    // A list that lost the results the column still shows is no longer the list.
+    // Google's own #rso is trusted as the list: the column may also hold stray result blocks (#botstuff) or
+    // titles elsewhere. A learned element must show it holds the results: it has titles when the column has
+    // them, and no result item of the column lies outside it.
+    if (!isLearned) return null;
     if (columnHasTitles && !hasTitles(candidate)) return "changed";
     if (columnItems.some((item) => !inside(candidate, item) && !item.contains(candidate) && candidate !== item)) return "changed";
     return null;

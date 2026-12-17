@@ -42,19 +42,28 @@ export async function readSiteHealState(domain: string): Promise<HealState> {
 }
 
 /**
- * Changes some shapes of a site's heal state. Other tabs write the same key, so the state is read again
- * right before the write and only the picked shapes (picked on that fresh copy) are replaced.
+ * Changes some shapes of a site's heal state. Other tabs write the same key (and the page's content scripts
+ * cannot share a lock with this page), so the state is read again right before the write, only the picked
+ * shapes (picked on that fresh copy) are replaced, and the result is read back: when another writer put an
+ * older copy over it, the change is made once more.
  */
 export async function updateHealShapes(
   domain: string, pick: (key: string, shape: ShapeState) => boolean, change: (shape: ShapeState) => ShapeState,
 ): Promise<void> {
-  const state = await readSiteHealState(domain);
-  const shapes = { ...state.shapes };
-  let changed = false;
-  for (const key of Object.keys(shapes)) {
-    if (!pick(key, shapes[key])) continue;
-    shapes[key] = change(shapes[key]);
-    changed = true;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const state = await readSiteHealState(domain);
+    const shapes = { ...state.shapes };
+    const written: Record<string, ShapeState> = {};
+    for (const key of Object.keys(shapes)) {
+      if (!pick(key, shapes[key])) continue;
+      shapes[key] = change(shapes[key]);
+      written[key] = shapes[key];
+    }
+    if (!Object.keys(written).length) return;
+    await chrome.storage.local.set({ [healKey(domain)]: { version: 1, shapes } });
+    const after = await readSiteHealState(domain);
+    const stuck = Object.keys(written).every((key) =>
+      JSON.stringify(after.shapes[key]) === JSON.stringify(readHealState({ version: 1, shapes: { [key]: written[key] } }).shapes[key]));
+    if (stuck) return;
   }
-  if (changed) await chrome.storage.local.set({ [healKey(domain)]: { version: 1, shapes } });
 }
