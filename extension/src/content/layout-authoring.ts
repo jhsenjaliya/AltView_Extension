@@ -1035,6 +1035,7 @@ class LayoutEditor {
       return 0;
     }
     if (!pageTarget()) {
+      if (early?.sheet) early.sheet.disabled = false;
       this.incomplete = !this.active;
       return 0;
     }
@@ -1138,16 +1139,26 @@ class LayoutEditor {
         const rebound = anchors && anchors.size ? new Set(anchors.keys()) : undefined;
         const earlyCss = compileLayoutEarlyCss(entry, rebound);
         const editsStart = performance.now();
+        const deferredEdits: LayoutEdit[] = [];
         for (const edit of entry.layout.edits) {
-          // Edits fully covered by pre-paint CSS skip redundant inline writes so SPA attribute
-          // scoping (e.g. shreddit-app[pagetype=...]) toggles atomically on navigation.
+          // Resolve early-CSS-covered anchors while earlyStyle is disabled (native visibility),
+          // then enable earlyStyle BEFORE non-early edits (e.g. geometry) measure space.
           if (earlyCss && isEditFullyCoveredByEarlyCss(edit, entry.layout.earlySelectors, rebound)) {
             const resolvedEdit = anchors ? substituteAnchors(edit, anchors) : edit;
             const node = resolvedEdit.kind === "page" ? document.body :
               "target" in resolvedEdit && resolvedEdit.target ? resolveAnchor(resolvedEdit.target) : null;
             if (node) this.retain({ edit, node, ledger: new TransactionLedger() });
-            continue;
+          } else {
+            deferredEdits.push(edit);
           }
+        }
+        if (earlyCss) {
+          setEarlyStyle(entry.id, earlyCss);
+          if (deferredEdits.length) invalidateAnchorCache(false);
+        } else {
+          removeEarlyStyle();
+        }
+        for (const edit of deferredEdits) {
           const applied = this.tryEdit(edit, anchors);
           if (applied) {
             this.retain(applied);
@@ -1161,7 +1172,7 @@ class LayoutEditor {
         const exact = entry.pageKey === this.key || (entry.legacyKey && entry.legacyKey === this.legacyKey);
         const fits = byKind.has(entry.id) ? this.retained.length > 0 : this.retained.length === entry.layout.edits.length;
         if (entry.appliesTo === "similar" && !exact && !fits) {
-          this.clearApplied(true);
+          this.clearApplied();
           invalidateAnchorCache(true);
           continue;
         }
@@ -1171,8 +1182,7 @@ class LayoutEditor {
         this.incomplete = this.retained.length < entry.layout.edits.length;
         break;
       }
-      if (this.applied && activeEarlyCss) setEarlyStyle(this.applied.id, activeEarlyCss);
-      else removeEarlyStyle();
+      if (!this.applied || !activeEarlyCss) removeEarlyStyle();
       // A repair reads the site's own layout; once a view's edits are on the page it must stop.
       if (this.retained.length > 0) this.heal.abortRepair();
       if (this.healTargets.size) this.heal.scheduleIdle(() => void this.healIdle());

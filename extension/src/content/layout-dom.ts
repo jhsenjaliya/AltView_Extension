@@ -128,12 +128,19 @@ function identity(node: HTMLElement, legacy = false): string {
   const semanticId = stableId(node) ?? "";
   if (!legacy && semanticId) return semanticId;
   if (!legacy && node.matches(MAIN_REGION)) return node.localName + ":" + (node.getAttribute("role") ?? "");
-  const post = node.matches("shreddit-post") ? node : node.querySelector("shreddit-post");
+  if (!legacy && node.querySelector(":scope > main, :scope > #main-content, :scope > #right-sidebar-container")) {
+    return node.localName + ":shell";
+  }
+  const wrapsMain = !legacy && !node.matches("shreddit-post") && Boolean(node.querySelector(MAIN_REGION));
+  const post = wrapsMain ? null : (node.matches("shreddit-post") ? node : node.querySelector("shreddit-post"));
   const postId = post?.getAttribute("post-id") || post?.id;
   if (postId && /^t3_[a-z0-9]+$/i.test(postId)) return postId;
   if (semanticId) return semanticId;
   if (!legacy && node.localName === "recent-posts" && node.closest("#right-sidebar-container")) return "recent-posts";
-  if (node.matches(STABLE_REGION)) return node.localName + ":" + (node.getAttribute("role") ?? "");
+  if (node.matches(STABLE_REGION)) {
+    const aria = !legacy ? (node.getAttribute("aria-label")?.trim() ?? "") : "";
+    return node.localName + ":" + (node.getAttribute("role") ?? "") + (aria ? ":" + aria : "");
+  }
   const heading = node.matches(HEADINGS) ? node : node.querySelector(HEADINGS);
   const raw = (heading ? firstText(heading, IDENTITY_TEXT_LIMIT) : "") ||
     node.getAttribute("aria-label") ||
@@ -284,6 +291,7 @@ export function resolveAnchor(anchor: LayoutAnchor): HTMLElement | null {
 }
 
 const SAFE_IDENT = /^[A-Za-z_][A-Za-z0-9_-]*$/;
+const SAFE_ARIA_LABEL = /^[A-Za-z0-9 _-]{1,60}$/;
 
 function uniqueEarlySelector(selector: string, target: HTMLElement): string | null {
   if (!isSafeEarlySelector(selector)) return null;
@@ -298,6 +306,8 @@ function uniqueEarlySelector(selector: string, target: HTMLElement): string | nu
 function selectorStep(node: Element): string {
   const sid = stableId(node);
   if (sid && SAFE_IDENT.test(sid)) return `${node.localName}#${sid}`;
+  const aria = node.getAttribute("aria-label")?.trim();
+  if (aria && SAFE_ARIA_LABEL.test(aria)) return `${node.localName}[aria-label="${aria}"]`;
   const classes = Array.from(node.classList)
     .filter((name) => name.length <= 40 && SAFE_IDENT.test(name) && !name.includes(":"))
     .slice(0, 2);
@@ -318,6 +328,11 @@ export function earlySelectorFor(node: HTMLElement): string | null {
   if (node.localName === "shreddit-feed") {
     const feed = uniqueEarlySelector("shreddit-feed", node);
     if (feed) return feed;
+  }
+  const aria = node.getAttribute("aria-label")?.trim();
+  if (aria && SAFE_ARIA_LABEL.test(aria)) {
+    const byAria = uniqueEarlySelector(`${node.localName}[aria-label="${aria}"]`, node);
+    if (byAria) return byAria;
   }
   const role = node.getAttribute("role");
   if (role && SAFE_IDENT.test(role)) {

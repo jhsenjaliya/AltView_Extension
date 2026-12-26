@@ -115,9 +115,16 @@ describe("early CSS validation and compilation", () => {
     expect(chooseEarlyCssEntry(cache, "https://www.reddit.com/", null, null, { choice: "built-in", paused: false })).toBeNull();
   });
 
-  it("builds unique safe selectors for id'd and nested shell elements", () => {
-    document.body.innerHTML = '<div id="subgrid-container"><div class="main-container"><main id="main-content"></main></div></div>';
+  it("builds unique safe selectors for id'd, aria-labeled, and nested shell elements", () => {
+    document.body.innerHTML = '<div id="subgrid-container"><div class="main-container"><main id="main-content"></main>' +
+      '<div id="right-sidebar-container"><div id="pdp-right-rail-after-answers">' +
+      '<aside aria-label="Related Posts Section"></aside><aside aria-label="Community information"></aside>' +
+      '</div></div></div></div>';
     expect(earlySelectorFor(document.getElementById("main-content")!)).toBe("main#main-content");
     expect(earlySelectorFor(document.querySelector<HTMLElement>(".main-container")!)).toBe("div.main-container");
+    expect(earlySelectorFor(document.querySelector<HTMLElement>('aside[aria-label="Related Posts Section"]')!))
+      .toBe('aside[aria-label="Related Posts Section"]');
+    expect(earlySelectorFor(document.querySelector<HTMLElement>('aside[aria-label="Community information"]')!))
+      .toBe('aside[aria-label="Community information"]');
   });
 });

@@ -571,4 +571,52 @@ describe("saved views that know what they expect of the page", () => {
     expect(getSpy.mock.calls.length).toBe(readsBefore);
     expect(hidden("feed")).toBe(true);
   });
+
+  it("enables early CSS before running subsequent non-early edits in the same apply pass", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    mockLayoutRects();
+    document.body.innerHTML = '<main id="main-content"><section id="feed"><h2>Feed</h2></section></main>' +
+      '<div id="right-sidebar-container"><h2>Sidebar</h2></div>';
+    const feed = document.getElementById("feed")!;
+    const sidebar = document.getElementById("right-sidebar-container")!;
+    const { anchorFor } = await import("../../src/content/layout-dom");
+    const { pageLayoutKey } = await import("../../src/shared/layout-authoring");
+    const { MIGRATION_KEY, MIGRATION_VERSION } = await import("../../src/shared/layout-store");
+    const pageKey = await pageLayoutKey(location.href);
+    const sideAnchor = anchorFor(sidebar)!;
+    const feedAnchor = anchorFor(feed)!;
+    // Spy on early style state when feed's non-early edit (`collapse`) inserts its toggle.
+    let earlySheetDisabledDuringNonEarlyEdit: boolean | null = null;
+    const origBefore = feed.before.bind(feed);
+    vi.spyOn(feed, "before").mockImplementation((...nodes) => {
+      const early = document.getElementById("altview-early") as HTMLStyleElement | null;
+      if (early) earlySheetDisabledDuringNonEarlyEdit = early.sheet?.disabled ?? false;
+      return origBefore(...nodes);
+    });
+    values = {
+      [MIGRATION_KEY]: { version: MIGRATION_VERSION, skipped: [] },
+      ["altview_site_layouts:" + location.hostname]: [{ id: A, appliesTo: "page", enabled: true, pageKey }],
+      [A]: {
+        layout: {
+          version: 1,
+          name: "Mixed",
+          edits: [
+            { kind: "hide", target: sideAnchor },
+            { kind: "collapse", target: feedAnchor },
+          ],
+          earlySelectors: { [sideAnchor.signature]: "div#right-sidebar-container" },
+        },
+        url: location.href, domain: location.hostname, appliesTo: "page", enabled: true, savedAt: 1, pageKey,
+      },
+    };
+    installChrome(async () => undefined);
+    (chrome.storage.local.get as unknown as ReturnType<typeof vi.fn>).mockImplementation(async (keys: unknown) =>
+      Object.fromEntries([keys].flat().filter((name) => (name as string) in values).map((name) => [name, structuredClone(values[name as string])])));
+
+    await import("../../src/content/layout-authoring");
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.waitFor(() => expect(document.getElementById("altview-early")).not.toBeNull());
+    expect(earlySheetDisabledDuringNonEarlyEdit).toBe(false);
+    expect(feed.style.display).toBe("none");
+  });
 });

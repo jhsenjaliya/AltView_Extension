@@ -251,4 +251,29 @@ describe("resolveAnchorDetailed", () => {
     // An id'd shell div must be deduplicated, never reported as ambiguous (count: 2).
     expect(resolveAnchorDetailed(sidebarAnchor)).toEqual({ element: sidebar, count: 1 });
   });
+
+  it("distinguishes sibling asides by aria-label and anchors shell wrappers across different posts", () => {
+    page('<div id="subgrid-container"><div class="main-container">' +
+      '<main id="main-content"><shreddit-post post-id="t3_first"><h1>Post 1</h1></shreddit-post></main>' +
+      '<div id="right-sidebar-container"><div id="pdp-right-rail-after-answers">' +
+      '<aside aria-label="Related Posts Section"><h3>Related</h3></aside>' +
+      '<aside aria-label="Community information"><h3>kafka</h3></aside>' +
+      '</div></div></div></div>');
+    const shell = document.querySelector<HTMLElement>(".main-container")!;
+    const related = document.querySelector<HTMLElement>('aside[aria-label="Related Posts Section"]')!;
+    const community = document.querySelector<HTMLElement>('aside[aria-label="Community information"]')!;
+    const shellAnchor = anchorFor(shell)!;
+    const relatedAnchor = anchorFor(related)!;
+    const communityAnchor = anchorFor(community)!;
+    expect(shellAnchor).not.toBeNull();
+    expect(relatedAnchor).not.toBeNull();
+    expect(communityAnchor).not.toBeNull();
+    expect(relatedAnchor.signature).not.toBe(communityAnchor.signature);
+
+    // Swap the post inside <main> (simulating navigating from BMAD_Method to kafkalens or home).
+    document.querySelector("shreddit-post")!.setAttribute("post-id", "t3_second");
+    expect(resolveAnchorDetailed(shellAnchor)).toEqual({ element: shell, count: 1 });
+    expect(resolveAnchorDetailed(relatedAnchor)).toEqual({ element: related, count: 1 });
+    expect(resolveAnchorDetailed(communityAnchor)).toEqual({ element: community, count: 1 });
+  });
 });
