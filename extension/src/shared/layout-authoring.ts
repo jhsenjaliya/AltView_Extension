@@ -1,4 +1,5 @@
 import { readBaseline, readFingerprint, type ElementFingerprint, type PageBaseline } from "./fingerprint";
+import { readEarlySelectors } from "./early-css";
 
 declare const __ALTVIEW_TEST_BUILD__: boolean;
 
@@ -72,6 +73,8 @@ export interface SavedLayout {
   /** What each anchored element looked like when saved, keyed by anchor signature. */
   fingerprints?: Record<string, ElementFingerprint>;
   baseline?: PageBaseline;
+  /** Safe structural CSS selectors for pre-paint application, keyed by anchor signature. */
+  earlySelectors?: Record<string, string>;
 }
 
 export interface EditorStatus {
@@ -323,6 +326,8 @@ export function readLayout(value: unknown): SavedLayout | null {
   if (fingerprints) layout.fingerprints = fingerprints;
   const baseline = readBaseline((value as Partial<SavedLayout>).baseline);
   if (baseline) layout.baseline = baseline;
+  const earlySelectors = readEarlySelectors((value as Partial<SavedLayout>).earlySelectors, clean);
+  if (earlySelectors) layout.earlySelectors = earlySelectors;
   return layout;
 }
 

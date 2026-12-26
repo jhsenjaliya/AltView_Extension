@@ -241,6 +241,15 @@
         "https://www.reddit.com/*"
       ],
       "js": [
+        "early.js"
+      ],
+      "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "https://www.reddit.com/*"
+      ],
+      "js": [
         "authoring.js"
       ],
       "run_at": "document_end"

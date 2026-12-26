@@ -8,6 +8,7 @@ import { editAnchors, type LayoutAnchor, type LayoutEdit, type SavedLayout } fro
 import type { AppliesTo, LayoutEntry } from "../shared/layout-store";
 import { checkView, viewBlocked, type ElementHealth } from "./drift";
 import { captureLayoutFingerprints } from "./fingerprint-capture";
+import { captureEarlySelectors } from "./layout-dom";
 import { runRepairAttempt, type Chooser } from "./repair";
 
 /** A view is judged no earlier than this long after the page loaded, so lazily loaded elements have arrived. */
@@ -263,10 +264,12 @@ export class HealRuntime {
     this.backfilled.add(entry.id);
     const captured = captureLayoutFingerprints(entry.layout.edits);
     if (!captured || !Object.keys(captured.fingerprints).length) return;
+    const earlySelectors = entry.layout.earlySelectors ? null : captureEarlySelectors(entry.layout.edits);
     try {
       await this.send({
         type: "ALTVIEW_AUTHORING_BACKFILL", url: location.href, id: entry.id, edits: entry.layout.edits,
         fingerprints: captured.fingerprints, baseline: captured.baseline,
+        ...(earlySelectors ? { earlySelectors } : {}),
       });
     } catch {
       // The view works without a fingerprint; the next page load tries again.

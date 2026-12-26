@@ -1,10 +1,11 @@
 import { normalizeSiteDomain } from "../shared/domain-settings";
+import { buildEarlyCssCache, earlyCssKey, readEarlySelectors } from "../shared/early-css";
 import { healKey, readHealState, withoutView } from "../shared/heal-store";
 import {
   REDDIT_HOST_PERMISSION, REDDIT_SCRIPT_ID, authoringUrl, editAnchors, legacyRedditLayoutKey, pageLayoutKey, readLayout,
 } from "../shared/layout-authoring";
 import {
-  APPLIES_TO, indexEntryFor, MAX_LAYOUTS_PER_SITE, MIGRATION_KEY, MIGRATION_VERSION, newLayoutId, planMigration,
+  APPLIES_TO, indexEntryFor, listLayoutEntries, MAX_LAYOUTS_PER_SITE, MIGRATION_KEY, MIGRATION_VERSION, newLayoutId, planMigration,
   planPageMigration, readDescription, readLayoutRecord, readMigrationMarker, isDeletedPage, readSiteIndex, removeIndexEntry, shouldInjectAuthoring,
   siteIndexKey, upsertIndexEntry, withoutGhostIds, type AppliesTo, type LayoutEntry, type LayoutRecord, type SiteIndexEntry,
 } from "../shared/layout-store";
@@ -43,12 +44,26 @@ export function installLayoutAuthoring(): void {
     }
   }
 
+  async function syncEarlyCss(domain: string): Promise<void> {
+    try {
+      const index = await liveIndex(siteIndexKey(domain));
+      const records = index.length ? await storage().get(index.map(({ id }) => id)) : {};
+      const cache = buildEarlyCssCache(listLayoutEntries(records));
+      const key = earlyCssKey(domain);
+      if (cache.entries.length) await storage().set({ [key]: cache });
+      else await storage().remove(key);
+    } catch {
+      // Pre-paint CSS is a best-effort optimization; authoring.js still applies the layout.
+    }
+  }
+
   async function writeRecord(id: string, record: LayoutRecord, extra: Record<string, unknown> = {}): Promise<void> {
     const key = siteIndexKey(record.domain);
     const index = await liveIndex(key);
     await storage().set({
       [id]: record, [key]: upsertIndexEntry(index, indexEntryFor({ id, ...record })), ...extra,
     });
+    await syncEarlyCss(record.domain);
   }
 
   // Older builds kept layouts under per-page and per-feed keys. Copy them to the current format
@@ -179,6 +194,7 @@ export function installLayoutAuthoring(): void {
       }
       await storage().remove(id);
       await clearHealShapes(record.domain, id);
+      await syncEarlyCss(record.domain);
     } else if (action === "enabled" && typeof message.enabled === "boolean") {
       const changes: Record<string, unknown> = {
         [id]: { ...record, enabled: message.enabled }, [indexKey]: upsertIndexEntry(index, { ...indexEntryFor(entry), enabled: message.enabled }),
@@ -190,6 +206,7 @@ export function installLayoutAuthoring(): void {
         changes[viewKey] = { ...pageView, paused: !message.enabled };
       }
       await storage().set(changes);
+      await syncEarlyCss(record.domain);
     } else if (action === "describe") {
       const description = readDescription(message.description);
       const auto = message.auto === true;
@@ -204,6 +221,7 @@ export function installLayoutAuthoring(): void {
       await storage().set({
         [id]: { ...record, appliesTo }, [indexKey]: upsertIndexEntry(index, { ...indexEntryFor(entry), appliesTo }),
       });
+      await syncEarlyCss(record.domain);
     } else {
       return { ok: false };
     }
@@ -211,9 +229,8 @@ export function installLayoutAuthoring(): void {
   }
 
   /**
-   * Gives a view saved before fingerprints existed its fingerprints and baseline, and nothing else. The page
-   * describes the view it saw; this re-reads the record and writes only if it still has none and the same edits,
-   * so a save made meanwhile (here, in the same queue) is never overwritten.
+   * Gives a saved view its fingerprints, baseline, and/or safe pre-paint CSS selectors without
+   * overwriting edits saved elsewhere: re-reads the record and writes only missing fields.
    */
   async function backfill(message: Record<string, unknown>, sender: URL): Promise<Record<string, unknown>> {
     const id = message.id;
@@ -221,14 +238,30 @@ export function installLayoutAuthoring(): void {
     if (!isLayoutId(id) || !domain) return { ok: false };
     const stored = (await storage().get(id))[id] as Record<string, unknown> | undefined;
     const record = readLayoutRecord(stored);
-    if (!stored || !record || record.domain !== domain || record.layout.fingerprints) return { ok: false };
-    const sent = readLayout({ ...record.layout, edits: message.edits, fingerprints: message.fingerprints, baseline: message.baseline });
-    const anchors = new Set(record.layout.edits.flatMap(editAnchors).map(({ signature }) => signature));
-    if (!sent || !same(sent.edits, record.layout.edits) || !sent.baseline || !anchors.size ||
-        Object.keys(sent.fingerprints ?? {}).length !== anchors.size) return { ok: false };
-    await storage().set({
-      [id]: { ...stored, layout: { ...(stored.layout as Record<string, unknown>), fingerprints: sent.fingerprints, baseline: sent.baseline } },
+    if (!stored || !record || record.domain !== domain) return { ok: false };
+    const sent = readLayout({
+      ...record.layout,
+      edits: message.edits,
+      fingerprints: message.fingerprints,
+      baseline: message.baseline,
+      earlySelectors: message.earlySelectors,
     });
+    if (!sent || !same(sent.edits, record.layout.edits)) return { ok: false };
+    const layoutPatch: Record<string, unknown> = {};
+    if (!record.layout.fingerprints && sent.fingerprints && sent.baseline) {
+      const anchors = new Set(record.layout.edits.flatMap(editAnchors).map(({ signature }) => signature));
+      if (anchors.size && Object.keys(sent.fingerprints).length === anchors.size) {
+        layoutPatch.fingerprints = sent.fingerprints;
+        layoutPatch.baseline = sent.baseline;
+      }
+    }
+    const earlySelectors = !record.layout.earlySelectors ? readEarlySelectors(message.earlySelectors, record.layout.edits) : null;
+    if (earlySelectors) layoutPatch.earlySelectors = earlySelectors;
+    if (!Object.keys(layoutPatch).length) return { ok: false };
+    await storage().set({
+      [id]: { ...stored, layout: { ...(stored.layout as Record<string, unknown>), ...layoutPatch } },
+    });
+    if (earlySelectors) await syncEarlyCss(record.domain);
     return { ok: true };
   }
 

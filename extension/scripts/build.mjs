@@ -43,6 +43,7 @@ async function buildAll() {
       background: path.join(root, "src/background/service-worker.ts"),
       options: path.join(root, "src/settings/options.ts"),
       authoring: path.join(root, "src/content/layout-authoring.ts"),
+      early: path.join(root, "src/content/early-inject.ts"),
     },
     outdir: dist,
     bundle: true,
@@ -86,6 +87,8 @@ async function buildAll() {
     "options.js.map",
     "authoring.js",
     "authoring.js.map",
+    "early.js",
+    "early.js.map",
   ]) {
     await cp(path.join(dist, file), path.join(root, file));
   }

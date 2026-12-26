@@ -5,6 +5,7 @@ import {
   APPLIES_TO, chooseLayout, isDeletedPage, listLayoutEntries, MAX_DESCRIPTION_LENGTH, MIGRATION_KEY, MIGRATION_VERSION,
   pageContext, readDescription, readMigrationMarker, readSiteIndex, siteIndexKey, type AppliesTo, type LayoutEntry,
 } from "../shared/layout-store";
+import { compileLayoutEarlyCss, EARLY_STYLE_ID, isEditFullyCoveredByEarlyCss } from "../shared/early-css";
 import {
   MAX_FILTER_WORDS,
   MAX_FILTER_WORD_LENGTH,
@@ -43,10 +44,10 @@ import { captureLayoutFingerprints } from "./fingerprint-capture";
 import { appliedAnchorIds, HealRuntime, substituteAnchors, type BrokenElement } from "./heal-runtime";
 import { chooseCandidate } from "./repair-model";
 import {
-  adjustableBlock, anchorFor, applyEdit, canAdjustGeometry, canGrid, canPin, canRelocate, describeBlock, EDITOR_HOST,
-  elementDescription, insertionIndex, invalidateAnchorCache, isPageElement, isPlainText, listItems, movablePeers,
-  pageParent, pageStructure, pageChildren, pageTarget, plainTextOf, relocationTargets, withAnchorCache,
-  type AnchorCacheStats,
+  adjustableBlock, anchorFor, applyEdit, canAdjustGeometry, canGrid, canPin, canRelocate, captureEarlySelectors,
+  describeBlock, EDITOR_HOST, elementDescription, insertionIndex, invalidateAnchorCache, isPageElement, isPlainText,
+  listItems, movablePeers, pageParent, pageStructure, pageChildren, pageTarget, plainTextOf, relocationTargets,
+  resolveAnchor, withAnchorCache, type AnchorCacheStats,
 } from "./layout-dom";
 import { inspectGeometry, previewGeometry, type ElementGeometry } from "./layout-geometry";
 
@@ -347,17 +348,43 @@ function stripHealFields(value: unknown): unknown {
   const record = value as Record<string, unknown>;
   const layout = record.layout;
   if (!layout || typeof layout !== "object") return value;
-  const { fingerprints: _fp, baseline: _bl, ...restLayout } = layout as Record<string, unknown>;
+  const { fingerprints: _fp, baseline: _bl, earlySelectors: _es, ...restLayout } = layout as Record<string, unknown>;
   return { ...record, layout: restLayout };
 }
 
-/** True when a storage update only added fingerprints/baseline to an existing layout record. */
+/** True when a storage update only added fingerprints, baseline, or earlySelectors to an existing layout record. */
 function isBackfillOnlyChange(change: chrome.storage.StorageChange): boolean {
   if (!change.oldValue || !change.newValue) return false;
   const oldLayout = (change.oldValue as Record<string, unknown>).layout as Record<string, unknown> | undefined;
   const newLayout = (change.newValue as Record<string, unknown>).layout as Record<string, unknown> | undefined;
-  if (!oldLayout || !newLayout || oldLayout.fingerprints || !newLayout.fingerprints) return false;
+  if (!oldLayout || !newLayout) return false;
+  const addedFp = !oldLayout.fingerprints && Boolean(newLayout.fingerprints);
+  const addedSel = !oldLayout.earlySelectors && Boolean(newLayout.earlySelectors);
+  if (!addedFp && !addedSel) return false;
   return JSON.stringify(stripHealFields(change.oldValue)) === JSON.stringify(stripHealFields(change.newValue));
+}
+
+function getEarlyStyle(): HTMLStyleElement | null {
+  return document.getElementById(EARLY_STYLE_ID) as HTMLStyleElement | null;
+}
+
+function removeEarlyStyle(): void {
+  getEarlyStyle()?.remove();
+}
+
+function setEarlyStyle(id: string, css: string): void {
+  const existing = getEarlyStyle();
+  if (existing) {
+    if (existing.dataset.altviewEarly !== id) existing.dataset.altviewEarly = id;
+    if (existing.textContent !== css) existing.textContent = css;
+    if (existing.sheet) existing.sheet.disabled = false;
+    return;
+  }
+  const style = document.createElement("style");
+  style.id = EARLY_STYLE_ID;
+  style.dataset.altviewEarly = id;
+  style.textContent = css;
+  (document.head ?? document.documentElement).append(style);
 }
 
 function recordPerfMeasure(name: string, startMs: number, detail: Record<string, unknown>): void {
@@ -414,6 +441,7 @@ class LayoutEditor {
   private resizeTimer = 0;
   private pendingSpaObserver: MutationObserver | null = null;
   private pendingSpaTimer = 0;
+  private readonly backfilledEarly = new Set<string>();
   private enabled = false;
   private siteOff = false;
   private picking = false;
@@ -643,14 +671,15 @@ class LayoutEditor {
     this.similarIds = new Set();
     this.original = false;
     this.resetDraft();
-    this.clearApplied();
+    const app = document.querySelector("shreddit-app");
+    const keepEarlyForSpa = Boolean(app && !samePathAndSearch(previousUrl, this.lastUrl));
+    this.clearApplied(keepEarlyForSpa);
     setLayoutEditorActive(false);
     this.key = this.legacyKey = null;
     this.render();
     // Reddit updates location.href before fetching and swapping <shreddit-app>'s page DOM.
     // Wait for <shreddit-app> to commit the new page so the destination layout never flashes on the old page.
-    const app = document.querySelector("shreddit-app");
-    if (app && !samePathAndSearch(previousUrl, this.lastUrl)) {
+    if (keepEarlyForSpa && app) {
       this.waitForSpaSwap(app, shredditPageState(app), this.lastUrl);
     } else {
       void this.loadScope();
@@ -971,7 +1000,7 @@ class LayoutEditor {
     this.render();
   }
 
-  private clearApplied(): void {
+  private clearApplied(keepEarly = false): void {
     this.clearProposal();
     for (const { ledger } of this.retained.reverse()) ledger.restore();
     this.retained = [];
@@ -979,20 +1008,39 @@ class LayoutEditor {
     this.appliedAnchors = undefined;
     for (const outline of this.changed.values()) outline.remove();
     this.changed.clear();
+    if (!keepEarly) removeEarlyStyle();
+  }
+
+  private backfillEarlySelectors(entry: LayoutEntry): void {
+    if (entry.layout.earlySelectors || this.backfilledEarly.has(entry.id)) return;
+    if (!entry.layout.edits.some((edit) => edit.kind === "hide" || edit.kind === "style")) return;
+    this.backfilledEarly.add(entry.id);
+    const earlySelectors = captureEarlySelectors(entry.layout.edits);
+    if (!earlySelectors) return;
+    void chrome.runtime.sendMessage({
+      type: "ALTVIEW_AUTHORING_BACKFILL", url: location.href, id: entry.id, edits: entry.layout.edits, earlySelectors,
+    }).catch(() => {});
   }
 
   private applyView(attempt = 0): number {
     const totalStart = performance.now();
-    this.clearApplied();
+    // Temporarily disable pre-paint CSS so clean-page checks, geometry, and drift detection see native layout.
+    const early = getEarlyStyle();
+    if (early?.sheet) early.sheet.disabled = true;
+    this.clearApplied(true);
     this.incomplete = false;
     if (!this.active) this.applied = null;
-    if (!this.enabled || this.comparing) return 0;
+    if (!this.enabled || this.comparing) {
+      removeEarlyStyle();
+      return 0;
+    }
     if (!pageTarget()) {
       this.incomplete = !this.active;
       return 0;
     }
     const anchorStats: AnchorCacheStats = { lookups: 0, hits: 0, tagScans: 0, skippedOverBudget: 0 };
     if (this.active) {
+      removeEarlyStyle();
       const editsStart = performance.now();
       withAnchorCache(() => {
         for (const edit of this.draft) {
@@ -1054,6 +1102,7 @@ class LayoutEditor {
       this.healTargets.clear();
       this.healSkipped.clear();
       if (choice !== "layout") {
+        removeEarlyStyle();
         // The user switched to the original page: no drift check should run for views that are not shown.
         if (this.original) this.heal.abort();
         // A page with the same structure can still be loading.
@@ -1062,6 +1111,7 @@ class LayoutEditor {
       }
       this.incomplete = true;
       const domain = normalizeSiteDomain(location.hostname);
+      let activeEarlyCss: string | null = null;
       for (const entry of ordered) {
         // A view with fingerprints knows what it expects of the page: one that no longer matches is left off
         // (the site's own layout stays). Hits and failures are only recorded later, at the idle check, so an
@@ -1082,9 +1132,22 @@ class LayoutEditor {
           // The page is still unedited here, which is when an old view's elements can be described.
           void this.heal.backfill(entry);
         }
+        // Upgrade older saved layouts that already have fingerprints with safe pre-paint CSS selectors.
+        if (entry.layout.fingerprints) this.backfillEarlySelectors(entry);
         checkMs += performance.now() - checkStart;
+        const rebound = anchors && anchors.size ? new Set(anchors.keys()) : undefined;
+        const earlyCss = compileLayoutEarlyCss(entry, rebound);
         const editsStart = performance.now();
         for (const edit of entry.layout.edits) {
+          // Edits fully covered by pre-paint CSS skip redundant inline writes so SPA attribute
+          // scoping (e.g. shreddit-app[pagetype=...]) toggles atomically on navigation.
+          if (earlyCss && isEditFullyCoveredByEarlyCss(edit, entry.layout.earlySelectors, rebound)) {
+            const resolvedEdit = anchors ? substituteAnchors(edit, anchors) : edit;
+            const node = resolvedEdit.kind === "page" ? document.body :
+              "target" in resolvedEdit && resolvedEdit.target ? resolveAnchor(resolvedEdit.target) : null;
+            if (node) this.retain({ edit, node, ledger: new TransactionLedger() });
+            continue;
+          }
           const applied = this.tryEdit(edit, anchors);
           if (applied) {
             this.retain(applied);
@@ -1098,15 +1161,18 @@ class LayoutEditor {
         const exact = entry.pageKey === this.key || (entry.legacyKey && entry.legacyKey === this.legacyKey);
         const fits = byKind.has(entry.id) ? this.retained.length > 0 : this.retained.length === entry.layout.edits.length;
         if (entry.appliesTo === "similar" && !exact && !fits) {
-          this.clearApplied();
+          this.clearApplied(true);
           invalidateAnchorCache(true);
           continue;
         }
         this.applied = entry;
         this.appliedAnchors = anchors;
+        activeEarlyCss = earlyCss;
         this.incomplete = this.retained.length < entry.layout.edits.length;
         break;
       }
+      if (this.applied && activeEarlyCss) setEarlyStyle(this.applied.id, activeEarlyCss);
+      else removeEarlyStyle();
       // A repair reads the site's own layout; once a view's edits are on the page it must stop.
       if (this.retained.length > 0) this.heal.abortRepair();
       if (this.healTargets.size) this.heal.scheduleIdle(() => void this.healIdle());
@@ -2455,6 +2521,8 @@ class LayoutEditor {
       layout.fingerprints = captured.fingerprints;
       layout.baseline = captured.baseline;
     }
+    const earlySelectors = captureEarlySelectors(layout.edits);
+    if (earlySelectors) layout.earlySelectors = earlySelectors;
     if (this.applyView() !== this.draft.length) {
       this.message = "Some edited elements changed. Undo those edits before saving.";
       this.render();

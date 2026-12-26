@@ -1,6 +1,7 @@
 import {
   editAnchors, type Enhancement, type GridColumns, type LayoutAnchor, type LayoutEdit, type PageTheme, type StylePreset,
 } from "../shared/layout-authoring";
+import { isSafeEarlySelector } from "../shared/early-css";
 import { SEPIA_AMOUNT, SEPIA_COUNTER_ID, sepiaCounterSvg } from "../shared/theme-filters";
 import { TransactionLedger } from "./adapters/transaction-ledger";
 import { applyGeometry, inspectGeometry } from "./layout-geometry";
@@ -280,6 +281,77 @@ export function resolveAnchorDetailed(anchor: LayoutAnchor): { element: HTMLElem
 
 export function resolveAnchor(anchor: LayoutAnchor): HTMLElement | null {
   return resolveAnchorDetailed(anchor).element;
+}
+
+const SAFE_IDENT = /^[A-Za-z_][A-Za-z0-9_-]*$/;
+
+function uniqueEarlySelector(selector: string, target: HTMLElement): string | null {
+  if (!isSafeEarlySelector(selector)) return null;
+  try {
+    const matches = target.ownerDocument.querySelectorAll(selector);
+    return matches.length === 1 && matches[0] === target ? selector : null;
+  } catch {
+    return null;
+  }
+}
+
+function selectorStep(node: Element): string {
+  const sid = stableId(node);
+  if (sid && SAFE_IDENT.test(sid)) return `${node.localName}#${sid}`;
+  const classes = Array.from(node.classList)
+    .filter((name) => name.length <= 40 && SAFE_IDENT.test(name) && !name.includes(":"))
+    .slice(0, 2);
+  return classes.length ? `${node.localName}.${classes.join(".")}` : node.localName;
+}
+
+/**
+ * Generates a short, strict, uniquely-matching structural CSS selector for pre-paint injection,
+ * or null when no safe unique selector can be constructed without positional pseudo-classes.
+ */
+export function earlySelectorFor(node: HTMLElement): string | null {
+  if (!node.isConnected) return null;
+  const sid = stableId(node);
+  if (sid && SAFE_IDENT.test(sid)) {
+    const byId = uniqueEarlySelector(`${node.localName}#${sid}`, node);
+    if (byId) return byId;
+  }
+  if (node.localName === "shreddit-feed") {
+    const feed = uniqueEarlySelector("shreddit-feed", node);
+    if (feed) return feed;
+  }
+  const role = node.getAttribute("role");
+  if (role && SAFE_IDENT.test(role)) {
+    const byRole = uniqueEarlySelector(`${node.localName}[role="${role}"]`, node);
+    if (byRole) return byRole;
+  }
+  const direct = uniqueEarlySelector(selectorStep(node), node);
+  if (direct) return direct;
+
+  const parts = [selectorStep(node)];
+  let current = node.parentElement;
+  for (let depth = 0; depth < 4 && current && current !== node.ownerDocument.body; depth++, current = current.parentElement) {
+    const step = selectorStep(current);
+    parts.unshift(step);
+    const candidate = parts.join(" > ");
+    const matched = uniqueEarlySelector(candidate, node);
+    if (matched) return matched;
+    const parentId = stableId(current);
+    if (parentId && SAFE_IDENT.test(parentId)) break;
+  }
+  return null;
+}
+
+/** Captures safe structural CSS selectors for anchors referenced by CSS-expressible edits. */
+export function captureEarlySelectors(edits: LayoutEdit[]): Record<string, string> | null {
+  const selectors: Record<string, string> = {};
+  for (const edit of edits) {
+    if (edit.kind !== "hide" && edit.kind !== "style") continue;
+    if (selectors[edit.target.signature]) continue;
+    const node = resolveAnchor(edit.target);
+    const selector = node ? earlySelectorFor(node) : null;
+    if (selector) selectors[edit.target.signature] = selector;
+  }
+  return Object.keys(selectors).length ? selectors : null;
 }
 
 export function anchorFor(node: HTMLElement): LayoutAnchor | null {
