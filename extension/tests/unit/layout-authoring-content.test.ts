@@ -476,4 +476,99 @@ describe("saved views that know what they expect of the page", () => {
     expect(promo.style.display).toBe("none");
     expect(JSON.stringify(values[healKey()] ?? null)).not.toContain("lastFailure");
   });
+
+  it("waits for shreddit-app to swap on Reddit SPA navigation before applying the destination layout", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    mockLayoutRects();
+    document.body.innerHTML = '<shreddit-app pagetype="popular" routename="frontpage" correlation-id="c1">' +
+      '<main id="main-content"><div id="target"><h2>Content</h2></div></main></shreddit-app>';
+    const target = document.getElementById("target")!;
+    const app = document.querySelector("shreddit-app")!;
+    const { anchorFor } = await import("../../src/content/layout-dom");
+    const { pageLayoutKey } = await import("../../src/shared/layout-authoring");
+    const { MIGRATION_KEY, MIGRATION_VERSION } = await import("../../src/shared/layout-store");
+    const postUrl = new URL("/r/BMAD_Method/comments/1qepz7w/so_many_methodologies/", location.origin).href;
+    const postKey = await pageLayoutKey(postUrl);
+    const edits = [{ kind: "style", target: anchorFor(target)!, preset: { width: "wide" } }];
+    values = {
+      [MIGRATION_KEY]: { version: MIGRATION_VERSION, skipped: [] },
+      ["altview_site_layouts:" + location.hostname]: [{ id: A, appliesTo: "page", enabled: true, pageKey: postKey }],
+      [A]: {
+        layout: { version: 1, name: "Wide post", edits },
+        url: postUrl, domain: location.hostname, appliesTo: "page", enabled: true, savedAt: 1, pageKey: postKey,
+      },
+    };
+    installChrome(async () => undefined);
+    const getSpy = chrome.storage.local.get as unknown as ReturnType<typeof vi.fn>;
+    getSpy.mockImplementation(async (keys: unknown) =>
+      Object.fromEntries([keys].flat().filter((name) => (name as string) in values).map((name) => [name, structuredClone(values[name as string])])));
+
+    await import("../../src/content/layout-authoring");
+    await vi.waitFor(() => expect(getSpy.mock.calls.length).toBe(2));
+    const callsAfterStart = getSpy.mock.calls.length;
+
+    // A normal non-persisted pageshow must not trigger a redundant scope reload.
+    window.dispatchEvent(new Event("pageshow"));
+    await vi.advanceTimersByTimeAsync(10);
+    expect(getSpy.mock.calls.length).toBe(callsAfterStart);
+
+    // Navigate to the post URL while <shreddit-app> still renders the old page.
+    const originalUrl = location.href;
+    history.pushState({}, "", postUrl);
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    await vi.advanceTimersByTimeAsync(200);
+    expect(target.style.width).toBe("");
+
+    // Once Reddit swaps <shreddit-app>'s attributes, the post layout applies immediately.
+    app.setAttribute("pagetype", "post_detail");
+    app.setAttribute("routename", "post_page");
+    app.setAttribute("correlation-id", "c2");
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.waitFor(() => expect(target.style.width).toBe("100%"));
+
+    // Restore URL for following tests.
+    history.replaceState({}, "", originalUrl);
+  });
+
+  it("does not reload and re-apply when storage only receives backfilled fingerprints", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    mockLayoutRects();
+    document.body.innerHTML = HTML;
+    const { anchorFor } = await import("../../src/content/layout-dom");
+    const { captureLayoutFingerprints } = await import("../../src/content/fingerprint-capture");
+    const { pageLayoutKey } = await import("../../src/shared/layout-authoring");
+    const { MIGRATION_KEY, MIGRATION_VERSION } = await import("../../src/shared/layout-store");
+    const pageKey = await pageLayoutKey(location.href);
+    const edits = [{ kind: "hide", target: anchorFor(document.getElementById("feed")!)! }];
+    const baseRecord = {
+      layout: { version: 1, name: "Hide feed", edits },
+      url: location.href, domain: location.hostname, appliesTo: "page", enabled: true, savedAt: 1, pageKey,
+    };
+    const captured = captureLayoutFingerprints(edits as never)!;
+    values = {
+      [MIGRATION_KEY]: { version: MIGRATION_VERSION, skipped: [] },
+      ["altview_site_layouts:" + location.hostname]: [{ id: A, appliesTo: "page", enabled: true, pageKey }],
+      [A]: baseRecord,
+    };
+    let onStorage: ((changes: Record<string, chrome.storage.StorageChange>, area: string) => void) | null = null;
+    installChrome(async () => undefined);
+    (chrome.storage.onChanged.addListener as unknown as ReturnType<typeof vi.fn>).mockImplementation((fn) => {
+      onStorage = fn;
+    });
+    const getSpy = chrome.storage.local.get as unknown as ReturnType<typeof vi.fn>;
+    getSpy.mockImplementation(async (keys: unknown) =>
+      Object.fromEntries([keys].flat().filter((name) => (name as string) in values).map((name) => [name, structuredClone(values[name as string])])));
+
+    await import("../../src/content/layout-authoring");
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.waitFor(() => expect(hidden("feed")).toBe(true));
+    const readsBefore = getSpy.mock.calls.length;
+
+    onStorage!({
+      [A]: { oldValue: baseRecord, newValue: { ...baseRecord, layout: { ...baseRecord.layout, ...captured } } },
+    }, "local");
+    await vi.advanceTimersByTimeAsync(20);
+    expect(getSpy.mock.calls.length).toBe(readsBefore);
+    expect(hidden("feed")).toBe(true);
+  });
 });

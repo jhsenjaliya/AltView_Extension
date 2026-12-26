@@ -325,6 +325,40 @@ interface ApplyMetrics {
 
 const STRUCTURAL_EDITS = new Set<LayoutEdit["kind"]>(["move", "relocate", "text", "enhance"]);
 const SLOW_APPLY_LOG_MS = 50;
+const SPA_SWAP_ATTRS = ["pagetype", "routename", "correlation-id", "serverrenderid"];
+const SPA_SWAP_TIMEOUT_MS = 1800;
+
+function shredditPageState(app: Element): string {
+  return SPA_SWAP_ATTRS.map((attr) => app.getAttribute(attr) ?? "").join("|");
+}
+
+function samePathAndSearch(a: string, b: string): boolean {
+  try {
+    const first = new URL(a);
+    const second = new URL(b);
+    return first.origin === second.origin && first.pathname === second.pathname && first.search === second.search;
+  } catch {
+    return false;
+  }
+}
+
+function stripHealFields(value: unknown): unknown {
+  if (!value || typeof value !== "object") return value;
+  const record = value as Record<string, unknown>;
+  const layout = record.layout;
+  if (!layout || typeof layout !== "object") return value;
+  const { fingerprints: _fp, baseline: _bl, ...restLayout } = layout as Record<string, unknown>;
+  return { ...record, layout: restLayout };
+}
+
+/** True when a storage update only added fingerprints/baseline to an existing layout record. */
+function isBackfillOnlyChange(change: chrome.storage.StorageChange): boolean {
+  if (!change.oldValue || !change.newValue) return false;
+  const oldLayout = (change.oldValue as Record<string, unknown>).layout as Record<string, unknown> | undefined;
+  const newLayout = (change.newValue as Record<string, unknown>).layout as Record<string, unknown> | undefined;
+  if (!oldLayout || !newLayout || oldLayout.fingerprints || !newLayout.fingerprints) return false;
+  return JSON.stringify(stripHealFields(change.oldValue)) === JSON.stringify(stripHealFields(change.newValue));
+}
 
 function recordPerfMeasure(name: string, startMs: number, detail: Record<string, unknown>): void {
   try {
@@ -378,6 +412,8 @@ class LayoutEditor {
   private scopeLoad = 0;
   private replayTimer = 0;
   private resizeTimer = 0;
+  private pendingSpaObserver: MutationObserver | null = null;
+  private pendingSpaTimer = 0;
   private enabled = false;
   private siteOff = false;
   private picking = false;
@@ -546,10 +582,14 @@ class LayoutEditor {
     window.addEventListener("pagehide", () => {
       window.clearTimeout(this.replayTimer);
       window.clearTimeout(this.resizeTimer);
+      this.clearPendingSpa();
       this.heal.abort();
       this.cancel();
     }, { signal });
-    window.addEventListener("pageshow", () => void this.loadScope(), { signal });
+    window.addEventListener("pageshow", (event) => {
+      // Only re-load on bfcache restore; on document_end loads pageshow fires after startup already ran.
+      if (event.persisted) void this.loadScope();
+    }, { signal });
     window.addEventListener("popstate", () => this.onRoute(), { signal });
     (window as Window & { navigation?: EventTarget }).navigation?.addEventListener("currententrychange", () => this.onRoute(), { signal });
     chrome.storage.onChanged.addListener(this.onStorage);
@@ -561,11 +601,36 @@ class LayoutEditor {
     return this.root.querySelector<T>(selector)!;
   }
 
+  private clearPendingSpa(): void {
+    this.pendingSpaObserver?.disconnect();
+    this.pendingSpaObserver = null;
+    window.clearTimeout(this.pendingSpaTimer);
+    this.pendingSpaTimer = 0;
+  }
+
+  private waitForSpaSwap(app: Element, before: string, href: string): void {
+    this.clearPendingSpa();
+    const generation = ++this.scopeLoad;
+    const finish = () => {
+      this.clearPendingSpa();
+      if (generation !== this.scopeLoad || location.href !== href) return;
+      void this.loadScope();
+    };
+    const observer = new MutationObserver(() => {
+      if (shredditPageState(app) !== before) finish();
+    });
+    observer.observe(app, { attributes: true, attributeFilter: SPA_SWAP_ATTRS });
+    this.pendingSpaObserver = observer;
+    this.pendingSpaTimer = window.setTimeout(finish, SPA_SWAP_TIMEOUT_MS);
+  }
+
   private onRoute(): boolean {
     if (location.href === this.lastUrl) return false;
+    const previousUrl = this.lastUrl;
     this.lastUrl = location.href;
     window.clearTimeout(this.replayTimer);
     window.clearTimeout(this.resizeTimer);
+    this.clearPendingSpa();
     this.heal.newPage();
     this.healTargets.clear();
     this.healSkipped.clear();
@@ -582,15 +647,25 @@ class LayoutEditor {
     setLayoutEditorActive(false);
     this.key = this.legacyKey = null;
     this.render();
-    void this.loadScope();
+    // Reddit updates location.href before fetching and swapping <shreddit-app>'s page DOM.
+    // Wait for <shreddit-app> to commit the new page so the destination layout never flashes on the old page.
+    const app = document.querySelector("shreddit-app");
+    if (app && !samePathAndSearch(previousUrl, this.lastUrl)) {
+      this.waitForSpaSwap(app, shredditPageState(app), this.lastUrl);
+    } else {
+      void this.loadScope();
+    }
     return true;
   }
 
   private onStorage = (changes: { [key: string]: chrome.storage.StorageChange }, area: string): void => {
     const domain = normalizeSiteDomain(location.hostname);
-    const relevant = area === "local" && Object.keys(changes).some((key) => isLayoutId(key) ||
+    const relevant = area === "local" && Object.keys(changes).some((key) =>
+      (isLayoutId(key) && !isBackfillOnlyChange(changes[key])) ||
       (domain && key === siteIndexKey(domain)) || (this.key && (key === this.key + PAGE_VIEW_SUFFIX || key === this.key)));
-    if (relevant || (area === "sync" && changes[STORAGE_KEYS.USER_PREFERENCES])) void this.loadScope();
+    if (relevant || (area === "sync" && changes[STORAGE_KEYS.USER_PREFERENCES])) {
+      if (!this.pendingSpaObserver) void this.loadScope();
+    }
   };
 
   /** Never rejects: the background worker or storage can be unreachable (for example after an extension reload). */
@@ -761,7 +836,7 @@ class LayoutEditor {
     if (sender.id !== chrome.runtime.id || !message || typeof message !== "object") return false;
     const data = message as Record<string, unknown>;
     if (!sender.tab && data.type === "ALTVIEW_AUTHORING_ROUTE") {
-      if (!this.onRoute() && !this.key) void this.loadScope();
+      if (!this.onRoute() && !this.key && !this.pendingSpaObserver) void this.loadScope();
       return false;
     }
     if (sender.url?.split(/[?#]/, 1)[0] !== chrome.runtime.getURL("config.html")) return false;
@@ -773,6 +848,7 @@ class LayoutEditor {
       return false;
     }
     if (data.command === "start") {
+      this.clearPendingSpa();
       void this.loadScope().then(() => {
         if (data.url !== location.href) {
           reply({ ok: false, reason: "The URL changed. Try again on the new page." });
@@ -830,6 +906,7 @@ class LayoutEditor {
   };
 
   private begin(editId?: string): void {
+    this.clearPendingSpa();
     this.heal.abort();
     this.session = crypto.randomUUID();
     this.revision++;
