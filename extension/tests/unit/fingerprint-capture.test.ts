@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { captureFingerprint, captureLayoutFingerprints, capturePageBaseline } from "../../src/content/fingerprint-capture";
-import { anchorFor, resolveAnchor, resolveAnchorDetailed } from "../../src/content/layout-dom";
+import { anchorFor, invalidateAnchorCache, resolveAnchor, resolveAnchorDetailed, withAnchorCache, type AnchorCacheStats } from "../../src/content/layout-dom";
 import { readBaseline, readFingerprint } from "../../src/shared/fingerprint";
 import type { LayoutEdit } from "../../src/shared/layout-authoring";
 
@@ -199,5 +199,36 @@ describe("resolveAnchorDetailed", () => {
     }));
     expect(resolveAnchorDetailed(anchor)).toEqual({ element: null, count: 0 });
     expect(resolveAnchor(anchor)).toBeNull();
+  });
+
+  it("caches lookups and tag scans inside withAnchorCache and respects invalidation", () => {
+    page('<main><section id="a"><h2>Alpha</h2></section><section id="b"><h2>Beta</h2></section></main>');
+    const anchorA = anchorFor(byId("a"))!;
+    const anchorB = anchorFor(byId("b"))!;
+    const stats: AnchorCacheStats = { lookups: 0, hits: 0, tagScans: 0, skippedOverBudget: 0 };
+    withAnchorCache(() => {
+      expect(resolveAnchorDetailed(anchorA).element).toBe(byId("a"));
+      expect(resolveAnchorDetailed(anchorA).element).toBe(byId("a"));
+      expect(resolveAnchorDetailed(anchorB).element).toBe(byId("b"));
+      // Visibility-only invalidation clears detailed matches but keeps the tag list warm.
+      invalidateAnchorCache(false);
+      byId("a").style.display = "none";
+      expect(resolveAnchorDetailed(anchorA).element).toBe(byId("a"));
+      // Structural invalidation forces a fresh tag scan.
+      invalidateAnchorCache(true);
+      expect(resolveAnchorDetailed(anchorB).element).toBe(byId("b"));
+    }, stats);
+    expect(stats.lookups).toBe(5);
+    expect(stats.hits).toBe(1);
+    expect(stats.tagScans).toBe(2);
+    expect(stats.skippedOverBudget).toBe(0);
+  });
+
+  it("matches long text identities identically without reading full subtree text", () => {
+    const filler = "word ".repeat(500);
+    page(`<main><article><p>${filler}</p></article></main>`);
+    const article = document.querySelector("article")!;
+    const anchor = anchorFor(article)!;
+    expect(resolveAnchorDetailed(anchor)).toEqual({ element: article, count: 1 });
   });
 });

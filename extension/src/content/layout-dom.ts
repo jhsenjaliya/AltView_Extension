@@ -12,6 +12,95 @@ export const HEADINGS = "h1, h2, h3, h4, [role=heading], shreddit-post [slot=tit
 const MAIN_REGION = "main, [role=main], shreddit-feed, #main-content";
 const STABLE_REGION = "main, [role=main], shreddit-feed, #right-sidebar-container, aside";
 const MAX_MATCHES = 1200;
+const IDENTITY_TEXT_LIMIT = 180;
+
+export interface AnchorCacheStats {
+  lookups: number;
+  hits: number;
+  tagScans: number;
+  skippedOverBudget: number;
+}
+
+interface AnchorCache {
+  detailed: Map<string, { element: HTMLElement | null; count: number }>;
+  byTag: Map<string, HTMLElement[] | null>;
+  structure: WeakMap<HTMLElement, string | null>;
+  id: WeakMap<HTMLElement, string>;
+  legacyId: WeakMap<HTMLElement, string>;
+  pageElement: WeakMap<HTMLElement, boolean>;
+  stats: AnchorCacheStats;
+}
+
+let activeAnchorCache: AnchorCache | null = null;
+
+function newAnchorCache(): AnchorCache {
+  return {
+    detailed: new Map(),
+    byTag: new Map(),
+    structure: new WeakMap(),
+    id: new WeakMap(),
+    legacyId: new WeakMap(),
+    pageElement: new WeakMap(),
+    stats: { lookups: 0, hits: 0, tagScans: 0, skippedOverBudget: 0 },
+  };
+}
+
+/**
+ * Runs `fn` with a shared anchor-resolution cache so repeated checks (structure, drift,
+ * backfill, and edits) scan each tag and compute element identities once.
+ */
+export function withAnchorCache<T>(fn: () => T, statsOut?: AnchorCacheStats): T {
+  if (activeAnchorCache) {
+    const result = fn();
+    if (statsOut) Object.assign(statsOut, activeAnchorCache.stats);
+    return result;
+  }
+  const cache = newAnchorCache();
+  activeAnchorCache = cache;
+  try {
+    return fn();
+  } finally {
+    if (statsOut) Object.assign(statsOut, cache.stats);
+    activeAnchorCache = null;
+  }
+}
+
+/**
+ * Drops cached resolution results after a DOM edit. Visibility-only edits keep tag lists,
+ * structure keys, and identities warm; structural or text edits drop everything.
+ */
+export function invalidateAnchorCache(structural: boolean): void {
+  const cache = activeAnchorCache;
+  if (!cache) return;
+  cache.detailed.clear();
+  cache.pageElement = new WeakMap();
+  if (structural) {
+    cache.byTag.clear();
+    cache.structure = new WeakMap();
+    cache.id = new WeakMap();
+    cache.legacyId = new WeakMap();
+  }
+}
+
+function isCachedPageElement(node: HTMLElement): boolean {
+  const cache = activeAnchorCache;
+  if (!cache) return isPageElement(node);
+  const cached = cache.pageElement.get(node);
+  if (cached !== undefined) return cached;
+  const result = isPageElement(node);
+  cache.pageElement.set(node, result);
+  return result;
+}
+
+/** Reads at most `limit` characters of descendant text without flattening a whole subtree. */
+function firstText(node: Element, limit: number): string {
+  const walker = node.ownerDocument.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+  let text = "";
+  for (let current = walker.nextNode(); current && text.length < limit; current = walker.nextNode()) {
+    text += current.nodeValue ?? "";
+  }
+  return text.slice(0, limit);
+}
 
 export function isPageElement(node: unknown): node is HTMLElement {
   return node instanceof HTMLElement && node.isConnected && node !== document.body &&
@@ -45,8 +134,21 @@ function identity(node: HTMLElement, legacy = false): string {
   if (!legacy && node.localName === "recent-posts" && node.closest("#right-sidebar-container")) return "recent-posts";
   if (node.matches(STABLE_REGION)) return node.localName + ":" + (node.getAttribute("role") ?? "");
   const heading = node.matches(HEADINGS) ? node : node.querySelector(HEADINGS);
-  return (heading?.textContent || node.getAttribute("aria-label") || node.textContent || "")
-    .slice(0, 180).replace(/\s+/g, " ").trim();
+  const raw = (heading ? firstText(heading, IDENTITY_TEXT_LIMIT) : "") ||
+    node.getAttribute("aria-label") ||
+    firstText(node, IDENTITY_TEXT_LIMIT);
+  return raw.slice(0, IDENTITY_TEXT_LIMIT).replace(/\s+/g, " ").trim();
+}
+
+function cachedIdentity(node: HTMLElement, legacy = false): string {
+  const cache = activeAnchorCache;
+  if (!cache) return identity(node, legacy);
+  const map = legacy ? cache.legacyId : cache.id;
+  const existing = map.get(node);
+  if (existing !== undefined) return existing;
+  const value = identity(node, legacy);
+  map.set(node, value);
+  return value;
 }
 
 function structureKey(node: HTMLElement): string | null {
@@ -56,6 +158,33 @@ function structureKey(node: HTMLElement): string | null {
   return hash(structure);
 }
 
+function cachedStructureKey(node: HTMLElement): string | null {
+  const cache = activeAnchorCache;
+  if (!cache) return structureKey(node);
+  if (cache.structure.has(node)) return cache.structure.get(node) ?? null;
+  const value = structureKey(node);
+  cache.structure.set(node, value);
+  return value;
+}
+
+function candidatesForTag(tag: string): HTMLElement[] | null {
+  const cache = activeAnchorCache;
+  if (cache && cache.byTag.has(tag)) return cache.byTag.get(tag) ?? null;
+  if (cache) cache.stats.tagScans += 1;
+  const all = document.getElementsByTagName(tag);
+  const raw = all.length <= MAX_MATCHES ? all : document.querySelectorAll(tag + "[id]");
+  if (raw.length > MAX_MATCHES) {
+    if (cache) {
+      cache.stats.skippedOverBudget += 1;
+      cache.byTag.set(tag, null);
+    }
+    return null;
+  }
+  const list = Array.from(raw).filter((node): node is HTMLElement => node instanceof HTMLElement);
+  if (cache) cache.byTag.set(tag, list);
+  return list;
+}
+
 /**
  * Finds the one element an anchor points at, and says how many it found. `count` is 0 (none), 1, or 2,
  * where 2 means two or more: the scan stops at the second match. A page with more than MAX_MATCHES
@@ -63,19 +192,38 @@ function structureKey(node: HTMLElement): string | null {
  * `element` is set only when `count` is 1.
  */
 export function resolveAnchorDetailed(anchor: LayoutAnchor): { element: HTMLElement | null; count: number } {
-  let result: HTMLElement | null = null;
-  const [identityKey, structure] = anchor.signature.split(".");
-  const all = document.getElementsByTagName(anchor.tag);
-  const candidates = all.length <= MAX_MATCHES ? all : document.querySelectorAll(anchor.tag + "[id]");
-  if (candidates.length > MAX_MATCHES) return { element: null, count: 0 };
-  for (const node of Array.from(candidates)) {
-    if (!(node instanceof HTMLElement) || structureKey(node) !== structure ||
-        (hash(identity(node)) !== identityKey && hash(identity(node, true)) !== identityKey) ||
-        !isPageElement(node)) continue;
-    if (result) return { element: null, count: 2 };
-    result = node;
+  const cache = activeAnchorCache;
+  const cacheKey = cache ? anchor.tag + "\0" + anchor.signature : "";
+  if (cache) {
+    cache.stats.lookups += 1;
+    const hit = cache.detailed.get(cacheKey);
+    if (hit) {
+      cache.stats.hits += 1;
+      return hit;
+    }
   }
-  return { element: result, count: result ? 1 : 0 };
+  let result: HTMLElement | null = null;
+  let outcome: { element: HTMLElement | null; count: number };
+  const [identityKey, structure] = anchor.signature.split(".");
+  const candidates = candidatesForTag(anchor.tag);
+  if (!candidates) {
+    outcome = { element: null, count: 0 };
+  } else {
+    let ambiguous = false;
+    for (const node of candidates) {
+      if (cachedStructureKey(node) !== structure ||
+          (hash(cachedIdentity(node)) !== identityKey && hash(cachedIdentity(node, true)) !== identityKey) ||
+          !isCachedPageElement(node)) continue;
+      if (result) {
+        ambiguous = true;
+        break;
+      }
+      result = node;
+    }
+    outcome = ambiguous ? { element: null, count: 2 } : { element: result, count: result ? 1 : 0 };
+  }
+  if (cache) cache.detailed.set(cacheKey, outcome);
+  return outcome;
 }
 
 export function resolveAnchor(anchor: LayoutAnchor): HTMLElement | null {

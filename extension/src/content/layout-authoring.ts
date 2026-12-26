@@ -2,8 +2,8 @@ import { setLayoutEditorActive } from "./layout-editor-state";
 import { aiEditsToLayoutEdits, readAiEdits } from "../shared/layout-ai-edits";
 import { isLayoutId, layoutSiteUrl, PAGE_VIEW_SUFFIX, readPageView, type PageView } from "../shared/saved-layouts";
 import {
-  APPLIES_TO, chooseLayout, isDeletedPage, listLayoutEntries, MAX_DESCRIPTION_LENGTH, pageContext, readDescription, readSiteIndex,
-  siteIndexKey, type AppliesTo, type LayoutEntry,
+  APPLIES_TO, chooseLayout, isDeletedPage, listLayoutEntries, MAX_DESCRIPTION_LENGTH, MIGRATION_KEY, MIGRATION_VERSION,
+  pageContext, readDescription, readMigrationMarker, readSiteIndex, siteIndexKey, type AppliesTo, type LayoutEntry,
 } from "../shared/layout-store";
 import {
   MAX_FILTER_WORDS,
@@ -11,6 +11,8 @@ import {
   MAX_GEOMETRY_DELTA,
   MAX_LAYOUT_EDITS,
   MAX_REPLACED_TEXT,
+  legacyRedditLayoutKey,
+  pageLayoutKey,
   readEnhancement,
   readGeometryDelta,
   readKeywords,
@@ -42,8 +44,9 @@ import { appliedAnchorIds, HealRuntime, substituteAnchors, type BrokenElement } 
 import { chooseCandidate } from "./repair-model";
 import {
   adjustableBlock, anchorFor, applyEdit, canAdjustGeometry, canGrid, canPin, canRelocate, describeBlock, EDITOR_HOST,
-  elementDescription, insertionIndex, isPageElement, isPlainText, listItems, movablePeers, pageParent, pageStructure,
-  pageChildren, pageTarget, plainTextOf, relocationTargets,
+  elementDescription, insertionIndex, invalidateAnchorCache, isPageElement, isPlainText, listItems, movablePeers,
+  pageParent, pageStructure, pageChildren, pageTarget, plainTextOf, relocationTargets, withAnchorCache,
+  type AnchorCacheStats,
 } from "./layout-dom";
 import { inspectGeometry, previewGeometry, type ElementGeometry } from "./layout-geometry";
 
@@ -306,6 +309,33 @@ interface AppliedEdit {
   ledger: TransactionLedger;
 }
 
+interface ApplyMetrics {
+  mode: "apply" | "retry" | "idle" | "editor";
+  attempt: number;
+  layoutId: string | null;
+  selectMs: number;
+  checkMs: number;
+  editsMs: number;
+  totalMs: number;
+  editsTotal: number;
+  editsApplied: number;
+  incomplete: boolean;
+  anchors: AnchorCacheStats;
+}
+
+const STRUCTURAL_EDITS = new Set<LayoutEdit["kind"]>(["move", "relocate", "text", "enhance"]);
+const SLOW_APPLY_LOG_MS = 50;
+
+function recordPerfMeasure(name: string, startMs: number, detail: Record<string, unknown>): void {
+  try {
+    if (typeof performance?.measure === "function") {
+      performance.measure(name, { start: startMs, end: performance.now(), detail });
+    }
+  } catch {
+    // Older or mocked Performance implementations may not support detail options.
+  }
+}
+
 class LayoutEditor {
   private readonly host = document.createElement("div");
   private readonly root = this.host.attachShadow({ mode: "open" });
@@ -324,6 +354,8 @@ class LayoutEditor {
   private view: PageView | null = null;
   /** The layout currently shown on the page, and whether it may still be waiting for the page to load. */
   private applied: LayoutEntry | null = null;
+  private appliedEdits = new Set<LayoutEdit>();
+  private appliedAnchors: ReadonlyMap<string, LayoutAnchor> | undefined = undefined;
   private incomplete = false;
   private similarIds = new Set<string>();
   /** Notices when the page a saved view was made for has changed, and steps the view aside. */
@@ -571,26 +603,44 @@ class LayoutEditor {
   }
 
   private async loadScopeUnsafe(): Promise<void> {
+    const scopeStart = performance.now();
+    let usedSwScope = false;
     const generation = ++this.scopeLoad;
     window.clearTimeout(this.replayTimer);
     const href = this.lastUrl;
     if (!authoringUrl(href)) return;
-    if (!this.key) {
-      const scope = await chrome.runtime.sendMessage({ type: "ALTVIEW_AUTHORING_SCOPE", url: href }) as {
-        key: string;
-        legacyKey: string | null;
-      } | null;
-      if (!scope || generation !== this.scopeLoad || location.href !== href) return;
-      this.key = scope.key;
-      this.legacyKey = scope.legacyKey;
-    }
-    const key = this.key;
     const domain = normalizeSiteDomain(location.hostname);
     if (!domain) return;
-    const [prefs, local] = await Promise.all([
-      getUserPreferences(), chrome.storage.local.get([siteIndexKey(domain), key + PAGE_VIEW_SUFFIX, key]),
+    // Fetch prefs, site index, and migration marker together first. When migration is already
+    // complete we compute the page key locally and skip waking the service worker for scope.
+    const [prefs, siteLocal] = await Promise.all([
+      getUserPreferences(),
+      chrome.storage.local.get([siteIndexKey(domain), MIGRATION_KEY]),
     ]);
     if (generation !== this.scopeLoad || location.href !== href) return;
+    let key = this.key;
+    let pageLocal: Record<string, unknown> = {};
+    if (!key) {
+      const marker = readMigrationMarker(siteLocal[MIGRATION_KEY]);
+      if (marker && marker.version >= MIGRATION_VERSION) {
+        const computedKey = await pageLayoutKey(href);
+        if (generation !== this.scopeLoad || location.href !== href) return;
+        if (!marker.skipped.includes(computedKey)) {
+          key = this.key = computedKey;
+          this.legacyKey = legacyRedditLayoutKey(href);
+        }
+      }
+      if (!key) {
+        usedSwScope = true;
+        const scope = await chrome.runtime.sendMessage({ type: "ALTVIEW_AUTHORING_SCOPE", url: href }) as {
+          key: string;
+          legacyKey: string | null;
+        } | null;
+        if (!scope || generation !== this.scopeLoad || location.href !== href) return;
+        key = this.key = scope.key;
+        this.legacyKey = scope.legacyKey;
+      }
+    }
     // The per-site "AltView" switch also governs saved layouts; with it off the page stays original.
     this.advanced = prefs.advancedEditing;
     this.siteOff = !isAlternateSiteViewEnabled(location.hostname, prefs, []);
@@ -604,25 +654,76 @@ class LayoutEditor {
       this.render();
       return;
     }
-    const ids = readSiteIndex(local[siteIndexKey(domain)]).map(({ id }) => id);
-    const records = ids.length ? await chrome.storage.local.get(ids) : {};
+    const ids = readSiteIndex(siteLocal[siteIndexKey(domain)]).map(({ id }) => id);
+    const records = await chrome.storage.local.get([...ids, key + PAGE_VIEW_SUFFIX, key]);
     if (generation !== this.scopeLoad || location.href !== href) return;
+    pageLocal = records;
     this.entries = listLayoutEntries(records);
-    this.view = readPageView(local[key + PAGE_VIEW_SUFFIX]);
-    this.deletedHere = isDeletedPage(local, key);
+    this.view = readPageView(pageLocal[key + PAGE_VIEW_SUFFIX]);
+    this.deletedHere = isDeletedPage(pageLocal, key);
     // Views without fingerprints need no heal state; skip the read for them.
     if (this.entries.some((entry) => entry.layout.fingerprints)) await this.heal.load(domain);
     if (generation !== this.scopeLoad || location.href !== href) return;
+    const scopeMs = Math.round((performance.now() - scopeStart) * 100) / 100;
+    recordPerfMeasure("altview:scope", scopeStart, { scopeMs, usedSwScope, layoutCount: this.entries.length });
+    if (scopeMs >= SLOW_APPLY_LOG_MS) {
+      console.debug("[AltView] scope loaded", { scopeMs, usedSwScope, layoutCount: this.entries.length });
+    }
     if (!this.active) this.replaySaved(generation, 0);
     this.render();
   }
 
   private replaySaved(generation: number, attempt: number): void {
     if (generation !== this.scopeLoad || this.active || location.href !== this.lastUrl) return;
-    this.applyView();
+    if (attempt > 0 && this.applied && this.retained.length > 0 && this.retained.length < this.applied.layout.edits.length) {
+      this.retryIncompleteEdits(attempt);
+    } else {
+      this.applyView(attempt);
+    }
     // Reddit can hydrate its post list after the content script starts.
     if (this.incomplete && attempt < 3) {
       this.replayTimer = window.setTimeout(() => this.replaySaved(generation, attempt + 1), 350 * (attempt + 1));
+    }
+  }
+
+  private retryIncompleteEdits(attempt: number): void {
+    const entry = this.applied;
+    if (!entry || !this.enabled || this.comparing || !pageTarget()) return;
+    const totalStart = performance.now();
+    const anchors: AnchorCacheStats = { lookups: 0, hits: 0, tagScans: 0, skippedOverBudget: 0 };
+    const editsStart = performance.now();
+    withAnchorCache(() => {
+      for (const edit of entry.layout.edits) {
+        if (this.appliedEdits.has(edit)) continue;
+        const applied = this.tryEdit(edit, this.appliedAnchors);
+        if (applied) {
+          this.retain(applied);
+          invalidateAnchorCache(STRUCTURAL_EDITS.has(edit.kind));
+        }
+      }
+    }, anchors);
+    const editsMs = performance.now() - editsStart;
+    const totalMs = performance.now() - totalStart;
+    this.incomplete = this.retained.length < entry.layout.edits.length;
+    this.recordMetrics({
+      mode: "retry",
+      attempt,
+      layoutId: entry.id,
+      selectMs: 0,
+      checkMs: 0,
+      editsMs: Math.round(editsMs * 100) / 100,
+      totalMs: Math.round(totalMs * 100) / 100,
+      editsTotal: entry.layout.edits.length,
+      editsApplied: this.retained.length,
+      incomplete: this.incomplete,
+      anchors,
+    }, totalStart);
+  }
+
+  private recordMetrics(metrics: ApplyMetrics, startMs: number): void {
+    recordPerfMeasure("altview:apply", startMs, { ...metrics });
+    if (metrics.totalMs >= SLOW_APPLY_LOG_MS) {
+      console.debug("[AltView] apply timing", metrics);
     }
   }
 
@@ -781,11 +882,14 @@ class LayoutEditor {
     this.clearProposal();
     for (const { ledger } of this.retained.reverse()) ledger.restore();
     this.retained = [];
+    this.appliedEdits.clear();
+    this.appliedAnchors = undefined;
     for (const outline of this.changed.values()) outline.remove();
     this.changed.clear();
   }
 
-  private applyView(): number {
+  private applyView(attempt = 0): number {
+    const totalStart = performance.now();
     this.clearApplied();
     this.incomplete = false;
     if (!this.active) this.applied = null;
@@ -794,85 +898,139 @@ class LayoutEditor {
       this.incomplete = !this.active;
       return 0;
     }
+    const anchorStats: AnchorCacheStats = { lookups: 0, hits: 0, tagScans: 0, skippedOverBudget: 0 };
     if (this.active) {
-      for (const edit of this.draft) {
-        const applied = this.tryEdit(edit);
-        if (applied) this.retain(applied);
-      }
+      const editsStart = performance.now();
+      withAnchorCache(() => {
+        for (const edit of this.draft) {
+          const applied = this.tryEdit(edit);
+          if (applied) {
+            this.retain(applied);
+            invalidateAnchorCache(STRUCTURAL_EDITS.has(edit.kind));
+          }
+        }
+      }, anchorStats);
+      const editsMs = performance.now() - editsStart;
+      this.recordMetrics({
+        mode: "editor",
+        attempt,
+        layoutId: this.editing?.id ?? null,
+        selectMs: 0,
+        checkMs: 0,
+        editsMs: Math.round(editsMs * 100) / 100,
+        totalMs: Math.round((performance.now() - totalStart) * 100) / 100,
+        editsTotal: this.draft.length,
+        editsApplied: this.retained.length,
+        incomplete: false,
+        anchors: anchorStats,
+      }, totalStart);
       return this.retained.length;
     }
-    // "Pages like this" means pages of the same kind (every post, every feed), from the address
-    // and the page; older layouts without a recorded kind still match by their exact structure.
-    const here = pageMatch(this.lastUrl, document);
-    const byKind = new Set<string>();
-    const ctx = this.key && pageContext(this.lastUrl, this.key, this.legacyKey, (entry) => {
-      const saved = entry.match ?? pageMatch(entry.url, null);
-      if (saved && here && samePageKind(saved, here) && entry.layout.edits.length > 0) {
-        byKind.add(entry.id);
-        this.similarIds.add(entry.id);
-        return true;
+    let selectMs = 0;
+    let checkMs = 0;
+    let editsMs = 0;
+    withAnchorCache(() => {
+      // "Pages like this" means pages of the same kind (every post, every feed), from the address
+      // and the page; older layouts without a recorded kind still match by their exact structure.
+      const selectStart = performance.now();
+      const here = pageMatch(this.lastUrl, document);
+      const byKind = new Set<string>();
+      const ctx = this.key && pageContext(this.lastUrl, this.key, this.legacyKey, (entry) => {
+        const saved = entry.match ?? pageMatch(entry.url, null);
+        if (saved && here && samePageKind(saved, here) && entry.layout.edits.length > 0) {
+          byKind.add(entry.id);
+          this.similarIds.add(entry.id);
+          return true;
+        }
+        if (entry.match) return false;
+        // Kept for views saved before page kinds were recorded, even once they have fingerprints: a backfilled
+        // old view must not stop applying where it always did. Views saved now have a kind and never get here.
+        const match = !!entry.layout.structure && entry.layout.edits.length > 0 &&
+          pageStructure(entry.layout.edits) === entry.layout.structure;
+        if (match) this.similarIds.add(entry.id);
+        return match;
+      }, this.deletedHere);
+      this.similarIds = new Set();
+      if (!ctx) {
+        selectMs = performance.now() - selectStart;
+        return;
       }
-      if (entry.match) return false;
-      // Kept for views saved before page kinds were recorded, even once they have fingerprints: a backfilled
-      // old view must not stop applying where it always did. Views saved now have a kind and never get here.
-      const match = !!entry.layout.structure && entry.layout.edits.length > 0 &&
-        pageStructure(entry.layout.edits) === entry.layout.structure;
-      if (match) this.similarIds.add(entry.id);
-      return match;
-    }, this.deletedHere);
-    this.similarIds = new Set();
-    if (!ctx) return 0;
-    const { ordered, choice } = chooseLayout(this.entries, this.view, ctx);
-    this.original = choice === "original" || choice === "built-in";
-    this.healTargets.clear();
-    this.healSkipped.clear();
-    if (choice !== "layout") {
-      // The user switched to the original page: no drift check should run for views that are not shown.
-      if (this.original) this.heal.abort();
-      // A page with the same structure can still be loading.
-      this.incomplete = choice === "none" && this.entries.some((entry) => entry.enabled && entry.appliesTo === "similar");
-      return 0;
-    }
-    this.incomplete = true;
-    const domain = normalizeSiteDomain(location.hostname);
-    for (const entry of ordered) {
-      // A view with fingerprints knows what it expects of the page: one that no longer matches is left off
-      // (the site's own layout stays). Hits and failures are only recorded later, at the idle check, so an
-      // element that arrives a few seconds late is not taken for a change. Older views apply as they always did.
-      let anchors: ReadonlyMap<string, LayoutAnchor> | undefined;
-      if (entry.layout.fingerprints && domain) {
-        const key = shapeKey(domain, here?.kind ?? "other", here?.template ?? "/", entry.id);
-        const verdict = this.heal.beforeApply(key, entry.layout, entry.appliesTo, this.idlePass);
-        this.healTargets.set(entry.id, key);
-        if (!verdict.apply) {
-          this.healSkipped.add(entry.id);
+      const { ordered, choice } = chooseLayout(this.entries, this.view, ctx);
+      selectMs = performance.now() - selectStart;
+      this.original = choice === "original" || choice === "built-in";
+      this.healTargets.clear();
+      this.healSkipped.clear();
+      if (choice !== "layout") {
+        // The user switched to the original page: no drift check should run for views that are not shown.
+        if (this.original) this.heal.abort();
+        // A page with the same structure can still be loading.
+        this.incomplete = choice === "none" && this.entries.some((entry) => entry.enabled && entry.appliesTo === "similar");
+        return;
+      }
+      this.incomplete = true;
+      const domain = normalizeSiteDomain(location.hostname);
+      for (const entry of ordered) {
+        // A view with fingerprints knows what it expects of the page: one that no longer matches is left off
+        // (the site's own layout stays). Hits and failures are only recorded later, at the idle check, so an
+        // element that arrives a few seconds late is not taken for a change. Older views apply as they always did.
+        const checkStart = performance.now();
+        let anchors: ReadonlyMap<string, LayoutAnchor> | undefined;
+        if (entry.layout.fingerprints && domain) {
+          const key = shapeKey(domain, here?.kind ?? "other", here?.template ?? "/", entry.id);
+          const verdict = this.heal.beforeApply(key, entry.layout, entry.appliesTo, this.idlePass);
+          this.healTargets.set(entry.id, key);
+          if (!verdict.apply) {
+            checkMs += performance.now() - checkStart;
+            this.healSkipped.add(entry.id);
+            continue;
+          }
+          anchors = verdict.anchors;
+        } else {
+          // The page is still unedited here, which is when an old view's elements can be described.
+          void this.heal.backfill(entry);
+        }
+        checkMs += performance.now() - checkStart;
+        const editsStart = performance.now();
+        for (const edit of entry.layout.edits) {
+          const applied = this.tryEdit(edit, anchors);
+          if (applied) {
+            this.retain(applied);
+            invalidateAnchorCache(STRUCTURAL_EDITS.has(edit.kind));
+          }
+        }
+        editsMs += performance.now() - editsStart;
+        // A layout matched by its exact structure only fits when every edit finds its place. One matched
+        // by page kind applies the edits that find their place (a hidden post exists on one feed only),
+        // as long as at least one does.
+        const exact = entry.pageKey === this.key || (entry.legacyKey && entry.legacyKey === this.legacyKey);
+        const fits = byKind.has(entry.id) ? this.retained.length > 0 : this.retained.length === entry.layout.edits.length;
+        if (entry.appliesTo === "similar" && !exact && !fits) {
+          this.clearApplied();
+          invalidateAnchorCache(true);
           continue;
         }
-        anchors = verdict.anchors;
-      } else {
-        // The page is still unedited here, which is when an old view's elements can be described.
-        void this.heal.backfill(entry);
+        this.applied = entry;
+        this.appliedAnchors = anchors;
+        this.incomplete = this.retained.length < entry.layout.edits.length;
+        break;
       }
-      for (const edit of entry.layout.edits) {
-        const applied = this.tryEdit(edit, anchors);
-        if (applied) this.retain(applied);
-      }
-      // A layout matched by its exact structure only fits when every edit finds its place. One matched
-      // by page kind applies the edits that find their place (a hidden post exists on one feed only),
-      // as long as at least one does.
-      const exact = entry.pageKey === this.key || (entry.legacyKey && entry.legacyKey === this.legacyKey);
-      const fits = byKind.has(entry.id) ? this.retained.length > 0 : this.retained.length === entry.layout.edits.length;
-      if (entry.appliesTo === "similar" && !exact && !fits) {
-        this.clearApplied();
-        continue;
-      }
-      this.applied = entry;
-      this.incomplete = this.retained.length < entry.layout.edits.length;
-      break;
-    }
-    // A repair reads the site's own layout; once a view's edits are on the page it must stop.
-    if (this.retained.length > 0) this.heal.abortRepair();
-    if (this.healTargets.size) this.heal.scheduleIdle(() => void this.healIdle());
+      // A repair reads the site's own layout; once a view's edits are on the page it must stop.
+      if (this.retained.length > 0) this.heal.abortRepair();
+      if (this.healTargets.size) this.heal.scheduleIdle(() => void this.healIdle());
+    }, anchorStats);
+    this.recordMetrics({
+      mode: this.idlePass ? "idle" : "apply",
+      attempt,
+      layoutId: this.applied?.id ?? null,
+      selectMs: Math.round(selectMs * 100) / 100,
+      checkMs: Math.round(checkMs * 100) / 100,
+      editsMs: Math.round(editsMs * 100) / 100,
+      totalMs: Math.round((performance.now() - totalStart) * 100) / 100,
+      editsTotal: this.applied?.layout.edits.length ?? 0,
+      editsApplied: this.retained.length,
+      incomplete: this.incomplete,
+      anchors: anchorStats,
+    }, totalStart);
     return this.retained.length;
   }
 
@@ -940,6 +1098,7 @@ class LayoutEditor {
 
   private retain(applied: AppliedEdit): void {
     this.retained.push(applied);
+    this.appliedEdits.add(applied.edit);
     const { node, edit } = applied;
     if (!this.active || edit.kind === "enhance" || edit.kind === "hide" || edit.kind === "collapse" ||
         edit.kind === "page" || this.changed.has(node)) return;

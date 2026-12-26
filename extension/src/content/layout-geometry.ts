@@ -108,8 +108,8 @@ function fitsGeometry(base: ElementGeometry, rect: Rect): boolean {
     rect.y + rect.height <= Math.max(clip.y + clip.height, before.y + before.height) + EDGE_TOLERANCE;
 }
 
-// Measure only newly covered strips. A large feed or a tall sidebar can be
-// expensive to scan as a whole even when a narrow strip beside it is empty.
+// Measure only newly covered strips using a single content-map walk covering their union.
+// A large feed or a tall sidebar (especially with shadow DOM) is expensive to walk repeatedly.
 function hasClearSpace(node: HTMLElement, before: Rect, after: Rect): boolean {
   const right = after.x + after.width;
   const bottom = after.y + after.height;
@@ -122,15 +122,22 @@ function hasClearSpace(node: HTMLElement, before: Rect, after: Rect): boolean {
     { x: overlapLeft, y: Math.max(after.y, before.y + before.height),
       width: overlapRight - overlapLeft, height: bottom - Math.max(after.y, before.y + before.height) },
   ];
-  return strips.every((region) => {
-    if (region.width <= EDGE_TOLERANCE || region.height <= EDGE_TOLERANCE) return true;
-    const map = buildContentMap(node.ownerDocument, undefined, {
-      exclude: node, region, ignorePaint: isLayoutSpacer, includeScrollableContents: true,
-    });
-    return map.complete && !map.boxes.some((box) =>
-      Math.min(box.x + box.width, region.x + region.width) - Math.max(box.x, region.x) > EDGE_TOLERANCE &&
-      Math.min(box.y + box.height, region.y + region.height) - Math.max(box.y, region.y) > EDGE_TOLERANCE);
+  const active = strips.filter((region) => region.width > EDGE_TOLERANCE && region.height > EDGE_TOLERANCE);
+  if (!active.length) return true;
+  const unionLeft = Math.min(...active.map((region) => region.x));
+  const unionTop = Math.min(...active.map((region) => region.y));
+  const unionRight = Math.max(...active.map((region) => region.x + region.width));
+  const unionBottom = Math.max(...active.map((region) => region.y + region.height));
+  const map = buildContentMap(node.ownerDocument, undefined, {
+    exclude: node,
+    region: { x: unionLeft, y: unionTop, width: unionRight - unionLeft, height: unionBottom - unionTop },
+    ignorePaint: isLayoutSpacer,
+    includeScrollableContents: true,
   });
+  if (!map.complete) return false;
+  return active.every((region) => !map.boxes.some((box) =>
+    Math.min(box.x + box.width, region.x + region.width) - Math.max(box.x, region.x) > EDGE_TOLERANCE &&
+    Math.min(box.y + box.height, region.y + region.height) - Math.max(box.y, region.y) > EDGE_TOLERANCE));
 }
 
 function edgePosition(rect: Rect, edge: LayoutEdge): number {

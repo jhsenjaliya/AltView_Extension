@@ -383,4 +383,50 @@ describe("saved views that know what they expect of the page", () => {
     await vi.advanceTimersByTimeAsync(5000);
     expect(values[healKey()]).toBeUndefined();
   });
+
+  it("skips ALTVIEW_AUTHORING_SCOPE when migration is complete and applies incrementally on retry", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    mockLayoutRects();
+    document.body.innerHTML = HTML;
+    const { anchorFor } = await import("../../src/content/layout-dom");
+    const { pageLayoutKey } = await import("../../src/shared/layout-authoring");
+    const { MIGRATION_KEY, MIGRATION_VERSION } = await import("../../src/shared/layout-store");
+    const pageKey = await pageLayoutKey(location.href);
+    const edits = [
+      { kind: "hide", target: anchorFor(document.getElementById("feed")!)! },
+      { kind: "hide", target: anchorFor(document.getElementById("side")!)! },
+    ];
+    values = {
+      [MIGRATION_KEY]: { version: MIGRATION_VERSION, skipped: [] },
+      ["altview_site_layouts:" + location.hostname]: [{ id: A, appliesTo: "page", enabled: true, pageKey }],
+      [A]: {
+        layout: { version: 1, name: "Fast", edits },
+        url: location.href, domain: location.hostname, appliesTo: "page", enabled: true, savedAt: 1, pageKey,
+      },
+    };
+    document.getElementById("side")!.remove();
+    installChrome(async () => undefined);
+    (chrome.storage.local.get as unknown as ReturnType<typeof vi.fn>).mockImplementation(async (keys: unknown) =>
+      Object.fromEntries([keys].flat().filter((name) => (name as string) in values).map((name) => [name, structuredClone(values[name as string])])));
+    const measureSpy = vi.spyOn(performance, "measure");
+
+    await import("../../src/content/layout-authoring");
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.waitFor(() => expect(hidden("feed")).toBe(true));
+    expect(messages("ALTVIEW_AUTHORING_SCOPE")).toHaveLength(0);
+
+    // Watch `feed.style.display`: incremental retry must NOT clear and re-apply `feed`.
+    const feed = document.getElementById("feed")!;
+    const setPropertySpy = vi.spyOn(feed.style, "setProperty");
+    const side = document.createElement("aside");
+    side.id = "side";
+    side.innerHTML = "<h2>Side</h2>";
+    document.querySelector("main")!.append(side);
+    await vi.advanceTimersByTimeAsync(400);
+    expect(hidden("feed")).toBe(true);
+    expect(hidden("side")).toBe(true);
+    expect(setPropertySpy).not.toHaveBeenCalled();
+    expect(measureSpy.mock.calls.some(([name]) => name === "altview:scope")).toBe(true);
+    expect(measureSpy.mock.calls.some(([name]) => name === "altview:apply")).toBe(true);
+  });
 });
