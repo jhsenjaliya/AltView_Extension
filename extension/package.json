@@ -1,7 +1,7 @@
 {
   "name": "altview",
   "version": "0.1.0",
-  "description": "Customize Google Search in Chrome. Put AI Overview beside results and choose where related sections appear.",
+  "description": "Altview offers customized layout for power users.",
   "homepage": "https://jhsenjaliya.github.io/AltView/",
   "repository": {
     "type": "git",

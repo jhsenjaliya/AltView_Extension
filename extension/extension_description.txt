@@ -1,0 +1,12 @@
+When Google puts an AI Overview above its search results, you can end up scrolling between the summary and the links you came for. On a wide screen, there’s often room beside the results. AltView uses that space so you can read both at once.
+
+Google Search is the first example of a broader idea. A website’s provider designs a default layout for many people. That layout is not optimized for power user or frequent visitors. On a site you use every day, you already know your way around and may want different information within reach. AltView gives you a say in how content on the pages are arranged in your own browser.
+
+Today, AltView makes Google Search better by:
+• Putting the AI Overview to the left or right of the results when Google shows one.
+• Moving sections like videos, People also ask and related searches into a side column whenever it makes sense.
+
+AltView dont modify any actual text content, Its only about the layout. The layout changes happen in your browser only. There are no network calls and has no ads or analytics.
+All Preferences are saved in Chrome storage. Refer: Privacy policy: https://jhsenjaliya.github.io/AltView/privacy/
+
+AltView currently supports Google Search result page only.

@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "AltView",
   "version": "0.1.0",
-  "description": "Customize Google Search in Chrome. Put AI Overview beside results and choose where related sections appear.",
+  "description": "Altview offers customized layout for power users.",
   "author": "AltView Team",
   "homepage_url": "https://jhsenjaliya.github.io/AltView/",
   "minimum_chrome_version": "120",

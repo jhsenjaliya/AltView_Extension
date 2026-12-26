@@ -210,4 +210,4 @@ higher version when updating a published item.
 
 ## Support
 
-Email <jaysen@apache.org> or see <https://jhsenjaliya.github.io/AltView/support/>.
+Open issues at https://jhsenjaliya.github.io/AltView
