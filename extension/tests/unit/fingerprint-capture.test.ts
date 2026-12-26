@@ -231,4 +231,24 @@ describe("resolveAnchorDetailed", () => {
     const anchor = anchorFor(article)!;
     expect(resolveAnchorDetailed(anchor)).toEqual({ element: article, count: 1 });
   });
+
+  it("resolves non-id and id shell divs on a hydrated Reddit-like feed with over 1200 divs", () => {
+    page('<main id="main-content"><shreddit-feed></shreddit-feed></main>' +
+      '<div id="right-sidebar-container"><div class="promo-shell"><h2>Popular Communities</h2></div></div>');
+    const shell = document.querySelector<HTMLElement>(".promo-shell")!;
+    const sidebar = byId("right-sidebar-container");
+    const shellAnchor = anchorFor(shell)!;
+    const sidebarAnchor = anchorFor(sidebar)!;
+    const feed = document.querySelector("shreddit-feed")!;
+    const postMarkup = "<div>".repeat(3) + "<span>x</span>" + "</div>".repeat(3);
+    for (let i = 0; i < 28; i++) {
+      const post = document.createElement("shreddit-post");
+      post.innerHTML = postMarkup.repeat(15); // 45 divs per post = 1,260 divs
+      feed.append(post);
+    }
+    expect(document.getElementsByTagName("div").length).toBeGreaterThan(1200);
+    expect(resolveAnchorDetailed(shellAnchor)).toEqual({ element: shell, count: 1 });
+    // An id'd shell div must be deduplicated, never reported as ambiguous (count: 2).
+    expect(resolveAnchorDetailed(sidebarAnchor)).toEqual({ element: sidebar, count: 1 });
+  });
 });

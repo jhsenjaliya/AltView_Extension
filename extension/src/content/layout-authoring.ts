@@ -693,6 +693,22 @@ class LayoutEditor {
     const anchors: AnchorCacheStats = { lookups: 0, hits: 0, tagScans: 0, skippedOverBudget: 0 };
     const editsStart = performance.now();
     withAnchorCache(() => {
+      // Drop any edit whose node was replaced by an SPA hydration swap before retrying missing ones.
+      const stillConnected: AppliedEdit[] = [];
+      let dropped = false;
+      for (const item of this.retained) {
+        if (item.node.isConnected) {
+          stillConnected.push(item);
+        } else {
+          item.ledger.restore();
+          this.appliedEdits.delete(item.edit);
+          dropped = true;
+        }
+      }
+      if (dropped) {
+        this.retained = stillConnected;
+        invalidateAnchorCache(true);
+      }
       for (const edit of entry.layout.edits) {
         if (this.appliedEdits.has(edit)) continue;
         const applied = this.tryEdit(edit, this.appliedAnchors);

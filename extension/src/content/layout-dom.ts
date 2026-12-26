@@ -167,20 +167,72 @@ function cachedStructureKey(node: HTMLElement): string | null {
   return value;
 }
 
+const REPEATED_SUBTREES = new Set(["shreddit-post", "shreddit-comment"]);
+
+function shellCandidatesForTag(tag: string): HTMLElement[] | null {
+  const root = document.body;
+  if (!root) return null;
+  const results: HTMLElement[] = [];
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT, {
+    acceptNode(node) {
+      const el = node as Element;
+      if (REPEATED_SUBTREES.has(el.localName) || el.id === EDITOR_HOST || el.hasAttribute("data-altview-created") ||
+          el.localName === "script" || el.localName === "style" || el.localName === "template") {
+        return NodeFilter.FILTER_REJECT;
+      }
+      return el.localName === tag ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP;
+    },
+  });
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (node instanceof HTMLElement) {
+      results.push(node);
+      if (results.length > MAX_MATCHES) return null;
+    }
+  }
+  return results;
+}
+
 function candidatesForTag(tag: string): HTMLElement[] | null {
   const cache = activeAnchorCache;
   if (cache && cache.byTag.has(tag)) return cache.byTag.get(tag) ?? null;
   if (cache) cache.stats.tagScans += 1;
   const all = document.getElementsByTagName(tag);
-  const raw = all.length <= MAX_MATCHES ? all : document.querySelectorAll(tag + "[id]");
-  if (raw.length > MAX_MATCHES) {
+  if (all.length <= MAX_MATCHES) {
+    const list = Array.from(all).filter((node): node is HTMLElement => node instanceof HTMLElement);
+    if (cache) cache.byTag.set(tag, list);
+    return list;
+  }
+  const byId = document.querySelectorAll(tag + "[id]");
+  if (byId.length > MAX_MATCHES) {
     if (cache) {
       cache.stats.skippedOverBudget += 1;
       cache.byTag.set(tag, null);
     }
     return null;
   }
-  const list = Array.from(raw).filter((node): node is HTMLElement => node instanceof HTMLElement);
+  const seen = new Set<HTMLElement>();
+  for (const node of Array.from(byId)) {
+    if (node instanceof HTMLElement) seen.add(node);
+  }
+  // On large feeds/comment threads (e.g. Reddit), most `div`s live inside repeated post or
+  // comment elements. Combine `[id]` matches with shell elements outside those subtrees so
+  // non-id layout containers stay resolvable after hydration without scanning every post card.
+  let list = Array.from(seen);
+  if (!REPEATED_SUBTREES.has(tag)) {
+    const shell = shellCandidatesForTag(tag);
+    if (shell) {
+      const combined = new Set(seen);
+      let fits = true;
+      for (const node of shell) {
+        combined.add(node);
+        if (combined.size > MAX_MATCHES) {
+          fits = false;
+          break;
+        }
+      }
+      if (fits) list = Array.from(combined);
+    }
+  }
   if (cache) cache.byTag.set(tag, list);
   return list;
 }

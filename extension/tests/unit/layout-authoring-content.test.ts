@@ -429,4 +429,51 @@ describe("saved views that know what they expect of the page", () => {
     expect(measureSpy.mock.calls.some(([name]) => name === "altview:scope")).toBe(true);
     expect(measureSpy.mock.calls.some(([name]) => name === "altview:apply")).toBe(true);
   });
+
+  it("keeps a non-id shell div view applied after a Reddit-like feed hydrates past 1200 divs", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    mockLayoutRects();
+    document.body.innerHTML = '<main id="main-content"><shreddit-feed></shreddit-feed></main>' +
+      '<div id="right-sidebar-container"><div class="promo-shell"><h2>Popular Communities</h2></div></div>';
+    const promo = document.querySelector<HTMLElement>(".promo-shell")!;
+    const feed = document.querySelector("shreddit-feed")!;
+    const { anchorFor } = await import("../../src/content/layout-dom");
+    const { captureLayoutFingerprints } = await import("../../src/content/fingerprint-capture");
+    const { pageLayoutKey } = await import("../../src/shared/layout-authoring");
+    const { MIGRATION_KEY, MIGRATION_VERSION } = await import("../../src/shared/layout-store");
+    const pageKey = await pageLayoutKey(location.href);
+    const edits = [{ kind: "hide", target: anchorFor(promo)! }];
+    const captured = captureLayoutFingerprints(edits as never)!;
+    values = {
+      [MIGRATION_KEY]: { version: MIGRATION_VERSION, skipped: [] },
+      ["altview_site_layouts:" + location.hostname]: [{ id: A, appliesTo: "page", enabled: true, pageKey }],
+      [A]: {
+        layout: { version: 1, name: "Hide promo", edits, ...captured },
+        url: location.href, domain: location.hostname, appliesTo: "page", enabled: true, savedAt: 1, pageKey,
+      },
+    };
+    installChrome(async () => undefined);
+    (chrome.storage.local.get as unknown as ReturnType<typeof vi.fn>).mockImplementation(async (keys: unknown) =>
+      Object.fromEntries([keys].flat().filter((name) => (name as string) in values).map((name) => [name, structuredClone(values[name as string])])));
+    (chrome.storage.local.set as unknown as ReturnType<typeof vi.fn>).mockImplementation(async (next: Record<string, unknown>) => {
+      Object.assign(values, structuredClone(next));
+    });
+
+    await import("../../src/content/layout-authoring");
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.waitFor(() => expect(promo.style.display).toBe("none"));
+
+    // Simulate Reddit hydrating 28 posts (~1,260 divs) before the 2s idle check runs.
+    const postMarkup = "<div><span>x</span></div>".repeat(45);
+    for (let i = 0; i < 28; i++) {
+      const post = document.createElement("shreddit-post");
+      post.innerHTML = postMarkup;
+      feed.append(post);
+    }
+    expect(document.getElementsByTagName("div").length).toBeGreaterThan(1200);
+
+    await vi.advanceTimersByTimeAsync(2100);
+    expect(promo.style.display).toBe("none");
+    expect(JSON.stringify(values[healKey()] ?? null)).not.toContain("lastFailure");
+  });
 });
