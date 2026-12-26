@@ -16,3 +16,6 @@ options.js.map
 *.zip
 /authoring.js
 /authoring.js.map
+
+/early.js
+/early.js.map
