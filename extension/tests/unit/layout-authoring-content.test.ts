@@ -619,4 +619,45 @@ describe("saved views that know what they expect of the page", () => {
     expect(earlySheetDisabledDuringNonEarlyEdit).toBe(false);
     expect(feed.style.display).toBe("none");
   });
+
+  it("preserves the relocate empty-targets message on click when Move to finds no destination column", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    mockLayoutRects();
+    document.body.innerHTML = '<main id="main-content"><section id="card"><h2>Solo card</h2></section></main>';
+    const card = document.getElementById("card")!;
+    card.getBoundingClientRect = () => ({ left: 100, top: 80, right: 400, bottom: 200, width: 300, height: 120, x: 100, y: 80, toJSON: () => ({}) }) as DOMRect;
+    const listeners = installChrome(async () => undefined);
+    const registered: { target: EventTarget; type: string; listener: (event: unknown) => void }[] = [];
+    const addEventListener = EventTarget.prototype.addEventListener;
+    vi.spyOn(EventTarget.prototype, "addEventListener").mockImplementation(function (this: EventTarget, type, listener, options) {
+      registered.push({ target: this, type, listener: listener as (event: unknown) => void });
+      return addEventListener.call(this, type, listener, options);
+    });
+    const { MIGRATION_KEY, MIGRATION_VERSION } = await import("../../src/shared/layout-store");
+    const { pageLayoutKey } = await import("../../src/shared/layout-authoring");
+    const pageKey = await pageLayoutKey(location.href);
+    values = { [MIGRATION_KEY]: { version: MIGRATION_VERSION, skipped: [] }, ["altview_site_layouts:" + location.hostname]: [] };
+    (chrome.storage.local.get as unknown as ReturnType<typeof vi.fn>).mockImplementation(async (keys: unknown) =>
+      Object.fromEntries([keys].flat().filter((name) => (name as string) in values).map((name) => [name, structuredClone(values[name as string])])));
+
+    await import("../../src/content/layout-authoring");
+    await vi.advanceTimersByTimeAsync(0);
+    const reply = vi.fn();
+    listeners[0]({ channel: "altview-authoring", command: "start", url: location.href },
+      { id: "altview", url: "chrome-extension://altview/config.html" }, reply);
+    await vi.waitFor(() => expect(reply).toHaveBeenCalledWith(expect.objectContaining({ ok: true })));
+    expect(pageKey).toBeTruthy();
+
+    const editorHost = document.getElementById("altview-layout-editor")!;
+    const root = editorHost.shadowRoot!;
+    card.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    const relocateBtn = root.querySelector<HTMLButtonElement>('[data-action="relocate"]')!;
+    for (const entry of registered.filter((item) => item.target === relocateBtn && item.type === "pointerdown")) {
+      entry.listener({ type: "pointerdown", button: 0, pointerId: 1, clientX: 10, clientY: 10, currentTarget: relocateBtn });
+    }
+    for (const entry of registered.filter((item) => item.target === root && item.type === "click")) {
+      entry.listener({ type: "click", isTrusted: true, detail: 1, target: relocateBtn, composedPath: () => [relocateBtn, root, editorHost] });
+    }
+    expect(root.querySelector(".meta")!.textContent).toBe("There is no other column on this page to move this into.");
+  });
 });

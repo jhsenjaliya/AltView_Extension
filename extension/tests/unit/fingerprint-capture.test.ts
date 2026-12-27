@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { captureFingerprint, captureLayoutFingerprints, capturePageBaseline } from "../../src/content/fingerprint-capture";
-import { anchorFor, invalidateAnchorCache, resolveAnchor, resolveAnchorDetailed, withAnchorCache, type AnchorCacheStats } from "../../src/content/layout-dom";
+import { anchorFor, invalidateAnchorCache, relocationTargets, resolveAnchor, resolveAnchorDetailed, withAnchorCache, type AnchorCacheStats } from "../../src/content/layout-dom";
+import { applyGeometry } from "../../src/content/layout-geometry";
+import { TransactionLedger } from "../../src/content/adapters/transaction-ledger";
 import { readBaseline, readFingerprint } from "../../src/shared/fingerprint";
 import type { LayoutEdit } from "../../src/shared/layout-authoring";
 
@@ -275,5 +277,65 @@ describe("resolveAnchorDetailed", () => {
     expect(resolveAnchorDetailed(shellAnchor)).toEqual({ element: shell, count: 1 });
     expect(resolveAnchorDetailed(relatedAnchor)).toEqual({ element: related, count: 1 });
     expect(resolveAnchorDetailed(communityAnchor)).toEqual({ element: community, count: 1 });
+  });
+
+  it("finds sibling column relocation targets breadth-first even when main has over 1500 descendants", () => {
+    const bulkComments = "<div><span>comment</span></div>".repeat(800);
+    page('<div class="main-container">' +
+      `<main id="main-content"><section id="card"><h2>Card</h2></section>${bulkComments}</main>` +
+      '<div id="right-sidebar-container"><div id="right-sidebar-contents">' +
+      '<aside id="other-card"><h3>Other</h3></aside>' +
+      '<div id="empty-column"></div>' +
+      '</div></div></div>');
+    const card = byId("card");
+    const emptyCol = byId("empty-column");
+    const main = byId("main-content");
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(
+      { left: 0, top: 0, right: 300, bottom: 100, width: 300, height: 100, x: 0, y: 0, toJSON: () => ({}) } as DOMRect,
+    );
+    expect(main.querySelectorAll("*").length).toBeGreaterThan(1500);
+    expect(relocationTargets(card)).toContain(emptyCol);
+  });
+
+  it("allows geometry moves on dense >9000-node pages when newly covered strips are clear and rejects real collisions", () => {
+    const denseOffStrip = "<div><span>item</span></div>".repeat(4550);
+    page(`<div class="shell"><section id="far">${denseOffStrip}</section><main id="main"><a id="link" href="/p">Post</a></main><aside id="side"><h3>Community</h3></aside></div>`);
+    expect(document.querySelectorAll("*").length).toBeGreaterThan(9000);
+    const far = byId("far");
+    const main = byId("main");
+    const link = byId("link");
+    const side = byId("side");
+    const shell = document.querySelector<HTMLElement>(".shell")!;
+    Object.defineProperty(document.documentElement, "clientWidth", { value: 1520, configurable: true });
+    Object.defineProperty(document.documentElement, "scrollWidth", { value: 1520, configurable: true });
+    let sideLeft = 956;
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this === shell) return { left: 0, top: 0, right: 1520, bottom: 900, width: 1520, height: 900, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+      if (this === far) return { left: 20, top: 50, right: 180, bottom: 850, width: 160, height: 800, x: 20, y: 50, toJSON: () => ({}) } as DOMRect;
+      if (this === main || this === link) return { left: 200, top: 50, right: 932, bottom: 850, width: 732, height: 800, x: 200, y: 50, toJSON: () => ({}) } as DOMRect;
+      if (this === side) return { left: sideLeft, top: 50, right: sideLeft + 316, bottom: 250, width: 316, height: 200, x: sideLeft, y: 50, toJSON: () => ({}) } as DOMRect;
+      return { left: 20, top: 50, right: 180, bottom: 100, width: 160, height: 50, x: 20, y: 50, toJSON: () => ({}) } as DOMRect;
+    });
+
+    const ledger = new TransactionLedger();
+    vi.spyOn(ledger, "setStyle").mockImplementation((node, prop, val) => {
+      node.style.setProperty(prop, val);
+      if (node === side && prop === "translate") {
+        sideLeft = 956 + (Number.parseFloat(val.split(/\s+/)[0] || "0") || 0);
+      }
+    });
+    expect(applyGeometry(ledger, side, { x: 40, y: 0, width: 0, height: 0 })).toBe(true);
+    ledger.restore();
+    sideLeft = 956;
+
+    const blockedLedger = new TransactionLedger();
+    vi.spyOn(blockedLedger, "setStyle").mockImplementation((node, prop, val) => {
+      node.style.setProperty(prop, val);
+      if (node === side && prop === "translate") {
+        sideLeft = 956 + (Number.parseFloat(val.split(/\s+/)[0] || "0") || 0);
+      }
+    });
+    expect(applyGeometry(blockedLedger, side, { x: -80, y: 0, width: 0, height: 0 })).toBe(false);
+    blockedLedger.restore();
   });
 });

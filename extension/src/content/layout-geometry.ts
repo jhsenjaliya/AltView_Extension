@@ -108,7 +108,9 @@ function fitsGeometry(base: ElementGeometry, rect: Rect): boolean {
     rect.y + rect.height <= Math.max(clip.y + clip.height, before.y + before.height) + EDGE_TOLERANCE;
 }
 
-// Measure only newly covered strips using a single content-map walk covering their union.
+const CLEAR_SPACE_NODE_BUDGET = 25000;
+
+// Measure only newly covered strips using a single content-map walk scoped to those strips.
 // A large feed or a tall sidebar (especially with shadow DOM) is expensive to walk repeatedly.
 function hasClearSpace(node: HTMLElement, before: Rect, after: Rect): boolean {
   const right = after.x + after.width;
@@ -128,9 +130,11 @@ function hasClearSpace(node: HTMLElement, before: Rect, after: Rect): boolean {
   const unionTop = Math.min(...active.map((region) => region.y));
   const unionRight = Math.max(...active.map((region) => region.x + region.width));
   const unionBottom = Math.max(...active.map((region) => region.y + region.height));
-  const map = buildContentMap(node.ownerDocument, undefined, {
+  const map = buildContentMap(node.ownerDocument, CLEAR_SPACE_NODE_BUDGET, {
     exclude: node,
     region: { x: unionLeft, y: unionTop, width: unionRight - unionLeft, height: unionBottom - unionTop },
+    regions: active,
+    boxesOnly: true,
     ignorePaint: isLayoutSpacer,
     includeScrollableContents: true,
   });

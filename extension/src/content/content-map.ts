@@ -263,6 +263,8 @@ export function buildContentMap(
   options?: {
     exclude: Element;
     region: Rect;
+    regions?: Rect[];
+    boxesOnly?: boolean;
     ignorePaint?: (node: Element, style: CSSStyleDeclaration) => boolean;
     includeScrollableContents?: boolean;
   },
@@ -276,18 +278,23 @@ export function buildContentMap(
     width: viewportWidth + REGION_MARGIN_PX * 2,
     height: viewportHeight + REGION_MARGIN_PX * 2,
   };
+  const targetRegions = options?.regions;
+  const boxesOnly = options?.boxesOnly === true;
   const viewportRect: Rect = { x: 0, y: 0, width: viewportWidth, height: viewportHeight };
   const boxes: ContentBox[] = [];
   const boxStyles: BoxStyleSample[] = [];
   const textStyles: TextStyleSample[] = [];
   let complete = true;
 
+  const intersectsTarget = (rect: Rect): boolean =>
+    targetRegions ? targetRegions.some((target) => rectsIntersect(rect, target)) : rectsIntersect(rect, region);
+
   const record = (rect: Rect, kind: ContentKind, clip: Rect | null): void => {
     const visible = clip ? intersectRects(rect, clip) : rect;
     if (visible.width < 1 || visible.height < 1 || Math.max(visible.width, visible.height) < 4) {
       return;
     }
-    if (!rectsIntersect(visible, region)) {
+    if (!intersectsTarget(visible)) {
       return;
     }
     boxes.push({ ...visible, kind });
@@ -325,8 +332,9 @@ export function buildContentMap(
     const rect = toRect(element.getBoundingClientRect());
     const sized = rect.width > 0 && rect.height > 0;
     const onSelectedPath = options?.includeScrollableContents && element.contains(options.exclude);
+    const inTarget = !sized || intersectsTarget(rect);
     // Off-screen subtrees are skipped; grid hit testing backstops positioned descendants.
-    if (sized && !rectsIntersect(rect, region) && !onSelectedPath) {
+    if (sized && !inTarget && !onSelectedPath) {
       continue;
     }
 
@@ -358,6 +366,7 @@ export function buildContentMap(
           (!options || (!element.contains(options.exclude) && !options.ignorePaint?.(element, style)))) {
         record(rect, "painted", clip);
         if (
+          !boxesOnly &&
           rect.width >= 96 &&
           rect.height >= 48 &&
           rect.width <= viewportWidth * 0.85 &&
@@ -380,7 +389,7 @@ export function buildContentMap(
       }
     }
 
-    if (visible && canMeasureText && range) {
+    if (visible && canMeasureText && range && inTarget) {
       let textLength = 0;
       const { childNodes } = element;
       for (let index = 0; index < childNodes.length; index += 1) {
@@ -400,7 +409,7 @@ export function buildContentMap(
           record(toRect(lineRects[lineIndex]), "text", clip);
         }
       }
-      if (textLength > 0 && sized && rectsIntersect(rect, viewportRect)) {
+      if (!boxesOnly && textLength > 0 && sized && rectsIntersect(rect, viewportRect)) {
         textStyles.push({
           fontFamily: style.fontFamily,
           fontSize: px(style.fontSize),

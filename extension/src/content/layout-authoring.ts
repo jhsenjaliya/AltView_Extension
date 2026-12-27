@@ -1618,8 +1618,10 @@ class LayoutEditor {
     const button = (event.target as HTMLElement).closest<HTMLButtonElement>("button");
     const action = button?.dataset.action;
     if (!action) return;
-    this.message = "";
-    if (action !== "relocate") this.endRelocate();
+    if (action !== "relocate") {
+      this.message = "";
+      this.endRelocate();
+    }
     // Stepwise controls in the "⋯" menu keep it open so they can be pressed again.
     const stepwise = !!button?.closest(".tools-menu") && ["text-smaller", "text-larger", "up", "down"].includes(action);
     if (action !== "add" && action !== "add-note" && action !== "hidden-list" && action !== "show-again" &&
@@ -2058,18 +2060,75 @@ class LayoutEditor {
       : { x: mode.x === -1 ? x : 0, y: mode.y === -1 ? y : 0, width: x * mode.x, height: y * mode.y });
   }
 
+  private tryGeometryPreview(drag: GeometryDrag, candidate: GeometryDelta): boolean {
+    drag.preview.restore();
+    return previewGeometry(drag.preview, drag.base, candidate);
+  }
+
+  private resolvePositionDrag(drag: GeometryDrag, delta: GeometryDelta): { applied: GeometryDelta; hitEdge: boolean } | null {
+    if (this.tryGeometryPreview(drag, delta)) return { applied: delta, hitEdge: false };
+    if (drag.mode !== "position") return null;
+
+    // When diagonal mouse wobble hits an adjacent block on the minor axis, keep sliding along the free axis.
+    const baseDelta = drag.delta ?? { x: 0, y: 0, width: 0, height: 0 };
+    if (delta.x !== 0 && delta.y !== 0) {
+      const axis = Math.abs(delta.x) >= Math.abs(delta.y)
+        ? { ...delta, y: baseDelta.y }
+        : { ...delta, x: baseDelta.x };
+      if ((axis.x !== baseDelta.x || axis.y !== baseDelta.y) && this.tryGeometryPreview(drag, axis)) {
+        return { applied: axis, hitEdge: true };
+      }
+      const zeroOther = Math.abs(delta.x) >= Math.abs(delta.y)
+        ? { ...delta, y: 0 }
+        : { ...delta, x: 0 };
+      if ((zeroOther.x !== axis.x || zeroOther.y !== axis.y) && this.tryGeometryPreview(drag, zeroOther)) {
+        return { applied: zeroOther, hitEdge: true };
+      }
+    }
+
+    // Only clamp toward a closer edge after the drag has already found clear space (never from origin into a tight gap).
+    if (!drag.delta) return null;
+    let lo = 0;
+    let hi = 1;
+    let best: GeometryDelta | null = null;
+    for (let step = 0; step < 6; step++) {
+      const mid = (lo + hi) / 2;
+      const candidate = readGeometryDelta({
+        x: Math.round(drag.delta.x + (delta.x - drag.delta.x) * mid),
+        y: Math.round(drag.delta.y + (delta.y - drag.delta.y) * mid),
+        width: 0,
+        height: 0,
+      });
+      if (!candidate || (candidate.x === drag.delta.x && candidate.y === drag.delta.y)) {
+        lo = mid;
+        continue;
+      }
+      if (this.tryGeometryPreview(drag, candidate)) {
+        best = candidate;
+        lo = mid;
+      } else {
+        hi = mid;
+      }
+    }
+    return best ? { applied: best, hitEdge: true } : null;
+  }
+
   private updateGeometryDrag(x: number, y: number): void {
     const drag = this.geometryDrag;
     if (!drag) return;
     const delta = this.geometryDelta(drag.mode, x - drag.x, y - drag.y);
     drag.preview.restore();
+    const resolved = delta ? this.resolvePositionDrag(drag, delta) : null;
     if (!delta) {
       drag.delta = null;
-    } else if (previewGeometry(drag.preview, drag.base, delta)) {
-      drag.delta = delta;
+    } else if (resolved) {
+      drag.delta = resolved.applied;
       const rect = drag.base.node.getBoundingClientRect();
-      this.message = drag.mode === "position" ? `Offset from start: ${delta.x}, ${delta.y} px.` :
-        `Size: ${Math.round(rect.width)} × ${Math.round(rect.height)} px.`;
+      this.message = resolved.hitEdge
+        ? "The edge of the available space. Release to keep the last clear position or size."
+        : drag.mode === "position"
+          ? `Offset from start: ${resolved.applied.x}, ${resolved.applied.y} px.`
+          : `Size: ${Math.round(rect.width)} × ${Math.round(rect.height)} px.`;
     } else {
       drag.preview.restore();
       if (drag.delta) {

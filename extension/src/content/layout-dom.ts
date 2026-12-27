@@ -773,9 +773,20 @@ export function relocationTargets(source: HTMLElement): HTMLElement[] {
   const root = layoutRoot();
   if (!root || !canRelocate(source)) return [];
   const found: HTMLElement[] = [];
-  for (const node of [root, ...Array.from(root.querySelectorAll<HTMLElement>("*")).slice(0, 1500)]) {
+  // Scan breadth-first so sibling columns (e.g. a right sidebar) are reached before a long feed exhausts the budget.
+  const queue: HTMLElement[] = [root];
+  for (let head = 0; head < queue.length && queue.length < 1500 && found.length < 40; head++) {
+    const node = queue[head];
     if (canContain(node, source)) found.push(node);
-    if (found.length >= 40) break;
+    if (node === source || source.contains(node) || REPEATED_SUBTREES.has(node.localName)) continue;
+    const tagCounts = new Map<string, number>();
+    for (const child of pageChildren(node)) {
+      const count = tagCounts.get(child.localName) ?? 0;
+      if (count >= 24) continue;
+      tagCounts.set(child.localName, count + 1);
+      queue.push(child);
+      if (queue.length >= 1500) break;
+    }
   }
   return found;
 }
