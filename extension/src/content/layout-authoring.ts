@@ -75,18 +75,19 @@ const MARKUP = `
   .bar, .selection-controls, .resize-handle { position:fixed; z-index:2147483647; color:light-dark(#2a272e,#f7edf0);
     background:light-dark(#fffaf7,#2f2832); border:1px solid light-dark(#ddcfc8,#62545e);
     font:13px/1.4 system-ui,sans-serif; border-radius:12px; box-shadow:0 6px 25px #0003; }
-  .bar { bottom:18px; left:50%; transform:translateX(-50%); width:max-content;
-    max-width:calc(100vw - 26px); padding:8px 10px; box-sizing:border-box; }
-  .actions { display:flex; align-items:center; gap:5px; flex-wrap:wrap; }
+  .bar { bottom:18px; left:50%; transform:translateX(-50%); width:fit-content;
+    max-width:min(760px,calc(100vw - 26px)); padding:10px 12px; box-sizing:border-box; }
+  .actions { display:flex; align-items:center; gap:6px; flex-wrap:wrap; transition:opacity .15s ease; }
   .exit { font-weight:650; }
   .exit span { font-size:16px; line-height:1; margin-right:3px; }
   button, select { background:light-dark(#fff,#39313b); color:inherit; border:1px solid light-dark(#d9cec9,#655761);
-    border-radius:7px; padding:5px 8px; font:inherit; }
+    border-radius:7px; padding:5px 9px; font:inherit; cursor:pointer; }
   button:hover:not(:disabled) { background:light-dark(#f6e8df,#51404c); }
-  button:disabled, select:disabled { opacity:.5; }
+  button:disabled, select:disabled, input:disabled { opacity:.5; cursor:default; }
   button[aria-pressed=true] { background:light-dark(#f8e4da,#573b44); border-color:light-dark(#ad5e4d,#d69483); }
-  .primary { background:light-dark(#883f32,#ffbaaa); color:light-dark(#fff,#2a1714); border-color:transparent; }
-  .field { display:inline-flex; align-items:center; gap:4px; }
+  .primary { background:light-dark(#883f32,#ffbaaa); color:light-dark(#fff,#2a1714); border-color:transparent; font-weight:600; }
+  .primary:hover:not(:disabled) { background:light-dark(#723328,#f3aa99); }
+  .field { display:inline-flex; align-items:center; gap:5px; }
   .add { position:relative; }
   .menu { position:absolute; bottom:calc(100% + 8px); left:0; z-index:1; display:grid; gap:4px; width:max-content;
     max-width:min(320px,calc(100vw - 32px)); padding:8px; background:light-dark(#fffaf7,#2f2832);
@@ -94,7 +95,17 @@ const MARKUP = `
   .menu p { margin:0 0 2px; color:light-dark(#685d66,#d8c7d0); }
   .note-form { display:flex; gap:5px; flex-wrap:wrap; align-items:center; }
   .note-form input { width:15em; }
-  .meta { margin:5px 3px 0; color:light-dark(#685d66,#d8c7d0); overflow-wrap:anywhere; }
+  .meta-row { display:flex; align-items:center; gap:7px; margin:7px 2px 0; min-height:18px; }
+  .meta { margin:0; color:light-dark(#685d66,#d8c7d0); overflow-wrap:anywhere; }
+  .spinner { width:14px; height:14px; flex:0 0 auto; box-sizing:border-box; border-radius:50%;
+    border:2px solid light-dark(#d9c7be,#6c5c69); border-top-color:light-dark(#883f32,#ffbaaa);
+    animation:altview-spin .75s linear infinite; }
+  @keyframes altview-spin { to { transform:rotate(360deg); } }
+  @media (prefers-reduced-motion:reduce) { .spinner { animation-duration:2s; } }
+  .bar[data-saving="true"] .actions, .bar[data-saving="true"] .save { opacity:.42; pointer-events:none; }
+  .bar[data-saving="true"] .meta-row { padding:6px 10px; border-radius:8px;
+    background:light-dark(#f4e8e1,#3d3240); }
+  .bar[data-saving="true"] .meta { color:light-dark(#2a272e,#f7edf0); font-weight:600; }
   .outline, .changed, .hover, .destination, .ghost { position:fixed; box-sizing:border-box; pointer-events:none; z-index:2147483646; }
   .outline { border:2px dashed #3a9a79; border-radius:4px; }
   .changed { border:2px solid light-dark(#17765a,#61c8a3); border-radius:4px; }
@@ -117,13 +128,18 @@ const MARKUP = `
   .resize-handle[data-edge=top-left], .resize-handle[data-edge=bottom-right] { cursor:nwse-resize; }
   .resize-handle[data-edge=top-right], .resize-handle[data-edge=bottom-left] { cursor:nesw-resize; }
   .resize-handle:hover { background:light-dark(#e3f2eb,#33564c); }
-  .save { margin-top:6px; display:flex; align-items:center; gap:5px; flex-wrap:wrap; }
-  .save .describe { display:inline-flex; align-items:center; gap:4px; }
-  .save .description { width:20em; max-width:60vw; }
-  .applies { flex-basis:100%; display:flex; align-items:center; gap:4px 12px; flex-wrap:wrap; margin:0; padding:0; border:0; }
-  .applies legend { float:left; padding:0 4px 0 0; }
-  .applies label { display:inline-flex; align-items:center; gap:4px; }
+  .save { margin-top:9px; padding-top:9px; border-top:1px solid light-dark(#e7dad3,#4b3f4b);
+    display:grid; gap:9px; transition:opacity .15s ease; }
+  .save-fields { display:grid; grid-template-columns:minmax(10rem,1fr) minmax(13rem,1.45fr); gap:8px 12px; }
+  @media (max-width:540px) { .save-fields { grid-template-columns:1fr; } }
+  .save-fields label { display:grid; gap:3px; font-size:12px; color:light-dark(#5f545d,#d8c7d0); }
+  .save-fields input { width:100%; box-sizing:border-box; font-size:13px; color:light-dark(#2a272e,#f7edf0); padding:6px 8px; }
+  .applies { display:flex; align-items:center; gap:6px 14px; flex-wrap:wrap; margin:0; padding:0; border:0; }
+  .applies legend { float:left; padding:0 6px 0 0; font-size:12px; color:light-dark(#5f545d,#d8c7d0); }
+  .applies label { display:inline-flex; align-items:center; gap:5px; cursor:pointer; }
   .applies input { width:auto; margin:0; }
+  .save-actions { display:flex; align-items:center; justify-content:flex-end; gap:6px; }
+  .save-actions button { min-width:70px; }
   input { font:inherit; color:inherit; width:12em; background:light-dark(#fff,#39313b); border:1px solid #8d7c87;
     border-radius:6px; padding:5px; }
   .drop { position:fixed; box-sizing:border-box; pointer-events:none; z-index:2147483646; border:2px dashed #3a9a79;
@@ -240,18 +256,25 @@ ${RESIZE_HANDLES.map(({ edge }) => `<button type="button" class="resize-handle" 
     <button type="button" class="exit" data-action="exit" aria-label="Exit layout editor"
       title="Exit and discard unsaved edits"><span aria-hidden="true">×</span> Exit</button>
   </div>
-  <p class="meta" role="status"></p>
+  <div class="meta-row">
+    <span class="spinner" aria-hidden="true" hidden></span>
+    <p class="meta" role="status"></p>
+  </div>
   <form class="save" hidden>
-    <label>Layout name <input class="name" maxlength="60" required value="My layout"></label>
-    <label class="describe">Description <input class="description" maxlength="${MAX_DESCRIPTION_LENGTH}"
-      placeholder="Optional: what is this layout for?" autocomplete="off"></label>
+    <div class="save-fields">
+      <label>Layout name <input class="name" maxlength="60" required value="My layout"></label>
+      <label class="describe">Description <input class="description" maxlength="${MAX_DESCRIPTION_LENGTH}"
+        placeholder="Optional: what is this layout for?" autocomplete="off"></label>
+    </div>
     <fieldset class="applies"><legend>Applies to</legend>
       <label><input type="radio" name="applies" value="page" checked> This page only</label>
       <label><input type="radio" name="applies" value="similar"> <span data-label="similar">Pages like this</span></label>
       <label><input type="radio" name="applies" value="site"> <span data-label="site">All of this site</span></label>
     </fieldset>
-    <button type="submit" class="primary">Save</button>
-    <button type="button" data-action="cancel-save">Cancel</button>
+    <div class="save-actions">
+      <button type="button" data-action="cancel-save">Cancel</button>
+      <button type="submit" class="primary">Save</button>
+    </div>
   </form>
 </section>
 `;
@@ -1562,8 +1585,12 @@ class LayoutEditor {
   }
 
   private render(): void {
-    this.element(".bar").hidden = !this.active;
+    const bar = this.element(".bar");
+    bar.hidden = !this.active;
     if (this.active) {
+      bar.dataset.saving = String(this.saving);
+      bar.setAttribute("aria-busy", String(this.saving));
+      this.element(".spinner").hidden = !this.saving;
       const button = (name: string) => this.element<HTMLButtonElement>('[data-action="' + name + '"]');
       const busy = this.comparing || this.saving;
       const peerCount = this.selected ? movablePeers(this.selected).length : 0;
@@ -1598,11 +1625,16 @@ class LayoutEditor {
         "disabled",
         this.saving || this.comparing || this.proposal.length > 0 || !this.canSave(),
       );
+      button("cancel-save").disabled = this.saving;
+      for (const field of this.root.querySelectorAll<HTMLInputElement>(".save input")) field.disabled = this.saving;
       button("exit").disabled = this.saving;
       button("add").disabled = busy || this.proposal.length > 0;
       if (button("add").disabled) this.closeMenu();
       this.renderMoreControls(busy);
+      button("hidden-list").disabled = this.saving;
+      button("edit-list").disabled = this.saving;
       button("ask").disabled = this.saving;
+      button("original").disabled = this.saving;
       button("original").setAttribute("aria-pressed", String(this.comparing));
       button("original").textContent = this.comparing ? "Show draft" : "Show original";
       const selected = elementDescription(this.selected);
@@ -2664,12 +2696,18 @@ class LayoutEditor {
       const appliesTo = this.appliesTo();
       const description = readDescription(this.element<HTMLInputElement>(".save .description").value);
       const match = pageMatch(url, document);
-      const result = await chrome.runtime.sendMessage({
-        type: "ALTVIEW_AUTHORING_SAVE", url, layout, expected: this.baseSaved, appliesTo,
-        description: description ?? "",
-        match,
-        ...(this.editing ? { id: this.editing.id } : {}),
-      }) as { ok?: boolean; reason?: string; id?: string } | undefined;
+      let timeout = 0;
+      const result = await Promise.race([
+        chrome.runtime.sendMessage({
+          type: "ALTVIEW_AUTHORING_SAVE", url, layout, expected: this.baseSaved, appliesTo,
+          description: description ?? "",
+          match,
+          ...(this.editing ? { id: this.editing.id } : {}),
+        }) as Promise<{ ok?: boolean; reason?: string; id?: string } | undefined>,
+        new Promise<never>((_, reject) => {
+          timeout = window.setTimeout(() => reject(new Error("timeout")), 15_000);
+        }),
+      ]).finally(() => window.clearTimeout(timeout));
       if (url !== location.href) return;
       if (!result?.ok || !result.id) {
         this.message = result?.reason ?? "Could not save the layout.";
@@ -2699,8 +2737,10 @@ class LayoutEditor {
       // A saved view starts over: rebinds, repair budget and load history belonged to the old version.
       void this.heal.clearView(result.id, normalizeSiteDomain(location.hostname));
       this.cancel();
-    } catch {
-      this.message = "Could not save the layout. Your draft is still open.";
+    } catch (error) {
+      this.message = error instanceof Error && error.message === "timeout"
+        ? "Saving timed out. Your draft is still open."
+        : "Could not save the layout. Your draft is still open.";
     } finally {
       this.saving = false;
       this.render();

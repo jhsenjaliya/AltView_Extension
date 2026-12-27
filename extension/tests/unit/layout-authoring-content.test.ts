@@ -776,4 +776,75 @@ describe("saved views that know what they expect of the page", () => {
     expect(saves[0].url).toBe(originalUrl + "#section-2");
     history.replaceState({}, "", originalUrl);
   });
+
+  it("dims the control pane, shows a spinner next to Saving…, and disables all inputs while saving", async () => {
+    vi.spyOn(HTMLElement.prototype, "getClientRects").mockReturnValue([{}] as unknown as DOMRectList);
+    document.body.innerHTML = '<main><section id="feed"><h2>Feed</h2></section></main>';
+    const { anchorFor } = await import("../../src/content/layout-dom");
+    const target = anchorFor(document.getElementById("feed")!)!;
+    const id = "altview_layout:11111111-1111-4111-8111-111111111111";
+    const record = {
+      layout: { version: 1, name: "Mine", edits: [{ kind: "enhance", target, enhancement: { kind: "emphasis" } }] },
+      url: location.href, domain: location.hostname, appliesTo: "page", enabled: true, savedAt: 1,
+    };
+    let finishSave!: (value: { ok: boolean; reason?: string; id?: string }) => void;
+    const listeners = installChrome(async () => undefined);
+    (chrome.runtime.sendMessage as unknown as ReturnType<typeof vi.fn>).mockImplementation((message: { type: string }) => {
+      if (message.type === "ALTVIEW_AUTHORING_SCOPE") return Promise.resolve({ key: "altview_url_layout:" + "a".repeat(64), legacyKey: null });
+      if (message.type === "ALTVIEW_AUTHORING_SAVE") {
+        return new Promise((resolve) => { finishSave = resolve; });
+      }
+      return Promise.resolve(undefined);
+    });
+    (chrome.storage.local.get as unknown as ReturnType<typeof vi.fn>).mockImplementation(async (keys: unknown) => {
+      const names = Array.isArray(keys) ? keys : [keys];
+      const map: Record<string, unknown> = {
+        ["altview_site_layouts:" + location.hostname]: [{ id, appliesTo: "page", enabled: true }], [id]: record,
+      };
+      return Object.fromEntries(names.filter((name) => name in map).map((name) => [name, map[name]]));
+    });
+    const registered: { target: EventTarget; type: string; listener: (event: unknown) => void }[] = [];
+    const addEventListener = EventTarget.prototype.addEventListener;
+    vi.spyOn(EventTarget.prototype, "addEventListener").mockImplementation(function (this: EventTarget, type, listener, options) {
+      registered.push({ target: this, type, listener: listener as (event: unknown) => void });
+      return addEventListener.call(this, type, listener, options);
+    });
+    await import("../../src/content/layout-authoring");
+    const reply = vi.fn();
+    listeners[0]({ channel: "altview-authoring", command: "start", url: location.href, layout: id },
+      { id: "altview", url: "chrome-extension://altview/config.html" }, reply);
+    await vi.waitFor(() => expect(reply).toHaveBeenCalledWith(expect.objectContaining({ ok: true })));
+
+    const root = document.getElementById("altview-layout-editor")!.shadowRoot!;
+    const bar = root.querySelector<HTMLElement>(".bar")!;
+    const form = root.querySelector<HTMLFormElement>(".save")!;
+    const spinner = root.querySelector<HTMLElement>(".spinner")!;
+    const fire = (el: EventTarget, type: string) => {
+      for (const entry of registered.filter((item) => item.target === el && item.type === type)) {
+        entry.listener({ type, isTrusted: true, target: form, preventDefault: () => undefined });
+      }
+    };
+    fire(root, "click");
+    fire(form, "submit");
+    await vi.waitFor(() => expect(finishSave).toBeDefined());
+
+    expect(bar.dataset.saving).toBe("true");
+    expect(bar.getAttribute("aria-busy")).toBe("true");
+    expect(spinner.hidden).toBe(false);
+    expect(root.querySelector(".meta")!.textContent).toBe("Saving…");
+    expect(root.querySelector<HTMLButtonElement>('[data-action="original"]')!.disabled).toBe(true);
+    expect(root.querySelector<HTMLButtonElement>('[data-action="cancel-save"]')!.disabled).toBe(true);
+    expect(root.querySelector<HTMLButtonElement>('[data-action="edit-list"]')!.disabled).toBe(true);
+    expect(root.querySelector<HTMLInputElement>(".save .name")!.disabled).toBe(true);
+    expect(root.querySelector<HTMLInputElement>(".save .description")!.disabled).toBe(true);
+    expect(Array.from(root.querySelectorAll<HTMLInputElement>(".applies input")).every((input) => input.disabled)).toBe(true);
+
+    finishSave({ ok: false, reason: "Temporary error" });
+    await vi.waitFor(() => expect(bar.dataset.saving).toBe("false"));
+    expect(bar.getAttribute("aria-busy")).toBe("false");
+    expect(spinner.hidden).toBe(true);
+    expect(root.querySelector(".meta")!.textContent).toBe("Temporary error");
+    expect(root.querySelector<HTMLInputElement>(".save .name")!.disabled).toBe(false);
+    expect(root.querySelector<HTMLButtonElement>('[data-action="cancel-save"]')!.disabled).toBe(false);
+  });
 });
