@@ -82,5 +82,6 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   heroCompanionPlacementEnabled: true,
   myContentEnabled: false,
   advancedEditing: false,
+  telemetryEnabled: true,
 };
 

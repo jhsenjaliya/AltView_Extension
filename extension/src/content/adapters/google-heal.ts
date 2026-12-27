@@ -1,5 +1,6 @@
 import type { ElementFingerprint } from "../../shared/fingerprint";
 import { readRoleLocator, shapeKey, type RoleLocator, type ShapeState } from "../../shared/heal-store";
+import { sendTelemetryError } from "../../shared/telemetry";
 import type { HealRuntime, RepairOutcome } from "../heal-runtime";
 import type { Chooser } from "../repair";
 import {
@@ -169,7 +170,16 @@ export class GoogleHeal {
       const held = pending.every((role) => learnedRoles.includes(role) && elements[role] !== undefined &&
         elements[role] === host.element(role));
       await this.runtime.afterApply(this.key, held ? new Set(pending) : new Set());
-      return held ? "verified" : "dropped";
+      const outcome = held ? "verified" : "dropped";
+      sendTelemetryError({
+        category: "heal",
+        adapterId: "google-search-ai-overview",
+        state: outcome,
+        reason: null,
+        hostname: host.doc.location?.hostname,
+        detail: pending.join(","),
+      });
+      return outcome;
     }
     if (!host.clean()) return "aborted";
     if (!failures.length) {
@@ -177,6 +187,14 @@ export class GoogleHeal {
       // longer needs (the primary holds again), drops the pending repair.
       if (pending.length && (host.failed() || pending.some((role) => !learnedRoles.includes(role)))) {
         await this.runtime.afterApply(this.key, new Set());
+        sendTelemetryError({
+          category: "heal",
+          adapterId: "google-search-ai-overview",
+          state: "dropped",
+          reason: host.failed() ? "safety-failure" : "primary-restored",
+          hostname: host.doc.location?.hostname,
+          detail: pending.join(","),
+        });
         return "dropped";
       }
       host.invalidate();
@@ -195,8 +213,19 @@ export class GoogleHeal {
     const shape = this.runtime.shape(this.key);
     const broken = failures.map(({ role }) => ({ id: role, saved: this.reference(shape, role) }));
     const taken = new Set<HTMLElement>(Object.values(elements).filter((element): element is HTMLElement => Boolean(element)));
-    return this.runtime.repair(this.key, broken, {
+    const outcome = await this.runtime.repair(this.key, broken, {
       choose: this.choose, locate: roleLocatorFor, isClean: () => host.current() && host.clean(), taken,
     });
+    if (outcome === "repaired" || outcome === "failed" || outcome === "too-many") {
+      sendTelemetryError({
+        category: "heal",
+        adapterId: "google-search-ai-overview",
+        state: outcome,
+        reason: this.settledDrift.failure,
+        hostname: host.doc.location?.hostname,
+        detail: failures.map(({ role }) => role).join(","),
+      });
+    }
+    return outcome;
   }
 }

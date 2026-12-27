@@ -391,6 +391,10 @@ function sanitizePreferences(input: StoredUserPreferences): UserPreferences {
       typeof input.advancedEditing === "boolean"
         ? input.advancedEditing
         : DEFAULT_PREFERENCES.advancedEditing,
+    telemetryEnabled:
+      typeof input.telemetryEnabled === "boolean"
+        ? input.telemetryEnabled
+        : DEFAULT_PREFERENCES.telemetryEnabled,
   };
 }
 

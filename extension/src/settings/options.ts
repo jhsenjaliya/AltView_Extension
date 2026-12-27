@@ -651,6 +651,8 @@ function applyPreferencesToUi(prefs: UserPreferences, initialLoad: boolean): voi
   lastOptionsSnapshot = prefs;
   byId<HTMLInputElement>("enabled").checked = prefs.enabled;
   byId<HTMLInputElement>("advancedEditing").checked = prefs.advancedEditing;
+  const telemetryInput = document.getElementById("telemetryEnabled") as HTMLInputElement | null;
+  if (telemetryInput) telemetryInput.checked = prefs.telemetryEnabled;
   if (initialLoad) {
     sitePreferences.load(prefs, activeTabContext.hostname);
   } else {
@@ -748,6 +750,16 @@ function bootstrap(): void {
     lastOptionsSnapshot = { ...lastOptionsSnapshot, advancedEditing };
     siteCode?.render();
     void persistImmediate({ advancedEditing }, advancedEditing ? "Advanced editing on" : "Advanced editing off");
+  });
+
+  const telemetryInput = document.getElementById("telemetryEnabled") as HTMLInputElement | null;
+  telemetryInput?.addEventListener("change", () => {
+    const telemetryEnabled = telemetryInput.checked;
+    lastOptionsSnapshot = { ...lastOptionsSnapshot, telemetryEnabled };
+    void persistImmediate(
+      { telemetryEnabled },
+      telemetryEnabled ? "Diagnostic reporting on" : "Diagnostic reporting off",
+    );
   });
 
   window.addEventListener("resize", () => {

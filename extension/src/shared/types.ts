@@ -260,6 +260,11 @@ export interface UserPreferences {
    * default; there is no settings UI for it yet.
    */
   advancedEditing: boolean;
+  /**
+   * Sends anonymous error/incompatibility reports and daily usage counts to PostHog. On by
+   * default; can be turned off in Configuration Center.
+   */
+  telemetryEnabled: boolean;
 }
 
 export type AdapterDecisionReason =

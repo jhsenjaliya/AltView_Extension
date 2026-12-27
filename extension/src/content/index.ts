@@ -44,6 +44,7 @@ import {
   saveUserPreferences,
   STORAGE_KEYS,
 } from "../shared/storage";
+import { sendTelemetryError, sendTelemetryUsage } from "../shared/telemetry";
 import type {
   AssistContentCard,
   ContentType,
@@ -453,6 +454,8 @@ export class ContentRuntime {
   private readonly observers = new DetectionObservers((immediate) => this.requestRunCycle(Boolean(immediate)));
   private readonly adapterRegistry = new SiteAdapterRegistry();
   private reportedAdapterSafety = "";
+  private reportedAdapterDecline = "";
+  private reportedUsageHref = "";
   private started = false;
   private warmupTimers: number[] = [];
   private cycleTimer: number | null = null;
@@ -856,6 +859,8 @@ export class ContentRuntime {
     this.lastUrl = href;
     this.failureLogged = false;
     this.reportedAdapterSafety = "";
+    this.reportedAdapterDecline = "";
+    this.reportedUsageHref = "";
     this.adapterRegistry.restoreActive();
     this.dismissedPlacementIds.clear();
     this.stablePlacements = [];
@@ -1107,25 +1112,78 @@ export class ContentRuntime {
     this.contentCard = this.requestFallbackCard(payload);
   }
 
-  /** Tells the background script when an adapter latched, so the tab's icon can say so. */
+  /** Tells the background script when an adapter latched or hit an actionable incompatibility. */
   private reportAdapterSafety(adapter: SiteAdapter): void {
     const status = adapter.safetyStatus?.();
     if (!status) return;
     const terminal = status.state === "disabled" || status.state === "restoration-incomplete";
     const signature = terminal ? `${status.state}:${status.reason ?? ""}` : "";
-    if (signature === this.reportedAdapterSafety) return;
-    this.reportedAdapterSafety = signature;
-    if (!terminal || typeof chrome === "undefined" || !chrome.runtime?.sendMessage) return;
-    try {
-      // State name and reason code only: no page content leaves the tab.
-      void Promise.resolve(chrome.runtime.sendMessage({
-        type: "MYSPACE_ASSIST_ADAPTER_SAFETY",
-        state: status.state,
-        reason: status.reason,
-      })).catch(() => {});
-    } catch {
-      // The extension context can be invalidated while the page is still open.
+    if (signature !== this.reportedAdapterSafety) {
+      this.reportedAdapterSafety = signature;
+      if (terminal) {
+        if (typeof chrome !== "undefined" && chrome.runtime?.sendMessage) {
+          try {
+            // State name and reason code only: no page content leaves the tab.
+            void Promise.resolve(chrome.runtime.sendMessage({
+              type: "MYSPACE_ASSIST_ADAPTER_SAFETY",
+              state: status.state,
+              reason: status.reason,
+            })).catch(() => {});
+          } catch {
+            // The extension context can be invalidated while the page is still open.
+          }
+        }
+        sendTelemetryError({
+          category: "adapter_safety",
+          adapterId: adapter.id,
+          state: status.state,
+          reason: status.reason,
+          hostname: window.location.hostname,
+          viewportWidth: window.innerWidth,
+        });
+      }
     }
+
+    if (status.state === "declined" && this.isReportableDecline(status.reason)) {
+      const declineSignature = `${window.location.href}|${status.reason ?? ""}`;
+      if (declineSignature !== this.reportedAdapterDecline) {
+        this.reportedAdapterDecline = declineSignature;
+        sendTelemetryError({
+          category: "adapter_declined",
+          adapterId: adapter.id,
+          state: status.state,
+          reason: status.reason,
+          hostname: window.location.hostname,
+          viewportWidth: window.innerWidth,
+        });
+      }
+    }
+  }
+
+  private isReportableDecline(reason: string | null): boolean {
+    if (!reason) return false;
+    if (
+      reason === "BASELINE_DRIFT" ||
+      reason === "AMBIGUOUS_AI_COMPONENT" ||
+      reason === "INSUFFICIENT_LAYOUT_SPACE" ||
+      reason === "WAIT_EXPIRED" ||
+      reason === "EVALUATION_LIMIT" ||
+      reason === "REPLAN_LIMIT"
+    ) {
+      return true;
+    }
+    if (reason === "UNSUPPORTED_SURFACE") {
+      try {
+        const url = new URL(window.location.href);
+        const udm = url.searchParams.get("udm");
+        const tbm = url.searchParams.get("tbm");
+        const isLtr = document.documentElement.dir !== "rtl";
+        return url.pathname === "/search" && (!udm || udm === "0") && !tbm && isLtr && window.innerWidth >= 1000;
+      } catch {
+        return false;
+      }
+    }
+    return false;
   }
 
   private requestRunCycle(immediate = false): void {
@@ -1317,6 +1375,14 @@ export class ContentRuntime {
               matchingAdapter.amend?.(document);
             }
             if (matchingAdapter.isTransformed() || matchingAdapter.apply(document, probe)) {
+              if (this.reportedUsageHref !== window.location.href) {
+                this.reportedUsageHref = window.location.href;
+                sendTelemetryUsage({
+                  kind: matchingAdapter.id === "google-search-ai-overview" ? "google" : "adapter",
+                  adapterId: matchingAdapter.id,
+                  hostname: window.location.hostname,
+                });
+              }
               this.reportAdapterSafety(matchingAdapter);
               this.stablePlacements = [];
               this.renderHidden("SUCCESS");

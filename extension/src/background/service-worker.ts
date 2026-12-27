@@ -1,10 +1,12 @@
 import { installAdvancedCode } from "./advanced-code";
 import { installLayoutAuthoring } from "./layout-authoring";
+import { installTelemetry } from "./telemetry";
 import { adapterSafetyKey } from "../shared/constants";
 import { getUserPreferences, STORAGE_KEYS } from "../shared/storage";
 
 installLayoutAuthoring();
 installAdvancedCode();
+installTelemetry();
 
 const ENABLED_BADGE_COLOR = "#2f855a";
 const DISABLED_BADGE_COLOR = "#6b7280";

@@ -1023,6 +1023,15 @@
               <input class="site-toggle" id="advancedEditing" type="checkbox" role="switch" aria-label="Advanced editing" aria-describedby="advancedEditingDescription" />
             </div>
           </section>
+          <section class="section" id="telemetrySection" aria-labelledby="telemetryHeading">
+            <div class="site-preference-row">
+              <label for="telemetryEnabled">
+                <span class="label" id="telemetryHeading">Diagnostic &amp; usage reporting</span>
+                <div class="site-description" id="telemetryEnabledDescription">Send anonymous layout error codes and daily usage counts to PostHog so site breakages can be fixed quickly. Never sends search queries, URLs, or page content.</div>
+              </label>
+              <input class="site-toggle" id="telemetryEnabled" type="checkbox" role="switch" aria-label="Diagnostic and usage reporting" aria-describedby="telemetryEnabledDescription" checked />
+            </div>
+          </section>
           <form class="section" id="featureRequest">
             <label class="section-title" for="featureIdea">Request a feature</label>
             <textarea class="control" id="featureIdea" rows="3" maxlength="500" required placeholder="What would you like AltView to do?"></textarea>

@@ -1,6 +1,7 @@
 import { setLayoutEditorActive } from "./layout-editor-state";
 import { aiEditsToLayoutEdits, readAiEdits } from "../shared/layout-ai-edits";
 import { isLayoutId, layoutSiteUrl, PAGE_VIEW_SUFFIX, readPageView, type PageView } from "../shared/saved-layouts";
+import { sendTelemetryUsage } from "../shared/telemetry";
 import {
   APPLIES_TO, chooseLayout, isDeletedPage, listLayoutEntries, MAX_DESCRIPTION_LENGTH, MIGRATION_KEY, MIGRATION_VERSION,
   pageContext, readDescription, readMigrationMarker, readSiteIndex, siteIndexKey, type AppliesTo, type LayoutEntry,
@@ -427,6 +428,7 @@ class LayoutEditor {
   private healSkipped = new Set<string>();
   /** The pass the idle check runs: applyView judges the clean page and records nothing until then. */
   private idlePass = false;
+  private reportedUsageUrl = "";
   /** The saved layout open in the editor; null while creating a new one. */
   private editing: LayoutEntry | null = null;
   private baseSaved: SavedLayout | null = null;
@@ -1185,6 +1187,10 @@ class LayoutEditor {
       if (!this.applied || !activeEarlyCss) removeEarlyStyle();
       // A repair reads the site's own layout; once a view's edits are on the page it must stop.
       if (this.retained.length > 0) this.heal.abortRepair();
+      if (this.applied && this.retained.length > 0 && this.reportedUsageUrl !== this.lastUrl) {
+        this.reportedUsageUrl = this.lastUrl;
+        sendTelemetryUsage({ kind: "saved_view", hostname: location.hostname });
+      }
       if (this.healTargets.size) this.heal.scheduleIdle(() => void this.healIdle());
     }, anchorStats);
     this.recordMetrics({

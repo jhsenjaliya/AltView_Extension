@@ -7,7 +7,7 @@ This policy covers the AltView Chrome extension, version 0.1.0 and later. It is 
 
 ## Summary
 
-AltView rearranges Google Search results and lets you create a personal layout for a webpage. It works inside your browser. AltView has no servers, analytics, advertising or tracking. It does not collect or sell your data. You can choose to contribute a layout publicly through GitHub.
+AltView rearranges Google Search results and lets you create a personal layout for a webpage. It works inside your browser. AltView has no advertising or tracking and does not collect or sell your search queries, URLs, or page content. By default, it sends anonymous diagnostic error codes and consolidated daily usage counts to PostHog so site layout breakages can be detected and fixed; you can turn this off at any time in the Configuration Center. You can also choose to contribute a layout publicly through GitHub.
 
 ## What AltView reads
 
@@ -33,7 +33,8 @@ AltView uses Chrome's extension storage:
 
 ## Network requests
 
-AltView sends no requests to its own server. Google and Reddit continue to load their pages as usual. If you enable the optional AI feature, Chrome may download its on-device model. Layout suggestions use that model locally.
+- **Diagnostic and usage reporting (PostHog).** Enabled by default and toggleable in the Configuration Center (**Diagnostic & usage reporting**). When a layout incompatibility, safety fallback, or self-healing event occurs, AltView sends an anonymous event to PostHog (`https://us.i.posthog.com/capture/`) containing the error/reason code, site hostname (without path or query parameters), coarse viewport width bucket, extension version, non-personal layout preference summary, and consolidated usage counts (total/period applies and active days) tied to a random per-install ID. When there are no errors, AltView sends at most one consolidated daily usage summary every 24 hours. Search queries, full URLs, page text, and saved layouts are never transmitted.
+- **Third-party sites and on-device AI.** Google and Reddit continue to load their pages as usual. If you enable the optional AI feature, Chrome may download its on-device model. Layout suggestions and self-healing use that model locally.
 
 ## Data sharing and sale
 
@@ -53,6 +54,7 @@ including the Limited Use requirements.
 - Turn the layout off for Google with **Alternate site view**.
 - Choose **Original website** to pause the layout for the current page, or use Chrome’s extension settings to control site access.
 - Rename or delete saved layouts in the Configuration Center.
+- Turn off **Diagnostic & usage reporting** in the Configuration Center to stop all PostHog diagnostic and usage requests.
 - Uninstall AltView to remove it and its local settings from your browser. If you use Chrome
   Sync, you can manage synced data in your Google Account’s Chrome Sync settings.
 
