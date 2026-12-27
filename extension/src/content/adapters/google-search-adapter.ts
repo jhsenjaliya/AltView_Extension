@@ -941,9 +941,9 @@ export class GoogleSearchAdapter implements SiteAdapter {
 
   /**
    * Hands the page back to Google when it enters AI Mode in place ("Ask anything" follow-ups, the
-   * AI Mode tab, history). Google marks body with I4P0zd and the AI root with OEFRze / Dylz0d /
+   * AI Mode tab, history). Google marks the AI root and its ancestors with Dylz0d / OEFRze /
    * data-lf-root; this observer restores the layout in the microtask after Google's handler,
-   * before paint.
+   * before paint. (body.I4P0zd is also set on regular SRP pages, so it is not an AI Mode signal.)
    *
    * Correctness does not depend on this running first, or at all: the AI root is never moved
    * (TransactionLedger.protect), so Google's ancestor walk always follows the native chain, and the
@@ -956,16 +956,20 @@ export class GoogleSearchAdapter implements SiteAdapter {
     const Observer = doc.defaultView?.MutationObserver;
     if (!Observer) return;
     const entered = () =>
-      Boolean(doc.body?.classList.contains("I4P0zd")) ||
-      doc.querySelector("#eKIzJc.OEFRze, #eKIzJc.Dylz0d, [data-lf-root]") !== null;
+      doc.querySelector("#rcnt.Dylz0d, #center_col.Dylz0d, #eKIzJc.OEFRze, #eKIzJc.Dylz0d, [data-lf-root]") !== null;
     const observer = new Observer(() => {
       if (!current() || !entered()) return;
       this.restore();
       this.invalidate?.();
     });
-    // Body gains I4P0zd on every in-place AI Mode entry; the AI roots carry the other markers.
+    // Google marks #rcnt, #center_col, and the AI roots on every in-place AI Mode entry.
     // Watching only these nodes keeps Google's constant class animations out of the callback.
-    const watched = new Set<Element>([doc.body, ...Array.from(doc.querySelectorAll(GOOGLE_AI_ROOTS))]);
+    const watched = new Set<Element>([
+      ...[this.roleElement(doc, "resultsGrid"), this.roleElement(doc, "centerColumn")].filter(
+        (node): node is HTMLElement => node !== null,
+      ),
+      ...Array.from(doc.querySelectorAll(GOOGLE_AI_ROOTS)),
+    ]);
     if (this.currentTarget) watched.add(this.currentTarget);
     for (const node of watched) {
       observer.observe(node, { attributes: true, attributeFilter: ["class", "data-lf-root"] });
@@ -1102,7 +1106,6 @@ export class GoogleSearchAdapter implements SiteAdapter {
     })();
     if (
       (udm && udm !== "0") ||
-      doc.body?.classList.contains("I4P0zd") ||
       Boolean(doc.querySelector("#rcnt.Dylz0d, #center_col.Dylz0d, #eKIzJc.OEFRze, [data-lf-root]"))
     ) {
       return { status: "ineligible", reason: "route-mismatch" };

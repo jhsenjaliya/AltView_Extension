@@ -21,7 +21,7 @@ export const PIN_SLOT_CLASS = "myspace-ai-slot";
 const STYLE_ID = "myspace-google-ai-pin-styles";
 
 export const PIN_STYLESHEET = `
-body:not(.I4P0zd) [${PINNED_ATTRIBUTE}]:not(.Dylz0d):not(.OEFRze):not([data-lf-root]) {
+[${PINNED_ATTRIBUTE}]:not(.Dylz0d):not(.OEFRze):not([data-lf-root]) {
   position: absolute !important;
   top: var(--myspace-pin-top, 0px) !important;
   left: var(--myspace-pin-left, 0px) !important;
@@ -31,7 +31,7 @@ body:not(.I4P0zd) [${PINNED_ATTRIBUTE}]:not(.Dylz0d):not(.OEFRze):not([data-lf-r
   box-sizing: border-box !important;
   z-index: 1;
 }
-body.I4P0zd .${PIN_SLOT_CLASS}, .Dylz0d .${PIN_SLOT_CLASS} { display: none !important; }
+.Dylz0d .${PIN_SLOT_CLASS} { display: none !important; }
 `;
 
 export class AiOverviewPin {

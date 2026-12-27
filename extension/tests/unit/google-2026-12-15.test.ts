@@ -232,6 +232,22 @@ describe("Google 2026-12-15 markup: wide AI unit above the five-track grid", () 
     expect(document.documentElement.dataset.myspaceAdapterState).toBe("restored");
   });
 
+  it("still applies on standard All search pages when body carries Google's I4P0zd class", () => {
+    document.body.className = "srp I4P0zd";
+    const probe = adapter.probe(document);
+    expect(probe).toMatchObject({ status: "eligible", reason: "transformed" });
+    expect(adapter.apply(document, probe)).toBe(true);
+    expect(adapter.safetyStatus()).toEqual({ state: "active", reason: null });
+    expect($("#Odp5De").hasAttribute("data-myspace-ai-pinned")).toBe(true);
+    expect(getComputedStyle($("#Odp5De")).position).toBe("absolute");
+    expect(getComputedStyle($(".myspace-ai-slot")).display).not.toBe("none");
+
+    // In-place AI Mode entry still restores when Google marks #rcnt / #eKIzJc with Dylz0d / OEFRze.
+    $("#rcnt").classList.add("Dylz0d");
+    $("#eKIzJc").classList.add("Dylz0d", "OEFRze");
+    expect(adapter.probe(document)).toEqual({ status: "ineligible", reason: "route-mismatch" });
+  });
+
   // Google's own #rso is trusted as the list whatever else the column shows (see google-roles.ts).
   it.each([
     ["a stray result block in #botstuff", () => {
