@@ -3,6 +3,7 @@ import { buildEarlyCssCache, earlyCssKey, readEarlySelectors } from "../shared/e
 import { healKey, readHealState, withoutView } from "../shared/heal-store";
 import {
   REDDIT_HOST_PERMISSION, REDDIT_SCRIPT_ID, authoringUrl, editAnchors, legacyRedditLayoutKey, pageLayoutKey, readLayout,
+  type SavedLayout,
 } from "../shared/layout-authoring";
 import {
   APPLIES_TO, indexEntryFor, listLayoutEntries, MAX_LAYOUTS_PER_SITE, MIGRATION_KEY, MIGRATION_VERSION, newLayoutId, planMigration,
@@ -14,6 +15,14 @@ import { getUserPreferences } from "../shared/storage";
 import { readPageMatch } from "../shared/page-kind";
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+const coreLayout = (layout: SavedLayout | null) => layout && {
+  version: layout.version,
+  name: layout.name,
+  edits: layout.edits,
+};
+/** Compares user-authored fields so automatic metadata backfill never looks like a concurrent edit. */
+const sameAuthoredLayout = (a: SavedLayout | null, b: SavedLayout | null) =>
+  Boolean(a && b) && same(coreLayout(a), coreLayout(b));
 
 export function installLayoutAuthoring(): void {
   let writes: Promise<unknown> = Promise.resolve();
@@ -163,7 +172,7 @@ export function installLayoutAuthoring(): void {
     const id = message.id;
     if (!isLayoutId(id)) return { ok: false };
     const record = readLayoutRecord((await storage().get(id))[id]);
-    if (!record || !same(record.layout, readLayout(message.expected))) {
+    if (!record || !sameAuthoredLayout(record.layout, readLayout(message.expected))) {
       return { ok: false, reason: "The saved layout changed. Refresh and try again." };
     }
     const entry: LayoutEntry = { id, ...record };
@@ -311,7 +320,13 @@ export function installLayoutAuthoring(): void {
       if (!current || current.origin !== senderPage.origin || current.href !== message.url || !prefs.enabled) {
         return { ok: false, reason: "This page is no longer active for authoring." };
       }
-      if (!await chrome.permissions.contains({ origins: [current.protocol + "//" + current.hostname + "/*"] })) {
+      let hasAccess = false;
+      try {
+        hasAccess = await chrome.permissions.contains({ origins: [current.protocol + "//" + current.hostname + "/*"] });
+      } catch {
+        hasAccess = false;
+      }
+      if (!hasAccess) {
         return { ok: false, reason: "AltView’s access to this site was removed." };
       }
       const site = layoutSiteUrl(current.href);
@@ -330,7 +345,7 @@ export function installLayoutAuthoring(): void {
       if (editing && (!existing || existing.domain !== domain)) {
         return { ok: false, reason: "That layout no longer exists. Create a new one instead." };
       }
-      if (editing && !same(existing!.layout, readLayout(message.expected))) {
+      if (editing && !sameAuthoredLayout(existing!.layout, readLayout(message.expected))) {
         return { ok: false, reason: "The saved layout changed in another tab. Reopen the editor to use that version." };
       }
       const indexKey = siteIndexKey(domain);

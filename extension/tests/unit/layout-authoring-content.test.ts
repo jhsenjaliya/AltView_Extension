@@ -660,4 +660,120 @@ describe("saved views that know what they expect of the page", () => {
     }
     expect(root.querySelector(".meta")!.textContent).toBe("There is no other column on this page to move this into.");
   });
+
+  it("shows an error instead of failing silently when saving with a whitespace-only name", async () => {
+    vi.spyOn(HTMLElement.prototype, "getClientRects").mockReturnValue([{}] as unknown as DOMRectList);
+    document.body.innerHTML = '<main><section id="feed"><h2>Feed</h2></section></main>';
+    const { anchorFor } = await import("../../src/content/layout-dom");
+    const target = anchorFor(document.getElementById("feed")!)!;
+    const id = "altview_layout:11111111-1111-4111-8111-111111111111";
+    const record = {
+      layout: { version: 1, name: "Mine", edits: [{ kind: "enhance", target, enhancement: { kind: "emphasis" } }] },
+      url: location.href, domain: location.hostname, appliesTo: "page", enabled: true, savedAt: 1,
+    };
+    const saves: unknown[] = [];
+    const listeners = installChrome(async () => undefined);
+    (chrome.runtime.sendMessage as unknown as ReturnType<typeof vi.fn>).mockImplementation(async (message: { type: string }) => {
+      if (message.type === "ALTVIEW_AUTHORING_SCOPE") return { key: "altview_url_layout:" + "a".repeat(64), legacyKey: null };
+      if (message.type === "ALTVIEW_AUTHORING_SAVE") { saves.push(message); return { ok: true, id }; }
+      return undefined;
+    });
+    (chrome.storage.local.get as unknown as ReturnType<typeof vi.fn>).mockImplementation(async (keys: unknown) => {
+      const names = Array.isArray(keys) ? keys : [keys];
+      const map: Record<string, unknown> = {
+        ["altview_site_layouts:" + location.hostname]: [{ id, appliesTo: "page", enabled: true }], [id]: record,
+      };
+      return Object.fromEntries(names.filter((name) => name in map).map((name) => [name, map[name]]));
+    });
+    const registered: { target: EventTarget; type: string; listener: (event: unknown) => void }[] = [];
+    const addEventListener = EventTarget.prototype.addEventListener;
+    vi.spyOn(EventTarget.prototype, "addEventListener").mockImplementation(function (this: EventTarget, type, listener, options) {
+      registered.push({ target: this, type, listener: listener as (event: unknown) => void });
+      return addEventListener.call(this, type, listener, options);
+    });
+    await import("../../src/content/layout-authoring");
+    const reply = vi.fn();
+    listeners[0]({ channel: "altview-authoring", command: "start", url: location.href, layout: id },
+      { id: "altview", url: "chrome-extension://altview/config.html" }, reply);
+    await vi.waitFor(() => expect(reply).toHaveBeenCalledWith(expect.objectContaining({ ok: true })));
+
+    const root = document.getElementById("altview-layout-editor")!.shadowRoot!;
+    const form = root.querySelector(".save")!;
+    const nameInput = root.querySelector<HTMLInputElement>(".save .name")!;
+    nameInput.value = "   ";
+    const fire = (el: EventTarget, type: string) => {
+      for (const entry of registered.filter((item) => item.target === el && item.type === type)) {
+        entry.listener({ type, isTrusted: true, target: form, preventDefault: () => undefined });
+      }
+    };
+    fire(root, "click");
+    fire(form, "submit");
+    expect(saves).toHaveLength(0);
+    expect(root.querySelector(".meta")!.textContent).toBe("Enter a layout name.");
+  });
+
+  it("saves an edited site-wide layout even when a pre-existing edit targets an element absent on this page", async () => {
+    vi.spyOn(HTMLElement.prototype, "getClientRects").mockReturnValue([{}] as unknown as DOMRectList);
+    document.body.innerHTML = '<main><section id="feed"><h2>Feed</h2></section></main>';
+    const { anchorFor } = await import("../../src/content/layout-dom");
+    const feedTarget = anchorFor(document.getElementById("feed")!)!;
+    const absentTarget = { tag: "aside", signature: "deadbeef.cafebabe" };
+    const id = "altview_layout:11111111-1111-4111-8111-111111111111";
+    const record = {
+      layout: {
+        version: 1,
+        name: "Site view",
+        edits: [
+          { kind: "enhance", target: feedTarget, enhancement: { kind: "emphasis" } },
+          { kind: "hide", target: absentTarget },
+        ],
+      },
+      url: location.href, domain: location.hostname, appliesTo: "site", enabled: true, savedAt: 1,
+    };
+    const saves: { url: string; layout: { name: string } }[] = [];
+    const listeners = installChrome(async () => undefined);
+    (chrome.runtime.sendMessage as unknown as ReturnType<typeof vi.fn>).mockImplementation(async (message: { type: string }) => {
+      if (message.type === "ALTVIEW_AUTHORING_SCOPE") return { key: "altview_url_layout:" + "a".repeat(64), legacyKey: null };
+      if (message.type === "ALTVIEW_AUTHORING_SAVE") { saves.push(message as never); return { ok: true, id }; }
+      return undefined;
+    });
+    (chrome.storage.local.get as unknown as ReturnType<typeof vi.fn>).mockImplementation(async (keys: unknown) => {
+      const names = Array.isArray(keys) ? keys : [keys];
+      const map: Record<string, unknown> = {
+        ["altview_site_layouts:" + location.hostname]: [{ id, appliesTo: "site", enabled: true }], [id]: record,
+      };
+      return Object.fromEntries(names.filter((name) => name in map).map((name) => [name, map[name]]));
+    });
+    const registered: { target: EventTarget; type: string; listener: (event: unknown) => void }[] = [];
+    const addEventListener = EventTarget.prototype.addEventListener;
+    vi.spyOn(EventTarget.prototype, "addEventListener").mockImplementation(function (this: EventTarget, type, listener, options) {
+      registered.push({ target: this, type, listener: listener as (event: unknown) => void });
+      return addEventListener.call(this, type, listener, options);
+    });
+    await import("../../src/content/layout-authoring");
+    const reply = vi.fn();
+    listeners[0]({ channel: "altview-authoring", command: "start", url: location.href, layout: id },
+      { id: "altview", url: "chrome-extension://altview/config.html" }, reply);
+    await vi.waitFor(() => expect(reply).toHaveBeenCalledWith(expect.objectContaining({ ok: true })));
+
+    // Hash-only URL change while editing must keep the editor open and send the current URL on save.
+    const originalUrl = location.href;
+    history.replaceState({}, "", originalUrl + "#section-2");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+
+    const root = document.getElementById("altview-layout-editor")!.shadowRoot!;
+    const form = root.querySelector(".save")!;
+    root.querySelector<HTMLInputElement>(".save .name")!.value = "Site view v2";
+    const fire = (el: EventTarget, type: string) => {
+      for (const entry of registered.filter((item) => item.target === el && item.type === type)) {
+        entry.listener({ type, isTrusted: true, target: form, preventDefault: () => undefined });
+      }
+    };
+    fire(root, "click");
+    fire(form, "submit");
+    await vi.waitFor(() => expect(saves).toHaveLength(1));
+    expect(saves[0].layout.name).toBe("Site view v2");
+    expect(saves[0].url).toBe(originalUrl + "#section-2");
+    history.replaceState({}, "", originalUrl);
+  });
 });

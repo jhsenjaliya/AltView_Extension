@@ -411,4 +411,30 @@ describe("backfilling fingerprints", () => {
     expect(await send({ type: "ALTVIEW_AUTHORING_BACKFILL", url, id, edits, fingerprints: {}, baseline }, { ...saver, frameId: 2 })).toBeUndefined();
     expect(store[id]).toEqual(before);
   });
+
+  it("allows saving and managing a layout after automatic metadata backfill ran", async () => {
+    await oldView();
+    const beforeBackfill = structuredClone((store[id] as LayoutRecord).layout);
+    expect(await backfill({ earlySelectors: { [target.signature]: "section" } })).toEqual({ ok: true });
+    // Editing and saving with the pre-backfill expected layout must not fail as a stale edit.
+    const edited = { ...beforeBackfill, name: "Updated after backfill" };
+    expect(await save({ id, layout: edited, expected: beforeBackfill, appliesTo: "page" })).toEqual({ ok: true, id });
+    expect(entries()[0].layout.name).toBe("Updated after backfill");
+    // Settings actions with a pre-backfill expected layout also succeed.
+    await record({
+      layout: {
+        ...edited,
+        fingerprints: { [target.signature]: fingerprint },
+        baseline: { kind: "other", viewportWidth: 1000, outline: [] },
+        earlySelectors: { [target.signature]: "section" },
+      },
+    });
+    expect(await settings({ action: "rename", id, expected: edited, name: "Renamed after backfill" })).toEqual({ ok: true });
+    expect(entries()[0].layout.name).toBe("Renamed after backfill");
+  });
+
+  it("reports site access removed when permissions.contains throws", async () => {
+    (chrome.permissions.contains as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error("Invalid match pattern"));
+    expect(await save()).toEqual({ ok: false, reason: "AltView’s access to this site was removed." });
+  });
 });

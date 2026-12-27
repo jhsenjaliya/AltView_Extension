@@ -439,6 +439,7 @@ class LayoutEditor {
   private session = crypto.randomUUID();
   private revision = 0;
   private scopeLoad = 0;
+  private activeScopeLoad: Promise<void> | null = null;
   private replayTimer = 0;
   private resizeTimer = 0;
   private pendingSpaObserver: MutationObserver | null = null;
@@ -657,6 +658,10 @@ class LayoutEditor {
   private onRoute(): boolean {
     if (location.href === this.lastUrl) return false;
     const previousUrl = this.lastUrl;
+    if (this.active && samePathAndSearch(previousUrl, location.href)) {
+      this.lastUrl = location.href;
+      return false;
+    }
     this.lastUrl = location.href;
     window.clearTimeout(this.replayTimer);
     window.clearTimeout(this.resizeTimer);
@@ -700,12 +705,14 @@ class LayoutEditor {
   };
 
   /** Never rejects: the background worker or storage can be unreachable (for example after an extension reload). */
-  private async loadScope(): Promise<void> {
-    try {
-      await this.loadScopeUnsafe();
-    } catch {
+  private loadScope(): Promise<void> {
+    const run = this.loadScopeUnsafe().catch(() => {
       // The next route, storage or pageshow event retries.
-    }
+    });
+    this.activeScopeLoad = run;
+    return run.then(() => {
+      if (this.activeScopeLoad && this.activeScopeLoad !== run) return this.activeScopeLoad;
+    });
   }
 
   private async loadScopeUnsafe(): Promise<void> {
@@ -728,7 +735,7 @@ class LayoutEditor {
     let pageLocal: Record<string, unknown> = {};
     if (!key) {
       const marker = readMigrationMarker(siteLocal[MIGRATION_KEY]);
-      if (marker && marker.version >= MIGRATION_VERSION) {
+      if (marker && marker.version >= MIGRATION_VERSION && typeof crypto?.subtle?.digest === "function") {
         const computedKey = await pageLayoutKey(href);
         if (generation !== this.scopeLoad || location.href !== href) return;
         if (!marker.skipped.includes(computedKey)) {
@@ -983,6 +990,8 @@ class LayoutEditor {
     this.comparing = false;
     this.picking = false;
     this.selected = this.pickedElement = this.hover = this.hoverSource = null;
+    this.editing = null;
+    this.baseSaved = null;
     this.draft = [];
     this.undoHistory.length = 0;
     this.message = "";
@@ -1541,6 +1550,8 @@ class LayoutEditor {
   }
 
   private stylePreset(): StylePreset {
+    const applied = this.appliedFor("style", this.selected)?.edit;
+    if (applied?.kind === "style") return applied.preset;
     const target = this.selected && anchorFor(this.selected);
     const edit = target && this.draft.find((entry) => entry.kind === "style" && sameAnchor(entry.target, target));
     return edit && edit.kind === "style" ? edit.preset : {};
@@ -1583,7 +1594,10 @@ class LayoutEditor {
       if (!this.canSave()) this.element(".save").hidden = true;
       button("save").hidden = saveOpen;
       button("save").disabled = !this.canSave() || this.comparing || this.proposal.length > 0 || this.saving;
-      this.element(".save button[type=submit]").toggleAttribute("disabled", this.saving);
+      this.element(".save button[type=submit]").toggleAttribute(
+        "disabled",
+        this.saving || this.comparing || this.proposal.length > 0 || !this.canSave(),
+      );
       button("exit").disabled = this.saving;
       button("add").disabled = busy || this.proposal.length > 0;
       if (button("add").disabled) this.closeMenu();
@@ -1818,9 +1832,11 @@ class LayoutEditor {
 
   /** Merges a change into the element's single style edit; an empty preset removes the edit. */
   private setStyle(patch: { [K in keyof StylePreset]: StylePreset[K] | null }): void {
-    const target = this.selectedTarget();
+    const existingApplied = this.appliedFor("style", this.selected);
+    const target = (existingApplied?.edit.kind === "style" ? existingApplied.edit.target : null) ?? this.selectedTarget();
     if (!target) return;
-    const index = this.draft.findIndex((edit) => edit.kind === "style" && sameAnchor(edit.target, target));
+    const index = existingApplied ? this.draft.indexOf(existingApplied.edit)
+      : this.draft.findIndex((edit) => edit.kind === "style" && sameAnchor(edit.target, target));
     const existing = this.draft[index];
     const preset: StylePreset = { ...(existing?.kind === "style" ? existing.preset : {}) };
     for (const [key, value] of Object.entries(patch) as [keyof StylePreset, unknown][]) {
@@ -2585,32 +2601,71 @@ class LayoutEditor {
   }
 
   private async save(): Promise<void> {
-    if (this.saving || !this.active || this.comparing || !this.canSave() || this.proposal.length) return;
-    const layout = readLayout({ version: 1, name: this.element<HTMLInputElement>(".save .name").value, edits: this.draft });
-    if (!layout) return;
-    this.clearApplied();
-    layout.structure = pageStructure(layout.edits);
-    // Taken from the unedited page, like the structure: after applyView the elements are where the user put them.
-    const captured = captureLayoutFingerprints(layout.edits);
-    if (captured) {
-      layout.fingerprints = captured.fingerprints;
-      layout.baseline = captured.baseline;
+    if (this.saving || !this.active || !this.canSave()) return;
+    if (this.comparing) {
+      this.message = "Switch back to your draft before saving.";
+      this.render();
+      return;
     }
-    const earlySelectors = captureEarlySelectors(layout.edits);
-    if (earlySelectors) layout.earlySelectors = earlySelectors;
-    if (this.applyView() !== this.draft.length) {
+    if (this.proposal.length) {
+      this.message = "Keep or revert the AI preview before saving.";
+      this.render();
+      return;
+    }
+    const nameInput = this.element<HTMLInputElement>(".save .name");
+    const trimmedName = nameInput.value.trim();
+    if (!trimmedName) {
+      this.message = "Enter a layout name.";
+      this.render();
+      nameInput.focus();
+      return;
+    }
+    const layout = readLayout({ version: 1, name: trimmedName, edits: this.draft });
+    if (!layout) {
+      this.message = "This layout could not be prepared for saving.";
+      this.render();
+      return;
+    }
+    // Editing a multi-page layout on another page may start with edits for elements absent here;
+    // require every edit that was applied before save (or all edits for a new layout) to still apply.
+    const expectedApplied = this.editing ? this.retained.length : this.draft.length;
+    this.clearApplied();
+    withAnchorCache(() => {
+      try {
+        layout.structure = pageStructure(layout.edits);
+      } catch {
+        // Structure is optional; keep saving.
+      }
+      // Taken from the unedited page, like the structure: after applyView the elements are where the user put them.
+      const captured = captureLayoutFingerprints(layout.edits);
+      if (captured) {
+        layout.fingerprints = captured.fingerprints;
+        layout.baseline = captured.baseline;
+      }
+      try {
+        const earlySelectors = captureEarlySelectors(layout.edits);
+        if (earlySelectors) layout.earlySelectors = earlySelectors;
+      } catch {
+        // Pre-paint CSS selectors are optional; keep saving.
+      }
+    });
+    if (this.applyView() < expectedApplied) {
       this.message = "Some edited elements changed. Undo those edits before saving.";
       this.render();
       return;
     }
     this.saving = true;
+    this.message = "Saving…";
+    this.render();
     const url = location.href;
+    const urlChanged = url !== this.lastUrl;
+    this.lastUrl = url;
     try {
       const appliesTo = this.appliesTo();
       const description = readDescription(this.element<HTMLInputElement>(".save .description").value);
-      const match = pageMatch(location.href, document);
+      const match = pageMatch(url, document);
       const result = await chrome.runtime.sendMessage({
-        type: "ALTVIEW_AUTHORING_SAVE", url: this.lastUrl, layout, expected: this.baseSaved, appliesTo,
+        type: "ALTVIEW_AUTHORING_SAVE", url, layout, expected: this.baseSaved, appliesTo,
         description: description ?? "",
         match,
         ...(this.editing ? { id: this.editing.id } : {}),
@@ -2622,7 +2677,14 @@ class LayoutEditor {
       }
       // Show the saved layout right away; the storage change then confirms it.
       const domain = normalizeSiteDomain(location.hostname);
-      const site = layoutSiteUrl(this.lastUrl);
+      const site = layoutSiteUrl(url);
+      if (urlChanged && typeof crypto?.subtle?.digest === "function") {
+        try {
+          this.key = await pageLayoutKey(url);
+        } catch {
+          // Keep existing key if hashing fails.
+        }
+      }
       if (domain && site && this.key) {
         const saved: LayoutEntry = {
           id: result.id, layout, url: site.href, domain, appliesTo, enabled: true, savedAt: Date.now(), pageKey: this.key,
