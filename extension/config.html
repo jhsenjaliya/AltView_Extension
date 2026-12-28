@@ -74,21 +74,21 @@
       }
 
       .header {
-        position: relative;
-        padding: 14px 14px 10px;
-        padding-right: 84px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 10px 14px;
         border-bottom: 1px solid var(--line);
         background: linear-gradient(180deg, #ffffff, #f6f9ff);
         flex-shrink: 0;
       }
 
       .header-right {
-        position: absolute;
-        top: 10px;
-        right: 14px;
         display: flex;
         align-items: center;
         gap: 8px;
+        flex-shrink: 0;
       }
 
       .header-toggle-label {
@@ -105,13 +105,36 @@
       .ghost-btn.icon-action { min-width: 38px; padding: 0; display: inline-grid; place-items: center; }
       .icon-action .layout-icon { margin: 0; width: 19px; height: 19px; }
       .icon-action:hover:enabled { background: var(--brand-soft); color: var(--brand); }
-      #featureRequest { display: grid; gap: 8px; }
+      .feature-request-card { padding: 0; background: var(--surface); }
+      .feature-disclosure summary {
+        list-style: none;
+        cursor: pointer;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 10px 12px;
+        font-size: 12.5px;
+        font-weight: 650;
+        color: #2f5394;
+        user-select: none;
+      }
+      .feature-disclosure summary::-webkit-details-marker { display: none; }
+      .feature-disclosure summary::after {
+        content: "▸";
+        font-size: 12px;
+        color: var(--muted);
+        transition: transform 140ms ease;
+      }
+      .feature-disclosure[open] summary::after { transform: rotate(90deg); }
+      .feature-disclosure summary:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; border-radius: var(--radius-md); }
+      .feature-body { display: grid; gap: 8px; padding: 0 12px 12px; }
       #featureRequest .control { resize: vertical; font-family: inherit; }
 
       .switch-wrap {
         position: relative;
-        width: 38px;
-        height: 22px;
+        width: 36px;
+        height: 20px;
+        cursor: pointer;
       }
 
       .header-toggle {
@@ -124,15 +147,15 @@
         position: absolute;
         inset: 0;
         border-radius: 999px;
-        border: 1px solid #9fb5da;
+        border: 1px solid #a8bcdf;
         background: #dce6f6;
         transition: background-color 140ms ease, border-color 140ms ease;
       }
 
       .switch-thumb {
         position: absolute;
-        top: 2px;
-        left: 2px;
+        top: 1px;
+        left: 1px;
         width: 16px;
         height: 16px;
         border-radius: 999px;
@@ -142,56 +165,41 @@
       }
 
       .header-toggle:checked + .switch-track {
-        background: #2f72eb;
-        border-color: #2b66cf;
+        background: var(--brand);
+        border-color: var(--brand);
       }
 
       .header-toggle:checked + .switch-track .switch-thumb {
         transform: translateX(16px);
       }
 
-      .eyebrow {
-        margin: 0;
-        font-size: 11px;
-        font-weight: 700;
-        letter-spacing: 0.08em;
-        text-transform: uppercase;
-        color: #2e5290;
-      }
-
       .title {
         overflow-wrap: anywhere;
-        margin: 6px 0 0;
-        font-size: 19px;
+        margin: 0;
+        font-size: 16px;
         line-height: 1.2;
         font-weight: 750;
-      }
-
-      .subtitle {
-        margin: 6px 0 0;
-        font-size: 12px;
-        line-height: 1.45;
-        color: var(--muted);
+        letter-spacing: -0.01em;
       }
 
       .form {
-        padding: 12px;
+        padding: 10px;
         min-height: 0;
         flex: 1 1 auto;
         display: grid;
-        gap: 12px;
+        gap: 10px;
       }
 
       .section {
         border: 1px solid var(--line);
         border-radius: var(--radius-md);
         background: var(--surface-soft);
-        padding: 11px;
+        padding: 10px 11px;
       }
 
       .section-title {
         margin: 0;
-        font-size: 12px;
+        font-size: 11px;
         letter-spacing: 0.06em;
         text-transform: uppercase;
         font-weight: 700;
@@ -314,9 +322,13 @@
       .layout-editor .hint { margin: 0; }
 
       .site-preferences { background: var(--surface); }
-      .site-picker { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 8px; margin: 12px 0; }
+      .general-section { background: var(--surface); }
+      .general-section .section-title { margin-bottom: 4px; }
+      .general-section .site-preference-row:first-of-type { border-top: 0; padding-top: 6px; }
+      .general-section .site-preference-row:last-of-type { padding-bottom: 2px; }
+      .site-picker { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 6px 8px; margin: 8px 0 10px; }
       .site-picker > label { font-size: 12px; color: var(--muted); }
-      .site-picker .control { padding: 8px; font-size: 13px; }
+      .site-picker .control { padding: 7px 9px; font-size: 13px; }
       .authoring-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
       .authoring-actions[hidden], .authoring-enhance[hidden] { display: none; }
       .authoring-enhance { display: grid; gap: 7px; margin-top: 8px; }
@@ -324,8 +336,8 @@
       .authoring-field { display: grid; gap: 7px; }
       .authoring-field[hidden] { display: none; }
       .subsection-title { margin: 0; font-size: 14px; font-weight: 650; }
-      .create-layout { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 38px; }
-      .create-layout .layout-icon { width: 18px; height: 18px; margin: 0; }
+      .create-layout { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 36px; padding: 8px 14px; font-size: 13.5px; }
+      .create-layout .layout-icon { width: 17px; height: 17px; margin: 0; }
       .site-picker .ghost-btn, .site-add .ghost-btn { padding: 8px 10px; white-space: nowrap; }
       .beta-badge {
         display: inline-block;
@@ -342,26 +354,65 @@
       }
       .site-add { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
       .site-add .control { flex: 1 1 120px; width: auto; }
-      .advanced-area { margin-top: 12px; padding: 10px 12px; border: 1px dashed var(--line); border-radius: 10px; }
-      .advanced-area summary { cursor: pointer; font-weight: 600; }
+      .advanced-area { margin-top: 10px; padding: 10px 12px; border: 1px dashed var(--line); border-radius: 10px; }
+      .advanced-area summary { cursor: pointer; font-weight: 600; font-size: 12.5px; }
       .advanced-area textarea.code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; min-height: 120px; white-space: pre; overflow: auto; }
       .advanced-area .code-block { display: grid; gap: 8px; padding: 10px 0; border-top: 1px solid var(--line); }
       .advanced-area .code-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
       .advanced-area .code-warning { margin: 0; color: #92400e; font-size: 12px; }
-      .site-preference-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 13px 0; border-top: 1px solid var(--line); }
+      .site-preference-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); }
       .site-preference-row > label { min-width: 0; flex: 1; }
-      .site-description { font-size: 12px; line-height: 1.45; color: var(--muted); margin-top: 3px; overflow-wrap: anywhere; }
-      .site-view-tags { display: flex; flex-wrap: wrap; gap: 5px; }
-      .site-view-tags:not(:empty) { margin-top: 7px; }
-      .site-view-tag { font-size: 11px; color: var(--muted); background: var(--surface-soft); border-radius: 5px; padding: 2px 6px; }
-      .site-toggle { appearance: none; position: relative; width: 50px; height: 20px; flex: 0 0 50px; margin: 0; border: 1px solid var(--line-strong); border-radius: 16px; background: var(--line); }
-      .site-toggle::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--surface); }
+      .site-description { font-size: 11.5px; line-height: 1.4; color: var(--muted); margin-top: 2px; overflow-wrap: anywhere; }
+      .site-view-tags { display: flex; flex-wrap: wrap; gap: 4px; }
+      .site-view-tags:not(:empty) { margin-top: 5px; }
+      .site-view-tag { font-size: 10.5px; color: var(--muted); background: var(--surface-soft); border-radius: 5px; padding: 1px 6px; }
+      .site-toggle {
+        appearance: none;
+        position: relative;
+        width: 36px;
+        height: 20px;
+        flex: 0 0 36px;
+        margin: 0;
+        border: 1px solid #a8bcdf;
+        border-radius: 999px;
+        background: #dce6f6;
+        cursor: pointer;
+        transition: background-color 140ms ease, border-color 140ms ease;
+      }
+      .site-toggle::after {
+        content: "";
+        position: absolute;
+        top: 1px;
+        left: 1px;
+        width: 16px;
+        height: 16px;
+        border-radius: 50%;
+        background: var(--surface);
+        box-shadow: 0 1px 3px rgba(24, 40, 75, 0.25);
+        transition: transform 140ms ease;
+      }
       .site-toggle:checked { background: var(--brand); border-color: var(--brand); }
-      .site-toggle::before { content: 'OFF'; position: absolute; right: 5px; font: 700 10px/18px system-ui; color: var(--text); }
-      .site-toggle:checked::before { content: 'ON'; left: 6px; color: white; }
-      .site-toggle:checked::after { left: 32px; }
-      .site-toggle:disabled { opacity: 0.45; }
+      .site-toggle:checked::after { transform: translateX(16px); }
+      .site-toggle:disabled { opacity: 0.45; cursor: not-allowed; }
       .site-toggle:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+      .google-options {
+        display: grid;
+        gap: 0;
+        margin-bottom: 4px;
+        border-top: 1px solid var(--line);
+      }
+      .google-options .setting-row {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px 10px;
+        padding: 8px 0;
+        border-bottom: 1px solid rgba(211, 222, 238, 0.65);
+      }
+      .google-options .setting-row:last-child { border-bottom: 0; padding-bottom: 2px; }
+      .google-options .setting-copy { min-width: 0; flex: 1 1 130px; }
+      .google-options .label { font-size: 12.5px; }
       #sitePageRules summary { font-size: 12px; color: var(--muted); cursor: pointer; }
       #sitePageRules[open] summary { margin-bottom: 12px; }
       #siteRuleError { font-size: 12px; color: #a32935; }
@@ -448,10 +499,6 @@
         grid-template-columns: repeat(2, minmax(0, 1fr));
       }
 
-      .tile-grid.five-col {
-        grid-template-columns: repeat(auto-fit, minmax(min(100%, 48px), 1fr));
-      }
-
       .tile-grid.three-col {
         grid-template-columns: repeat(auto-fit, minmax(min(100%, 72px), 1fr));
       }
@@ -473,39 +520,15 @@
         text-align: center;
       }
 
-      .tile-btn.active,
-      .shape-option input:checked + .tile-btn {
+      .tile-btn.active {
         border-color: var(--brand);
         box-shadow: 0 0 0 3px var(--brand-soft);
         background: #f5f9ff;
       }
 
-      .theme-option input:checked + .tile-btn {
-        border-color: var(--brand);
-        box-shadow:
-          0 0 0 3px var(--brand-soft),
-          inset 0 0 0 1px rgba(255, 255, 255, 0.5);
-      }
-
       .tile-icon {
         font-size: 18px;
         line-height: 1;
-      }
-
-      .box-number {
-        font-size: 16px;
-        font-weight: 700;
-      }
-
-      .theme-option {
-        position: relative;
-        display: block;
-      }
-
-      .theme-option input {
-        position: absolute;
-        opacity: 0;
-        pointer-events: none;
       }
 
       .side-screen {
@@ -535,57 +558,19 @@
         right: 6px;
       }
 
-      .theme-option .tile-btn {
-        min-height: 64px;
-        align-content: end;
-        justify-items: start;
-        padding: 9px;
-        font-weight: 650;
-      }
-
-      .theme-name {
-        font-size: 12px;
-        font-weight: 700;
-      }
-
-      .theme-note {
-        font-size: 10px;
-        color: rgba(31, 42, 60, 0.7);
-      }
-
-      .theme-tile.matched {
-        background: linear-gradient(140deg, #ffffff 0%, #d9e6ff 46%, #f4f7fb 100%);
-      }
-
-      .theme-tile.mist {
-        background: linear-gradient(150deg, #f6f9ff 0%, #e7f0ff 100%);
-      }
-
-      .theme-tile.integrated {
-        background: linear-gradient(150deg, #fafafa 0%, #eef2f7 100%);
-      }
-
-      .theme-tile.warm {
-        background: linear-gradient(150deg, #fff8ef 0%, #ffe9d3 100%);
-      }
-
-      .theme-tile.sage {
-        background: linear-gradient(150deg, #f5fbf7 0%, #dff0e5 100%);
-      }
-
-      .theme-tile.cloud {
-        background: linear-gradient(150deg, #f6fbff 0%, #e2edf7 100%);
-      }
-
       .footer {
         display: flex;
         align-items: center;
         justify-content: space-between;
         gap: 8px;
-        padding: 12px;
+        padding: 8px 12px;
         border-top: 1px solid var(--line);
         background: linear-gradient(180deg, #fbfdff, #f5f9ff);
         flex-shrink: 0;
+      }
+
+      .footer:has(.status:empty) {
+        display: none;
       }
 
       .footer-actions {
@@ -650,16 +635,22 @@
         background: transparent;
         color: var(--muted);
         font: inherit;
-        font-size: 12px;
+        font-size: 11.5px;
         font-weight: 650;
-        padding: 4px 12px;
+        padding: 4px 9px;
         cursor: pointer;
         line-height: 1.2;
+        white-space: nowrap;
       }
 
       .segmented-btn.active {
         background: var(--brand);
         color: #ffffff;
+      }
+
+      .segmented-btn:focus-visible {
+        outline: 2px solid var(--brand);
+        outline-offset: 1px;
       }
 
       .segmented-btn:disabled {
@@ -712,6 +703,7 @@
           <symbol id="icon-pr" viewBox="0 0 24 24"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="19" r="2"/><path d="M6 7v10M12 5h2a4 4 0 0 1 4 4v8m-6-12 2-2m-2 2 2 2"/></symbol>
         </svg>
         <header class="header">
+          <h1 class="title">AltView</h1>
           <div class="header-right">
             <span class="header-toggle-label" aria-hidden="true"><span class="on">On</span><span class="off">Off</span></span>
             <label class="switch-wrap" for="enabled" aria-label="Toggle extension enabled">
@@ -719,17 +711,11 @@
               <span class="switch-track"><span class="switch-thumb"></span></span>
             </label>
           </div>
-          <p class="eyebrow">AltView</p>
-          <h1 class="title">Configuration Center</h1>
-          <p class="subtitle">
-            Edit the current page or adjust your site preferences.
-          </p>
         </header>
         <p class="hint" id="adapterSafetyStatus" role="status" hidden></p>
 
         <section class="form">
-          <section class="section layout-editor" aria-labelledby="createAltViewHeading">
-            <h2 class="section-title" id="createAltViewHeading">Layout</h2>
+          <section class="section layout-editor" aria-label="Layout">
             <div class="authoring-actions">
               <button class="save-btn create-layout" id="createAltView" type="button">
                 <svg class="layout-icon" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><use href="#icon-edit"/></svg>
@@ -808,35 +794,38 @@
             <div class="authoring-actions" id="builtInLayoutActions" hidden>
               <button type="button" class="ghost-btn" id="layoutChooseBuiltIn">Use built-in on this page</button>
             </div>
-            <div class="field" id="googleSearchLayout" hidden>
+            <div class="google-options" id="googleSearchLayout" hidden>
               <p class="hint" id="googleHealStatus" role="status" hidden></p>
-              <div class="toggle-field ai-side-field">
-                <span class="label" id="googleSearchAiOverviewSideLabel">Google Search AI Overview</span>
+              <div class="setting-row ai-side-field">
+                <span class="label" id="googleSearchAiOverviewSideLabel">AI Overview</span>
                 <div class="segmented-switch" id="googleSearchAiOverviewSide" role="group" aria-labelledby="googleSearchAiOverviewSideLabel" data-value="right">
                   <button class="segmented-btn" type="button" data-ai-side="left" aria-pressed="false" disabled>Left</button>
                   <button class="segmented-btn active" type="button" data-ai-side="right" aria-pressed="true" disabled>Right</button>
                 </div>
               </div>
-              <label class="label" for="googleSearchExtraSections">Extra sections when there’s no AI Overview</label>
-              <select class="control" id="googleSearchExtraSections" disabled>
-                <option value="side">Side column (default)</option>
-                <option value="edge">Tools row dropdowns</option>
-                <option value="results">Keep in search results</option>
-              </select>
-              <label class="label" for="googleSearchHideAiSourceCards">AI source cards</label>
-              <select class="control" id="googleSearchHideAiSourceCards" disabled>
-                <option value="hidden">Hide separate source cards</option>
-                <option value="native">Show native source cards</option>
-              </select>
-              <label class="label" for="googleSearchResultDensity">Search result text</label>
-              <select class="control" id="googleSearchResultDensity" disabled>
-                <option value="compact">Slightly compact</option>
-                <option value="native">Native Google size</option>
-              </select>
-              <div class="toggle-field">
-                <div>
-                  <label class="label" for="googleSearchMaximizeContentSpace">Maximize content space</label>
-                  <div class="hint" id="googleSearchMaximizeContentSpaceHint">Shift results and header left to give the side column more room.</div>
+              <div class="setting-row">
+                <span class="label" id="googleSearchExtraSectionsLabel" title="Where extra sections go when there is no AI Overview">Extra sections</span>
+                <div class="segmented-switch" id="googleSearchExtraSections" role="group" aria-labelledby="googleSearchExtraSectionsLabel" data-value="side">
+                  <button class="segmented-btn active" type="button" data-extra-sections="side" aria-pressed="true" disabled>Side</button>
+                  <button class="segmented-btn" type="button" data-extra-sections="edge" aria-pressed="false" disabled>Tools</button>
+                  <button class="segmented-btn" type="button" data-extra-sections="results" aria-pressed="false" disabled>In place</button>
+                </div>
+              </div>
+              <div class="setting-row">
+                <label class="label" for="googleSearchHideAiSourceCards">Hide AI source cards</label>
+                <input class="site-toggle" id="googleSearchHideAiSourceCards" type="checkbox" role="switch" aria-label="Hide AI source cards" disabled />
+              </div>
+              <div class="setting-row">
+                <span class="label" id="googleSearchResultDensityLabel">Result text</span>
+                <div class="segmented-switch" id="googleSearchResultDensity" role="group" aria-labelledby="googleSearchResultDensityLabel" data-value="compact">
+                  <button class="segmented-btn active" type="button" data-result-density="compact" aria-pressed="true" disabled>Compact</button>
+                  <button class="segmented-btn" type="button" data-result-density="native" aria-pressed="false" disabled>Native</button>
+                </div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-copy">
+                  <label class="label" for="googleSearchMaximizeContentSpace">Maximize space</label>
+                  <div class="hint" id="googleSearchMaximizeContentSpaceHint">Shift results left for a wider side column.</div>
                 </div>
                 <input class="site-toggle" id="googleSearchMaximizeContentSpace" type="checkbox" role="switch" aria-describedby="googleSearchMaximizeContentSpaceHint" disabled />
               </div>
@@ -1014,29 +1003,32 @@
               Rotation is automatic by time of day: quotes and plans in the morning, headlines at midday, lighter content later.
             </div>
           </section>
-          <section class="section" id="advancedSection" aria-labelledby="advancedHeading">
+          <section class="section general-section" id="advancedSection" aria-labelledby="generalHeading">
+            <h2 class="section-title" id="generalHeading">General</h2>
             <div class="site-preference-row">
               <label for="advancedEditing">
                 <span class="label" id="advancedHeading">Advanced editing</span>
-                <div class="site-description" id="advancedEditingDescription">Show power tools: the list of every edit, custom CSS and your own JavaScript per site. Off keeps editing simple and stops advanced code from running.</div>
+                <div class="site-description" id="advancedEditingDescription">Show edit list, custom CSS, and per-site JavaScript.</div>
               </label>
               <input class="site-toggle" id="advancedEditing" type="checkbox" role="switch" aria-label="Advanced editing" aria-describedby="advancedEditingDescription" />
             </div>
-          </section>
-          <section class="section" id="telemetrySection" aria-labelledby="telemetryHeading">
-            <div class="site-preference-row">
+            <div class="site-preference-row" id="telemetrySection">
               <label for="telemetryEnabled">
-                <span class="label" id="telemetryHeading">Diagnostic &amp; usage reporting</span>
-                <div class="site-description" id="telemetryEnabledDescription">Send anonymous layout error codes and daily usage counts to PostHog so site breakages can be fixed quickly. Never sends search queries, URLs, or page content.</div>
+                <span class="label" id="telemetryHeading">Diagnostic reporting</span>
+                <div class="site-description" id="telemetryEnabledDescription">Send anonymous error and usage counts to PostHog. Never URLs or queries.</div>
               </label>
               <input class="site-toggle" id="telemetryEnabled" type="checkbox" role="switch" aria-label="Diagnostic and usage reporting" aria-describedby="telemetryEnabledDescription" checked />
             </div>
           </section>
-          <form class="section" id="featureRequest">
-            <label class="section-title" for="featureIdea">Request a feature</label>
-            <textarea class="control" id="featureIdea" rows="3" maxlength="500" required placeholder="What would you like AltView to do?"></textarea>
-            <span class="hint">Review your idea and AltView version on GitHub before submitting a public issue.</span>
-            <button class="ghost-btn" type="submit" disabled>Continue to GitHub ↗</button>
+          <form class="section feature-request-card" id="featureRequest">
+            <details class="feature-disclosure">
+              <summary>Request a feature</summary>
+              <div class="feature-body">
+                <textarea class="control" id="featureIdea" rows="3" maxlength="500" required aria-label="Feature request" placeholder="What would you like AltView to do?"></textarea>
+                <span class="hint">Review your idea and AltView version on GitHub before submitting a public issue.</span>
+                <button class="ghost-btn" type="submit" disabled>Continue to GitHub ↗</button>
+              </div>
+            </details>
           </form>
         </section>
 

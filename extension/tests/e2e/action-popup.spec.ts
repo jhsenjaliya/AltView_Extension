@@ -11,6 +11,8 @@ test("shows switch state and drafts a versioned feature request", async ({ conte
   await page.locator(".switch-track").click();
   await expect(page.locator(".header-toggle-label .on")).toBeVisible();
   await expect(page.locator("#createAltView svg")).toBeVisible();
+  await expect(page.locator("#featureIdea")).toBeHidden();
+  await page.locator("#featureRequest summary").click();
   const submit = page.locator("#featureRequest button");
   await page.locator("#featureIdea").fill("   ");
   await expect(submit).toBeDisabled();

@@ -113,23 +113,35 @@ describe("Google module placement controls", () => {
     document.body.innerHTML = new DOMParser().parseFromString(html, "text/html").body.innerHTML;
     const controller = new SitePreferencesController(() => {});
     controller.load(DEFAULT_PREFERENCES, "google.com");
-    for (const [id, value] of [
-      ["googleSearchExtraSections", "edge"],
-      ["googleSearchHideAiSourceCards", "native"],
-      ["googleSearchResultDensity", "native"],
-    ]) {
-      const select = document.getElementById(id) as HTMLSelectElement;
-      expect(select.disabled).toBe(false);
-      select.value = value;
-      select.dispatchEvent(new Event("change", { bubbles: true }));
-      await Promise.resolve();
-    }
+
+    const edgeBtn = document.querySelector('#googleSearchExtraSections [data-extra-sections="edge"]') as HTMLButtonElement;
+    expect(edgeBtn.disabled).toBe(false);
+    edgeBtn.click();
+    await Promise.resolve();
+    expect(edgeBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(document.getElementById("googleSearchExtraSections")!.dataset.value).toBe("edge");
+
+    const hideCards = document.getElementById("googleSearchHideAiSourceCards") as HTMLInputElement;
+    expect(hideCards.disabled).toBe(false);
+    expect(hideCards.checked).toBe(true);
+    hideCards.checked = false;
+    hideCards.dispatchEvent(new Event("change", { bubbles: true }));
+    await Promise.resolve();
+
+    const nativeDensityBtn = document.querySelector('#googleSearchResultDensity [data-result-density="native"]') as HTMLButtonElement;
+    expect(nativeDensityBtn.disabled).toBe(false);
+    nativeDensityBtn.click();
+    await Promise.resolve();
+    expect(nativeDensityBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(document.getElementById("googleSearchResultDensity")!.dataset.value).toBe("native");
+
     const maximize = document.getElementById("googleSearchMaximizeContentSpace") as HTMLInputElement;
     expect(maximize.disabled).toBe(false);
     expect(maximize.checked).toBe(false);
     maximize.checked = true;
     maximize.dispatchEvent(new Event("change", { bubbles: true }));
     await Promise.resolve();
+
     expect(controller.getGoogleLayoutPreferences()).toEqual({
       googleSearchExtraSections: "edge",
       googleSearchHideAiSourceCards: false,
@@ -139,7 +151,9 @@ describe("Google module placement controls", () => {
     const toggle = document.getElementById("siteAlternateViewEnabled") as HTMLInputElement;
     toggle.checked = false;
     toggle.dispatchEvent(new Event("change"));
-    expect((document.getElementById("googleSearchExtraSections") as HTMLSelectElement).disabled).toBe(true);
+    expect(edgeBtn.disabled).toBe(true);
+    expect(hideCards.disabled).toBe(true);
+    expect(nativeDensityBtn.disabled).toBe(true);
     expect(maximize.disabled).toBe(true);
     expect(controller.getGoogleLayoutPreferences().googleSearchExtraSections).toBe("edge");
   });

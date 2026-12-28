@@ -84,14 +84,32 @@ export class SitePreferencesController {
       void updateAiSide(nextSide);
     });
 
+    element<HTMLElement>("googleSearchExtraSections").addEventListener("click", (event) => {
+      const button = (event.target as HTMLElement | null)?.closest<HTMLButtonElement>("[data-extra-sections]");
+      if (!button || button.disabled) return;
+      const value = button.dataset.extraSections;
+      const googleSearchExtraSections: UserPreferences["googleSearchExtraSections"] =
+        value === "edge" || value === "results" ? value : "side";
+      this.prefs = { ...this.prefs, googleSearchExtraSections };
+      this.render(false);
+      void this.save({ googleSearchExtraSections }, "Saved Google Search layout preferences");
+    });
+
+    element<HTMLElement>("googleSearchResultDensity").addEventListener("click", (event) => {
+      const button = (event.target as HTMLElement | null)?.closest<HTMLButtonElement>("[data-result-density]");
+      if (!button || button.disabled) return;
+      const googleSearchResultDensity: UserPreferences["googleSearchResultDensity"] =
+        button.dataset.resultDensity === "native" ? "native" : "compact";
+      this.prefs = { ...this.prefs, googleSearchResultDensity };
+      this.render(false);
+      void this.save({ googleSearchResultDensity }, "Saved Google Search layout preferences");
+    });
+
     element<HTMLDivElement>("googleSearchLayout").addEventListener("change", async (event) => {
       const id = (event.target as HTMLElement | null)?.id;
-      if (!["googleSearchExtraSections", "googleSearchHideAiSourceCards", "googleSearchResultDensity", "googleSearchMaximizeContentSpace"].includes(id || "")) return;
-      const sections = element<HTMLSelectElement>("googleSearchExtraSections").value;
-      const updates: ReturnType<SitePreferencesController["getGoogleLayoutPreferences"]> = {
-        googleSearchExtraSections: sections === "edge" || sections === "results" ? sections : "side",
-        googleSearchHideAiSourceCards: element<HTMLSelectElement>("googleSearchHideAiSourceCards").value !== "native",
-        googleSearchResultDensity: element<HTMLSelectElement>("googleSearchResultDensity").value === "native" ? "native" : "compact",
+      if (id !== "googleSearchHideAiSourceCards" && id !== "googleSearchMaximizeContentSpace") return;
+      const updates = {
+        googleSearchHideAiSourceCards: element<HTMLInputElement>("googleSearchHideAiSourceCards").checked,
         googleSearchMaximizeContentSpace: element<HTMLInputElement>("googleSearchMaximizeContentSpace").checked,
       };
       this.prefs = { ...this.prefs, ...updates };
@@ -428,24 +446,29 @@ export class SitePreferencesController {
     }
     this.renderHeal();
 
-    const sideContainer = element<HTMLElement>("googleSearchAiOverviewSide");
-    sideContainer.dataset.value = this.aiOverviewSide;
-    for (const button of sideContainer.querySelectorAll<HTMLButtonElement>("[data-ai-side]")) {
-      const active = button.dataset.aiSide === this.aiOverviewSide;
-      button.classList.toggle("active", active);
-      button.setAttribute("aria-pressed", String(active));
-      button.disabled = !alternate.checked;
-    }
+    const renderSegmented = (id: string, attr: string, currentValue: string, disabled: boolean) => {
+      const container = element<HTMLElement>(id);
+      container.dataset.value = currentValue;
+      for (const button of container.querySelectorAll<HTMLButtonElement>(`[data-${attr}]`)) {
+        const active = button.getAttribute(`data-${attr}`) === currentValue;
+        button.classList.toggle("active", active);
+        button.setAttribute("aria-pressed", String(active));
+        button.disabled = disabled;
+      }
+    };
 
-    element<HTMLSelectElement>("googleSearchExtraSections").value = this.prefs.googleSearchExtraSections;
-    element<HTMLSelectElement>("googleSearchHideAiSourceCards").value = this.prefs.googleSearchHideAiSourceCards ? "hidden" : "native";
-    element<HTMLSelectElement>("googleSearchResultDensity").value = this.prefs.googleSearchResultDensity;
-    for (const id of ["googleSearchExtraSections", "googleSearchHideAiSourceCards", "googleSearchResultDensity"]) {
-      element<HTMLSelectElement>(id).disabled = !alternate.checked;
-    }
+    const googleDisabled = !alternate.checked;
+    renderSegmented("googleSearchAiOverviewSide", "ai-side", this.aiOverviewSide, googleDisabled);
+    renderSegmented("googleSearchExtraSections", "extra-sections", this.prefs.googleSearchExtraSections, googleDisabled);
+    renderSegmented("googleSearchResultDensity", "result-density", this.prefs.googleSearchResultDensity, googleDisabled);
+
+    const hideSourceCardsToggle = element<HTMLInputElement>("googleSearchHideAiSourceCards");
+    hideSourceCardsToggle.checked = this.prefs.googleSearchHideAiSourceCards;
+    hideSourceCardsToggle.disabled = googleDisabled;
+
     const maximizeToggle = element<HTMLInputElement>("googleSearchMaximizeContentSpace");
     maximizeToggle.checked = this.prefs.googleSearchMaximizeContentSpace;
-    maximizeToggle.disabled = !alternate.checked;
+    maximizeToggle.disabled = googleDisabled;
     if (updateControls || selectedBefore !== this.selected) {
       alternate.checked = switchable && preferences.alternateViewEnabled;
       this.boxes.checked = preferences.contentBoxesEnabled;
