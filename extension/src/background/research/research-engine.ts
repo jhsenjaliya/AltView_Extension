@@ -60,6 +60,8 @@ export function createResearchPortHandler(deps: ResearchPortDeps): (port: chrome
       const abort = new AbortController();
       activeAbort = abort;
       activeRequestId = msg.requestId;
+      const incognito = Boolean(msg.incognito || port.sender?.tab?.incognito);
+      const safeRequest = { ...msg, incognito };
 
       try {
         const state = await deps.runner.availability();
@@ -76,26 +78,26 @@ export function createResearchPortHandler(deps: ResearchPortDeps): (port: chrome
 
         const gathered: EvidenceItem[] = [];
         const results = await Promise.all(
-          deps.sources.map((source) => source.gather(msg, abort.signal).catch(() => [])),
+          deps.sources.map((source) => source.gather(safeRequest, abort.signal).catch(() => [])),
         );
         for (const batch of results) gathered.push(...batch);
         if (abort.signal.aborted || disconnected) return;
 
-        const { systemPrompt, userPrompt, usedHistory } = buildResearchPrompts(msg, gathered);
+        const { systemPrompt, userPrompt, usedHistory } = buildResearchPrompts(safeRequest, gathered);
         const historyConnected = await deps.hasHistoryPermission().catch(() => false);
         if (abort.signal.aborted || disconnected) return;
 
         safePost(port, {
           type: "CONTEXT_SUMMARY",
           requestId: msg.requestId,
-          serpCount: msg.serpResults.length,
+          serpCount: safeRequest.serpResults.length,
           historyItems: usedHistory.map((h) => ({
             label: h.label,
             source: h.source,
             timestamp: h.timestamp,
           })),
           historyConnected,
-          usedHistory: msg.useHistory && !msg.incognito,
+          usedHistory: safeRequest.useHistory && !safeRequest.incognito,
         });
 
         const session = await deps.runner.createSession(systemPrompt, abort.signal);
@@ -154,7 +156,12 @@ export function createResearchPortHandler(deps: ResearchPortDeps): (port: chrome
           ]
             .filter(Boolean)
             .join("\n\n");
-          activeSession = await deps.runner.createSession(seededSystem, abort.signal);
+          const seeded = await deps.runner.createSession(seededSystem, abort.signal);
+          if (abort.signal.aborted || disconnected || activeAbort !== abort) {
+            seeded.destroy();
+            return;
+          }
+          activeSession = seeded;
         }
 
         if (!activeSession) {
@@ -236,7 +243,11 @@ export function installLocalAiOverview(): void {
     hasHistoryPermission,
     openSettings: () => {
       try {
-        void chrome.runtime.openOptionsPage();
+        if (chrome.tabs?.create && chrome.runtime?.getURL) {
+          void chrome.tabs.create({ url: chrome.runtime.getURL("config.html#local-ai-overview") });
+        } else {
+          void chrome.runtime.openOptionsPage();
+        }
       } catch {
         // Ignore if options page cannot be opened
       }

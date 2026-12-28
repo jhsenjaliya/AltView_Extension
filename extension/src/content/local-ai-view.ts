@@ -105,8 +105,8 @@ const COMPONENT_CSS = `
   padding: 0 5px;
   border: none;
   border-radius: 999px;
-  background: color-mix(in srgb, #4285f4 16%, transparent);
-  color: #1a73e8;
+  background: color-mix(in srgb, #4285f4 18%, transparent);
+  color: color-mix(in srgb, currentColor 35%, #4285f4);
   font-size: 11px;
   font-weight: 600;
   cursor: pointer;
@@ -564,6 +564,14 @@ export class LocalAiOverviewView {
     const summaryText = `Context: ${parts.join(" · ")}`;
     toggle.textContent = `▸ ${summaryText}`;
 
+    const hasDetails = (usedHistory && historyItems.length > 0) || !historyConnected;
+    if (!hasDetails) {
+      const plain = this.doc.createElement("span");
+      plain.textContent = summaryText;
+      this.contextEl.appendChild(plain);
+      return;
+    }
+
     const details = this.doc.createElement("div");
     details.className = "altview-local-ai-context-details";
     details.hidden = true;
@@ -651,6 +659,10 @@ export class LocalAiOverviewView {
 
   renderError(message: string): void {
     this.setStreaming(false);
+    const isInitialFailure = !this.activeFollowUpAnswerEl;
+    if (isInitialFailure) {
+      this.chatForm.hidden = true;
+    }
     const target = this.activeFollowUpAnswerEl ?? this.bodyEl;
     target.textContent = "";
     const p = this.doc.createElement("p");
@@ -662,5 +674,8 @@ export class LocalAiOverviewView {
 
   destroy(): void {
     this.root.remove();
+    if (!this.doc.querySelector("[data-altview-local-ai]")) {
+      this.doc.getElementById(STYLE_ID)?.remove();
+    }
   }
 }

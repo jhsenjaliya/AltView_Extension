@@ -64,7 +64,7 @@ export function extractSerpEvidence(
     for (const h3 of headings) {
       if (serpResults.length >= maxResults) break;
       if (isSponsoredContainer(h3)) continue;
-      if (h3.closest("[data-altview-local-ai], [data-myspace-managed]")) continue;
+      if (h3.closest("[data-altview-local-ai], #myspace-google-side")) continue;
 
       const anchor = h3.closest<HTMLAnchorElement>("a[href]") ?? h3.querySelector<HTMLAnchorElement>("a[href]");
       if (!anchor) continue;
@@ -122,6 +122,8 @@ export function findSerpElementByIndex(doc: Document, index: number): HTMLElemen
   const root = doc.getElementById("rso") ?? doc.getElementById("search") ?? doc.body;
   if (!root) return null;
   for (const h3 of Array.from(root.querySelectorAll<HTMLElement>("h3"))) {
+    if (isSponsoredContainer(h3)) continue;
+    if (h3.closest("[data-altview-local-ai], #myspace-google-side")) continue;
     const anchor = h3.closest<HTMLAnchorElement>("a[href]") ?? h3.querySelector<HTMLAnchorElement>("a[href]");
     if (!anchor) continue;
     const parsed = parseHttpUrl(anchor.href);

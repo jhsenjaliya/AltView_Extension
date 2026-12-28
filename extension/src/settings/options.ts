@@ -254,12 +254,12 @@ async function loadActiveTabContext(): Promise<void> {
     try {
       const parsed = new URL(url);
       if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-        activeTabContext.hostname = "";
+        activeTabContext.hostname = window.location.hash === "#local-ai-overview" ? "google.com" : "";
         return;
       }
       activeTabContext.hostname = parsed.hostname.toLowerCase();
     } catch {
-      activeTabContext.hostname = "";
+      activeTabContext.hostname = window.location.hash === "#local-ai-overview" ? "google.com" : "";
     }
   } catch {
     if (generation !== activeTabGeneration) return;

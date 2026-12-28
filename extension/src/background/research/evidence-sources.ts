@@ -10,6 +10,11 @@ const CHROME_HISTORY_LOOKBACK_MS = 30 * 24 * 60 * 60 * 1000;
 const CHROME_HISTORY_MAX_RESULTS = 15;
 
 const NOISY_PATH_RE = /\/(login|signin|sign-in|logout|oauth|auth|sso|account|checkout|cart)\b/i;
+const GENERIC_INTENT_WORDS = new Set([
+  "best", "vs", "versus", "compare", "comparison", "review", "reviews",
+  "guide", "tutorial", "price", "pricing", "cost", "alternative", "alternatives",
+  "error", "fix", "pros", "cons", "worth", "should", "difference",
+]);
 
 export function isNoisyHistoryUrl(rawUrl: string): boolean {
   try {
@@ -101,7 +106,9 @@ export function createLocalHistorySource(deps: LocalHistorySourceDeps = {}): Evi
 
       // 2. Optional Chrome browsing history (only when optional permission is granted)
       if (!signal.aborted && (await hasPermission())) {
-        const keywords = tokenizeQuery(request.query).slice(0, 2);
+        const allTokens = tokenizeQuery(request.query);
+        const distinctive = allTokens.filter((t) => !GENERIC_INTENT_WORDS.has(t));
+        const keywords = (distinctive.length > 0 ? distinctive : allTokens).slice(0, 2);
         const searchText = keywords.join(" ");
         if (searchText) {
           const serpUrls = new Set(request.serpResults.map((r) => r.url));

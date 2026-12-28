@@ -13,6 +13,7 @@ export interface MountLocalAiOptions {
   prepend?: boolean;
   recordCreated: (el: HTMLElement) => void;
   settleMs?: number;
+  onUnavailable?: () => void;
 }
 
 const DEFAULT_SETTLE_MS = 900;
@@ -54,14 +55,6 @@ export class GoogleLocalAiController {
     this.mounted = true;
     this.hiddenByUser = false;
 
-    const incognito = isIncognitoContext();
-    if (!incognito) {
-      void recordSearchQuery(query);
-      this.detachClickTracker = attachResultClickTracker(doc, query, (click) => {
-        void recordResultClick(query, click);
-      });
-    }
-
     const settleMs = opts.settleMs ?? DEFAULT_SETTLE_MS;
     if (settleMs <= 0) {
       this.connectAndCheckAvailability();
@@ -71,6 +64,14 @@ export class GoogleLocalAiController {
         if (this.mounted) this.connectAndCheckAvailability();
       }, settleMs);
     }
+  }
+
+  private startSearchLogging(): void {
+    if (!this.doc || this.detachClickTracker || isIncognitoContext()) return;
+    void recordSearchQuery(this.query);
+    this.detachClickTracker = attachResultClickTracker(this.doc, this.query, (click) => {
+      void recordResultClick(this.query, click);
+    });
   }
 
   private ensureView(): LocalAiOverviewView | null {
@@ -114,6 +115,11 @@ export class GoogleLocalAiController {
       port.onDisconnect.addListener(() => {
         if (this.port === port) {
           this.port = null;
+          if (this.activeRequestId) {
+            this.activeRequestId = null;
+            this.activeKind = null;
+            this.view?.renderError("Connection interrupted. Please try again.");
+          }
         }
       });
       this.port = port;
@@ -123,13 +129,15 @@ export class GoogleLocalAiController {
     }
   }
 
-  private postMessage(msg: LocalAiClientMessage): void {
+  private postMessage(msg: LocalAiClientMessage): boolean {
     const port = this.connectPort();
-    if (!port) return;
+    if (!port) return false;
     try {
       port.postMessage(msg);
+      return true;
     } catch {
       this.port = null;
+      return false;
     }
   }
 
@@ -142,11 +150,13 @@ export class GoogleLocalAiController {
 
     if (msg.type === "AVAILABILITY") {
       if (msg.state === "unavailable") {
-        // Hide silently on unsupported browsers
+        // Hide silently on unsupported browsers and notify adapter to clean up empty side host
         this.view?.destroy();
         this.view = null;
+        this.opts?.onUnavailable?.();
         return;
       }
+      this.startSearchLogging();
       const view = this.ensureView();
       if (!view) return;
       if (msg.state === "downloadable") {
@@ -229,7 +239,7 @@ export class GoogleLocalAiController {
     this.activeKind = "overview";
     view.beginOverviewStream();
 
-    this.postMessage({
+    const posted = this.postMessage({
       type: "START",
       requestId,
       query: this.query,
@@ -238,6 +248,11 @@ export class GoogleLocalAiController {
       useHistory,
       incognito: isIncognitoContext(),
     });
+    if (!posted) {
+      this.activeRequestId = null;
+      this.activeKind = null;
+      view.renderError("Could not connect to on-device AI. Please reload the page.");
+    }
   }
 
   private sendFollowUp(message: string): void {
@@ -251,7 +266,7 @@ export class GoogleLocalAiController {
     this.activeKind = "followup";
     this.view.appendFollowUpUser(trimmed);
 
-    this.postMessage({
+    const posted = this.postMessage({
       type: "FOLLOW_UP",
       requestId,
       message: trimmed,
@@ -263,6 +278,11 @@ export class GoogleLocalAiController {
           }
         : undefined,
     });
+    if (!posted) {
+      this.activeRequestId = null;
+      this.activeKind = null;
+      this.view.renderError("Could not connect to on-device AI. Please try again.");
+    }
   }
 
   private abortActive(): void {

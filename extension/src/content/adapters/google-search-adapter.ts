@@ -1200,7 +1200,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
     }
     // An AI Overview that streams in after custom answers were placed takes over the layout.
     if (this.findAiOverviewContainers(doc).length > 0) return false;
-    if (this.sectionsPlacement !== "side") return true;
+    if (this.sectionsPlacement !== "side" && !this.localAiController) return true;
     // The side column needs room; dropdowns give way to it once the window is wide enough.
     const room = this.canUseSideColumn(doc);
     // A side plan attaches its column lazily when a section arrives, so it holds while there is room.
@@ -1443,6 +1443,11 @@ export class GoogleSearchAdapter implements SiteAdapter {
       prepend: true,
       recordCreated: (el) => this.ledger.recordCreatedElement(el),
       settleMs: this.localAiSettleMs,
+      onUnavailable: () => {
+        if (this.localAiController === controller && !this.sideSections.size && !this.relatedModules.size) {
+          this.restore();
+        }
+      },
     });
     this.localAiController = controller;
   }
@@ -1546,7 +1551,8 @@ export class GoogleSearchAdapter implements SiteAdapter {
       }
       this.stopCentering();
       if (this.maximizeContentSpace) {
-        const recenter = () => this.centerLayout(doc, rcnt, centerCol, host);
+        const recenter = () =>
+          this.centerLayout(doc, rcnt, placeLeft ? host : centerCol, placeLeft ? centerCol : host);
         recenter();
         win.addEventListener("resize", recenter, { passive: true });
         this.detachRecenterListener = () => win.removeEventListener("resize", recenter);

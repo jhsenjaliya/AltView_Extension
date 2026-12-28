@@ -154,6 +154,7 @@ describe("Local AI Overview end-to-end integration", () => {
     const card = document.querySelector<HTMLElement>("[data-altview-local-ai]");
     expect(card).not.toBeNull();
     expect(card?.textContent).toContain("Vitest is faster than Jest");
+    expect(card?.textContent).toContain("1 page result");
     expect(card?.textContent).toContain("1 past item");
 
     // Submit follow-up question
@@ -165,9 +166,10 @@ describe("Local AI Overview end-to-end integration", () => {
     await new Promise((r) => setTimeout(r, 60));
     expect(card?.textContent).toContain("Yes, v8 coverage is built-in");
 
-    // Restore cleans DOM and destroys background LLM session
+    // Restore cleans DOM (including injected style tag) and destroys background LLM session
     adapter.restore();
     expect(document.querySelector("[data-altview-local-ai]")).toBeNull();
+    expect(document.getElementById("altview-local-ai-overview-styles")).toBeNull();
     expect(destroy).toHaveBeenCalledTimes(1);
   });
 });
