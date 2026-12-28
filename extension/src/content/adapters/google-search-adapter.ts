@@ -5,6 +5,10 @@ import { TransactionLedger, type RestoreOutcome } from "./transaction-ledger";
 import { GoogleEdgePanel, HOVER_CLOSE_DELAY_MS } from "./google-edge-panel";
 import { AiOverviewExpander, GOOGLE_AI_ANSWER_EXPANDER } from "./google-ai-expansion";
 import { AiOverviewPin, PINNED_ATTRIBUTE } from "./google-ai-pin";
+import { GoogleLocalAiController } from "./google-local-ai";
+import { extractSearchQuery } from "../local-ai-query";
+import { attachResultClickTracker } from "../local-ai-serp";
+import { recordResultClick, recordSearchQuery } from "../../shared/local-search-log";
 import { findSideSections, hasRenderedContent } from "./google-sections";
 import { checkBaseline, roleElement, type GoogleRole } from "./google-roles";
 import type { GoogleHeal, GoogleHealHost } from "./google-heal";
@@ -203,6 +207,11 @@ export class GoogleSearchAdapter implements SiteAdapter {
   private autoExpandAiOverview = true;
   private resultDensity: "native" | "compact" = "compact";
   private maximizeContentSpace = false;
+  private localAiOverviewEnabled = true;
+  private knowledgePanelMode: UserPreferences["googleSearchKnowledgePanelMode"] = "above";
+  private localAiController: GoogleLocalAiController | null = null;
+  private localAiSettleMs: number | undefined;
+  private detachNativeClickTracker: (() => void) | null = null;
   private detachTimeFilterListener: (() => void) | null = null;
   private detachAuxiliaryLayout: (() => void) | null = null;
   private detachAiModeGuard: (() => void) | null = null;
@@ -273,6 +282,11 @@ export class GoogleSearchAdapter implements SiteAdapter {
     };
   }
 
+  /** Overrides the settle delay before Local AI Overview connects (used by unit/integration tests). */
+  setLocalAiSettleMs(ms: number | undefined): void {
+    this.localAiSettleMs = ms;
+  }
+
   configure(prefs: UserPreferences): void {
     const side = prefs.googleSearchAiOverviewSide === "left" ? "left" : "right";
     const sections = prefs.googleSearchExtraSections === "edge" || prefs.googleSearchExtraSections === "results" ? prefs.googleSearchExtraSections : "side";
@@ -281,18 +295,24 @@ export class GoogleSearchAdapter implements SiteAdapter {
     const autoExpand = prefs.googleSearchAutoExpandAiOverview !== false;
     const density = prefs.googleSearchResultDensity === "native" ? "native" : "compact";
     const maximizeContentSpace = prefs.googleSearchMaximizeContentSpace === true;
+    const localAiOverview = prefs.googleSearchLocalAiOverview !== false;
+    const knowledgePanelMode = prefs.googleSearchKnowledgePanelMode === "keep-only" ? "keep-only" : "above";
     const othersUnchanged = sections === this.sectionsPlacement &&
       relatedPopup === this.relatedSearchesPopup &&
       timeFilter === this.timeFilterEnabled &&
       autoExpand === this.autoExpandAiOverview &&
-      density === this.resultDensity && maximizeContentSpace === this.maximizeContentSpace;
+      density === this.resultDensity && maximizeContentSpace === this.maximizeContentSpace &&
+      localAiOverview === this.localAiOverviewEnabled &&
+      knowledgePanelMode === this.knowledgePanelMode;
     if (side !== this.aiOverviewSide && othersUnchanged && this.switchSideInPlace(side)) {
       return;
     }
     if (side !== this.aiOverviewSide || sections !== this.sectionsPlacement ||
       relatedPopup !== this.relatedSearchesPopup || timeFilter !== this.timeFilterEnabled ||
       autoExpand !== this.autoExpandAiOverview || density !== this.resultDensity ||
-      maximizeContentSpace !== this.maximizeContentSpace) {
+      maximizeContentSpace !== this.maximizeContentSpace ||
+      localAiOverview !== this.localAiOverviewEnabled ||
+      knowledgePanelMode !== this.knowledgePanelMode) {
       this.restore();
       this.aiOverviewSide = side;
       this.sectionsPlacement = sections;
@@ -301,6 +321,8 @@ export class GoogleSearchAdapter implements SiteAdapter {
       this.autoExpandAiOverview = autoExpand;
       this.resultDensity = density;
       this.maximizeContentSpace = maximizeContentSpace;
+      this.localAiOverviewEnabled = localAiOverview;
+      this.knowledgePanelMode = knowledgePanelMode;
     }
   }
 
@@ -408,6 +430,16 @@ export class GoogleSearchAdapter implements SiteAdapter {
       if (!customAnswers.length && results && !wantSideColumn && this.shouldExtractVideos(doc)) {
         customAnswers.push(...this.findVideoBlocks(results));
       }
+      if (customAnswers.length === 0 && this.canUseLocalAiOverview(doc)) {
+        const localAnchor =
+          this.nativeSidePanel(doc) ??
+          this.roleElement(doc, "centerColumn") ??
+          this.roleElement(doc, "resultsList") ??
+          doc.getElementById("search");
+        if (localAnchor) {
+          customAnswers.push(localAnchor);
+        }
+      }
       if (customAnswers.length === 0) {
         // The answer or its modules may still be streaming in.
         return this.waitOrDecline(key, "NO_SUPPORTED_COMPONENT", { status: "ineligible", reason: "target-missing" });
@@ -498,6 +530,9 @@ export class GoogleSearchAdapter implements SiteAdapter {
     this.startMonitoring(doc);
     this.installAiModeGuard(doc);
     this.startExpansion();
+    if (!customAnswers && this.localAiOverviewEnabled) {
+      this.startNativeSearchLogging(doc);
+    }
     return true;
   }
 
@@ -1021,6 +1056,10 @@ export class GoogleSearchAdapter implements SiteAdapter {
 
   /** Stops all scheduled work and runs every inverse operation whose ownership is established. */
   private teardown(): RestoreOutcome {
+    this.localAiController?.unmount();
+    this.localAiController = null;
+    this.detachNativeClickTracker?.();
+    this.detachNativeClickTracker = null;
     this.pin?.stop();
     this.pin = null;
     this.expander.stop();
@@ -1370,19 +1409,72 @@ export class GoogleSearchAdapter implements SiteAdapter {
     return this.transformed;
   }
 
+  private canUseLocalAiOverview(doc: Document): boolean {
+    if (!this.localAiOverviewEnabled) return false;
+    if (typeof chrome === "undefined" || typeof chrome.runtime?.connect !== "function") return false;
+    if (!extractSearchQuery(doc)) return false;
+    const nativePanel = this.nativeSidePanel(doc);
+    if (nativePanel) {
+      return this.knowledgePanelMode === "above";
+    }
+    return this.canUseSideColumn(doc);
+  }
+
+  private startNativeSearchLogging(doc: Document): void {
+    this.detachNativeClickTracker?.();
+    this.detachNativeClickTracker = null;
+    try {
+      if (chrome?.extension?.inIncognitoContext) return;
+    } catch {
+      return;
+    }
+    const query = extractSearchQuery(doc);
+    if (!query) return;
+    void recordSearchQuery(query);
+    this.detachNativeClickTracker = attachResultClickTracker(doc, query, (click) => {
+      void recordResultClick(query, click);
+    });
+  }
+
+  private mountLocalAi(doc: Document, container: HTMLElement): void {
+    this.localAiController?.unmount();
+    const controller = new GoogleLocalAiController();
+    controller.mount(doc, container, {
+      prepend: true,
+      recordCreated: (el) => this.ledger.recordCreatedElement(el),
+      settleMs: this.localAiSettleMs,
+    });
+    this.localAiController = controller;
+  }
+
   private applyFallback(doc: Document, modules: HTMLElement[]): boolean {
-    if (this.sectionsPlacement === "side" && this.canUseSideColumn(doc)) {
-      this.sectionTarget = "side";
+    const wantLocalAi = this.canUseLocalAiOverview(doc);
+    const nativePanel = this.nativeSidePanel(doc);
+
+    if (wantLocalAi && nativePanel) {
+      this.sectionTarget = this.sectionsPlacement === "results" ? null : "edge";
+      this.moveRelatedSearches(doc);
+      this.mountLocalAi(doc, nativePanel);
+    } else if ((this.sectionsPlacement === "side" || wantLocalAi) && this.canUseSideColumn(doc)) {
+      this.sectionTarget = this.sectionsPlacement === "side" ? "side" : null;
       // Related searches take their Tools row dropdown; the other sections fill the free right side.
       this.moveRelatedSearches(doc);
-      if (findSideSections(doc).length) {
-        if (!this.attachSideHost(doc)) {
+      const hasSideSections = this.sectionsPlacement === "side" && findSideSections(doc).length > 0;
+      if (wantLocalAi || hasSideSections) {
+        const placeLeft = wantLocalAi && this.aiOverviewSide === "left";
+        const host = this.attachSideHost(doc, placeLeft);
+        if (!host) {
           this.abortReason = "INSUFFICIENT_LAYOUT_SPACE";
           return false;
         }
-        this.placeSideSections(doc);
+        if (wantLocalAi) {
+          this.mountLocalAi(doc, host);
+        }
+        if (hasSideSections) {
+          this.placeSideSections(doc);
+        }
       }
-      if (!this.sideSections.size && !this.relatedModules.size) {
+      if (!this.sideSections.size && !this.relatedModules.size && !this.localAiController) {
         this.abortReason = "UNSAFE_MOVEMENT_BOUNDARY";
         return false;
       }
@@ -1400,7 +1492,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
   }
 
   /** Attaches our auxiliary side column for non-related sections when Google has no native side panel. */
-  private attachSideHost(doc: Document): HTMLElement | null {
+  private attachSideHost(doc: Document, placeLeft = false): HTMLElement | null {
     if (this.sideHost?.isConnected) return this.sideHost;
     if (this.nativeSidePanel(doc)) return null;
     // Resolved before the host exists or anything is written, from the page's untouched tracks.
@@ -1438,17 +1530,20 @@ export class GoogleSearchAdapter implements SiteAdapter {
       }
       const paneRow = String(this.paneRow(rcnt, centerCol, host));
       this.ledger.setAttribute(centerCol, "data-myspace-managed", "true");
-      this.ledger.setStyle(centerCol, "grid-column", plan.results, "important");
+      this.ledger.setStyle(centerCol, "grid-column", placeLeft ? plan.rail : plan.results, "important");
       this.ledger.setStyle(centerCol, "grid-row", paneRow, "important");
       this.ledger.setStyle(centerCol, "align-self", "start", "important");
       this.ledger.setAttribute(host, "data-myspace-managed", "true");
-      this.ledger.setStyle(host, "grid-column", plan.rail, "important");
+      this.ledger.setStyle(host, "grid-column", placeLeft ? plan.results : plan.rail, "important");
       this.ledger.setStyle(host, "grid-row", paneRow, "important");
       this.ledger.setStyle(host, "align-self", "start", "important");
       this.ledger.setStyle(host, "min-width", "0", "important");
       this.ledger.setStyle(host, "width", "100%", "important");
       this.ledger.setStyle(host, "max-width", `${SIDE_COLUMN_MAX_WIDTH_PX}px`, "important");
       this.ledger.setStyle(host, "margin-left", "0", "important");
+      if (placeLeft) {
+        this.leftOverviewPane = host;
+      }
       this.stopCentering();
       if (this.maximizeContentSpace) {
         const recenter = () => this.centerLayout(doc, rcnt, centerCol, host);

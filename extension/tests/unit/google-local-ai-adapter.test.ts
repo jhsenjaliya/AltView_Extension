@@ -1,0 +1,196 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { GoogleSearchAdapter } from "../../src/content/adapters/google-search-adapter";
+import { DEFAULT_PREFERENCES } from "../../src/shared/constants";
+import type { LocalAiClientMessage, LocalAiServerMessage } from "../../src/shared/local-ai-protocol";
+
+function renderGooglePage(opts: { query?: string; withKnowledgePanel?: boolean } = {}) {
+  const query = opts.query ?? "vitest vs jest performance";
+  history.replaceState(null, "", `/search?q=${encodeURIComponent(query)}`);
+  const rhsHtml = opts.withKnowledgePanel
+    ? `<div id="rhs" style="width: 340px;"><div class="kp-wholepage"><h2>Vitest</h2><p>Knowledge panel details.</p></div></div>`
+    : "";
+  document.body.innerHTML = `
+    <div id="searchform"><textarea name="q">${query}</textarea></div>
+    <div id="rcnt" style="display: grid; grid-template-columns: 180px 652px 372px;">
+      <div id="center_col" style="grid-column: 2 / 3;">
+        <div id="search">
+          <div id="rso">
+            <div class="MjjYud">
+              <div class="tF2Cxc">
+                <a href="https://vitest.dev/guide/"><h3>Vitest Guide</h3></a>
+                <div class="VwiC3b">Fast Vite-native unit testing framework.</div>
+              </div>
+            </div>
+            <div class="MjjYud">
+              <div class="tF2Cxc">
+                <a href="https://jestjs.io/"><h3>Jest</h3></a>
+                <div class="VwiC3b">Delightful JavaScript testing framework.</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      ${rhsHtml}
+    </div>
+  `;
+
+  if (opts.withKnowledgePanel) {
+    const rhs = document.getElementById("rhs")!;
+    Object.defineProperty(rhs, "clientWidth", { value: 340, configurable: true });
+    Object.defineProperty(rhs, "offsetWidth", { value: 340, configurable: true });
+    rhs.getBoundingClientRect = () =>
+      ({ x: 860, y: 100, left: 860, top: 100, right: 1200, bottom: 520, width: 340, height: 420, toJSON: () => ({}) } as DOMRect);
+  }
+}
+
+function installMockChromePort() {
+  const sentToBg: LocalAiClientMessage[] = [];
+  const messageListeners: Array<(msg: LocalAiServerMessage) => void> = [];
+  const disconnect = vi.fn();
+
+  const port = {
+    postMessage: vi.fn((msg: LocalAiClientMessage) => sentToBg.push(msg)),
+    disconnect,
+    onMessage: { addListener: (fn: (msg: LocalAiServerMessage) => void) => messageListeners.push(fn) },
+    onDisconnect: { addListener: vi.fn() },
+  };
+
+  (globalThis as unknown as { chrome: unknown }).chrome = {
+    runtime: {
+      connect: vi.fn(() => port),
+    },
+    storage: {
+      local: {
+        get: vi.fn(async () => ({})),
+        set: vi.fn(async () => undefined),
+      },
+    },
+    extension: { inIncognitoContext: false },
+  };
+
+  const emitFromBg = (msg: LocalAiServerMessage) => {
+    for (const fn of messageListeners) fn(msg);
+  };
+
+  return { port, sentToBg, emitFromBg, disconnect };
+}
+
+describe("GoogleSearchAdapter Local AI Overview integration", () => {
+  let origWidth: number;
+  let origUrl: string;
+  let adapter: GoogleSearchAdapter;
+
+  beforeEach(() => {
+    origWidth = window.innerWidth;
+    origUrl = location.href;
+    Object.defineProperty(window, "innerWidth", { value: 1657, configurable: true });
+    adapter = new GoogleSearchAdapter("right");
+    adapter.setLocalAiSettleMs(0);
+  });
+
+  afterEach(() => {
+    adapter.restore();
+    document.body.innerHTML = "";
+    history.replaceState(null, "", origUrl);
+    Object.defineProperty(window, "innerWidth", { value: origWidth, configurable: true });
+    delete (globalThis as unknown as { chrome?: unknown }).chrome;
+    vi.restoreAllMocks();
+  });
+
+  it("activates Local AI Overview in #myspace-google-side when no native AI Overview exists and cleans up on restore", async () => {
+    const { sentToBg, emitFromBg, disconnect } = installMockChromePort();
+    renderGooglePage();
+    adapter.configure({ ...DEFAULT_PREFERENCES, googleSearchLocalAiOverview: true });
+
+    const probe = adapter.probe(document);
+    expect(probe.status).toBe("eligible");
+    expect(adapter.apply(document, probe)).toBe(true);
+
+    const side = document.getElementById("myspace-google-side");
+    expect(side).not.toBeNull();
+
+    emitFromBg({ type: "AVAILABILITY", state: "available", historyConnected: false });
+    await new Promise((r) => setTimeout(r, 20));
+
+    expect(side?.querySelector("[data-altview-local-ai]")).not.toBeNull();
+    expect(sentToBg.some((m) => m.type === "START" && m.query === "vitest vs jest performance")).toBe(true);
+
+    // Restore cleanly removes Local AI Overview and sends ABORT
+    adapter.restore();
+    expect(document.querySelector("[data-altview-local-ai]")).toBeNull();
+    expect(sentToBg.some((m) => m.type === "ABORT")).toBe(true);
+    expect(disconnect).toHaveBeenCalled();
+  });
+
+  it("yields cleanly and aborts Local AI Overview when a native Google AI Overview streams in late", async () => {
+    const { sentToBg, emitFromBg } = installMockChromePort();
+    renderGooglePage();
+    adapter.configure({ ...DEFAULT_PREFERENCES, googleSearchLocalAiOverview: true });
+
+    const probe = adapter.probe(document);
+    expect(probe.status).toBe("eligible");
+    expect(adapter.apply(document, probe)).toBe(true);
+
+    emitFromBg({ type: "AVAILABILITY", state: "available", historyConnected: false });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(document.querySelector("[data-altview-local-ai]")).not.toBeNull();
+
+    // Native AI Overview arrives late
+    const nativeAio = document.createElement("div");
+    nativeAio.id = "Odp5De";
+    nativeAio.innerHTML = "<h2>AI Overview</h2><p>Google's native AI Overview arrived.</p>";
+    document.getElementById("center_col")!.prepend(nativeAio);
+
+    const reprobe = adapter.probe(document);
+    expect(reprobe.status).toBe("ineligible");
+    expect(reprobe.reason).toBe("target-invalidated");
+
+    adapter.restore();
+    expect(document.querySelector("[data-altview-local-ai]")).toBeNull();
+    expect(sentToBg.some((m) => m.type === "ABORT")).toBe(true);
+  });
+
+  it("places Local AI Overview above #rhs Knowledge Panel when configured 'above', and skips when 'keep-only'", async () => {
+    const { emitFromBg } = installMockChromePort();
+    renderGooglePage({ withKnowledgePanel: true });
+    adapter.configure({
+      ...DEFAULT_PREFERENCES,
+      googleSearchLocalAiOverview: true,
+      googleSearchKnowledgePanelMode: "above",
+    });
+
+    const probeAbove = adapter.probe(document);
+    expect(probeAbove.status).toBe("eligible");
+    expect(adapter.apply(document, probeAbove)).toBe(true);
+
+    emitFromBg({ type: "AVAILABILITY", state: "available", historyConnected: false });
+    await new Promise((r) => setTimeout(r, 20));
+
+    const rhs = document.getElementById("rhs")!;
+    expect(rhs.firstElementChild?.getAttribute("data-altview-local-ai")).toBe("true");
+    expect(rhs.querySelector(".kp-wholepage")).not.toBeNull();
+
+    adapter.restore();
+
+    // Keep-only skips Local AI Overview on Knowledge Panel pages
+    renderGooglePage({ withKnowledgePanel: true });
+    const adapterKeep = new GoogleSearchAdapter("right");
+    adapterKeep.setLocalAiSettleMs(0);
+    adapterKeep.configure({
+      ...DEFAULT_PREFERENCES,
+      googleSearchLocalAiOverview: true,
+      googleSearchKnowledgePanelMode: "keep-only",
+    });
+    const probeKeep = adapterKeep.probe(document);
+    expect(probeKeep.status).toBe("ineligible");
+  });
+
+  it("respects googleSearchLocalAiOverview === false by not activating when no fallback sections exist", () => {
+    installMockChromePort();
+    renderGooglePage();
+    adapter.configure({ ...DEFAULT_PREFERENCES, googleSearchLocalAiOverview: false });
+
+    const probe = adapter.probe(document);
+    expect(probe.status).toBe("ineligible");
+  });
+});
