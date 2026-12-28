@@ -122,6 +122,13 @@ function rectsIntersect(a: Rect, b: Rect): boolean {
   );
 }
 
+function overlapsMoreThan(a: Rect, b: Rect, tolerance: number): boolean {
+  return (
+    Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x) > tolerance &&
+    Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y) > tolerance
+  );
+}
+
 function intersectRects(a: Rect, b: Rect): Rect {
   const x = Math.max(a.x, b.x);
   const y = Math.max(a.y, b.y);
@@ -267,6 +274,8 @@ export function buildContentMap(
     boxesOnly?: boolean;
     ignorePaint?: (node: Element, style: CSSStyleDeclaration) => boolean;
     includeScrollableContents?: boolean;
+    /** Skip fixed/sticky overlays that already overlap this rect (e.g. a fixed header above a scrolled block). */
+    ignoreViewportOverlaysOverlapping?: Rect;
   },
 ): ContentMap {
   const view = doc.defaultView ?? window;
@@ -347,6 +356,16 @@ export function buildContentMap(
     const hiddenByVisibility = style.visibility === "hidden" || style.visibility === "collapse";
     const visible = !faded && !hiddenByVisibility;
     const positioned = style.position === "absolute" || style.position === "fixed";
+    const viewportOverlay = style.position === "fixed" || style.position === "sticky";
+    if (
+      viewportOverlay &&
+      sized &&
+      options?.ignoreViewportOverlaysOverlapping &&
+      !element.contains(options.exclude) &&
+      overlapsMoreThan(rect, options.ignoreViewportOverlaysOverlapping, 2)
+    ) {
+      continue;
+    }
     // Absolutely positioned boxes may escape an ancestor's overflow clip, so keep them unclipped.
     const clip = positioned ? null : frame.clip;
     const isRoot = tag === "BODY" || tag === "HTML";

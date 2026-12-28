@@ -137,6 +137,7 @@ function hasClearSpace(node: HTMLElement, before: Rect, after: Rect): boolean {
     boxesOnly: true,
     ignorePaint: isLayoutSpacer,
     includeScrollableContents: true,
+    ignoreViewportOverlaysOverlapping: before,
   });
   if (!map.complete) return false;
   return active.every((region) => !map.boxes.some((box) =>

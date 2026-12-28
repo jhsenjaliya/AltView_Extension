@@ -378,10 +378,12 @@ export function anchorFor(node: HTMLElement): LayoutAnchor | null {
   return resolveAnchor(anchor) === node ? anchor : null;
 }
 
+const GEOMETRY_REGION = STABLE_REGION + ", [role=complementary]";
+
 export function canAdjustGeometry(node: HTMLElement): boolean {
   return isPageElement(node) && node.getRootNode() === document &&
     !node.matches("a, button, summary, header, footer, h1, h2, h3, h4, td, th, tr") &&
-    (node.matches(MAIN_REGION) || !node.querySelector("form, iframe, object, embed, dialog, [contenteditable=true]"));
+    (node.matches(GEOMETRY_REGION) || !node.querySelector("form, iframe, object, embed, dialog, [contenteditable=true]"));
 }
 
 export function canMove(node: HTMLElement): boolean {
