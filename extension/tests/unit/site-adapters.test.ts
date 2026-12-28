@@ -1102,16 +1102,26 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
     expect(document.querySelector("#myspace-google-related-panel #related-searches")).not.toBeNull();
   });
 
-  it("keeps related searches in results when an AI Overview is present", () => {
-    adapter.configure({ ...SIDE_PREFERENCES, googleSearchAiOverviewSide: "right" });
+  it("moves related searches to the top-right hover menu before Any time when an AI Overview is present, and keeps them inline when disabled", () => {
+    adapter.configure({ ...SIDE_PREFERENCES, googleSearchAiOverviewSide: "right", googleSearchRelatedSearchesPopup: true });
     document.getElementById("center_col")!.insertAdjacentHTML("beforeend", `<div id="bres">${relatedSearchesHtml}</div>`);
     const markup = document.body.innerHTML;
     expect(adapter.probe(document).targets).toBeUndefined();
     expect(adapter.apply(document, adapter.probe(document))).toBe(true);
-    expect(document.querySelector("#bres #related-searches")).not.toBeNull();
-    expect(document.getElementById("myspace-google-related")).toBeNull();
+    expect(document.querySelector("#myspace-google-related-panel #related-searches")).not.toBeNull();
+    const toolbar = document.getElementById("myspace-google-search-options")!;
+    const children = Array.from(toolbar.children).map((node) => node.id);
+    expect(children.indexOf("myspace-google-related")).toBeGreaterThanOrEqual(0);
+    expect(children.indexOf("myspace-google-time-filter")).toBeGreaterThan(children.indexOf("myspace-google-related"));
     expect(document.querySelector("#rhs #related-searches")).toBeNull();
     expect(document.getElementById("myspace-google-side")).toBeNull();
+    adapter.restore();
+    expect(document.body.innerHTML).toBe(markup);
+
+    adapter.configure({ ...SIDE_PREFERENCES, googleSearchAiOverviewSide: "right", googleSearchRelatedSearchesPopup: false });
+    expect(adapter.apply(document, adapter.probe(document))).toBe(true);
+    expect(document.querySelector("#bres #related-searches")).not.toBeNull();
+    expect(document.getElementById("myspace-google-related")).toBeNull();
     adapter.restore();
     expect(document.body.innerHTML).toBe(markup);
   });
@@ -1823,18 +1833,26 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
     expect(document.body.innerHTML).toBe(markup);
   });
 
-  it("keeps videos, Questions and source cards native when configured", () => {
+  it("keeps videos, Questions, related searches, and time filter native when configured while always hiding AI source cards", () => {
     const rso = document.getElementById("rso")!;
     rso.insertAdjacentHTML("beforeend", videoModuleHtml + '<div class="ULSxyf" id="native-paa"><h2>People also ask</h2><button>Why?</button></div>');
     document.getElementById("ai-overview-block")!.insertAdjacentHTML("beforeend", extraSourceCardsHtml);
-    adapter.configure({ ...EDGE_PREFERENCES, googleSearchExtraSections: "results",
-      googleSearchHideAiSourceCards: false, googleSearchResultDensity: "native" });
+    adapter.configure({
+      ...EDGE_PREFERENCES,
+      googleSearchExtraSections: "results",
+      googleSearchRelatedSearchesPopup: false,
+      googleSearchTimeFilter: false,
+      googleSearchAutoExpandAiOverview: false,
+      googleSearchResultDensity: "native",
+    });
     const markup = rso.innerHTML;
     expect(adapter.apply(document, adapter.probe(document))).toBe(true);
     expect(rso.innerHTML).toBe(markup);
     expect(document.getElementById("myspace-google-videos")).toBeNull();
     expect(document.getElementById("myspace-google-paa")).toBeNull();
-    expect(document.getElementById("extra-sources")!.style.display).toBe("grid");
+    expect(document.getElementById("myspace-google-related")).toBeNull();
+    expect(document.getElementById("myspace-google-time-filter")).toBeNull();
+    expect(document.getElementById("extra-sources")!.style.display).toBe("none");
     expect(document.getElementById("myspace-google-result-styles")).toBeNull();
   });
 

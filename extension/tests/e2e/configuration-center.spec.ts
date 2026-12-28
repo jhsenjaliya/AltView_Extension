@@ -55,27 +55,28 @@ test("browses ownership and switches between built-in, custom, and original layo
   const custom = page.locator("[data-altview-created]");
 
   await expect(pinned.first()).toBeVisible();
-  await config.getByRole("button", { name: "Original website", exact: true }).click();
+  await expect(config.getByRole("button", { name: "AI Split view", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await config.getByRole("button", { name: "Original View", exact: true }).click();
   await expect(pinned).toHaveCount(0);
   await page.reload();
   await expect(pinned).toHaveCount(0);
-  await config.getByRole("button", { name: "Use built-in on this page" }).click();
+  await config.getByRole("button", { name: "AI Split view", exact: true }).click();
   await expect(pinned.first()).toBeVisible();
 
-  await config.getByRole("button", { name: "Original website", exact: true }).click();
+  await config.getByRole("button", { name: "Original View", exact: true }).click();
   await expect(pinned).toHaveCount(0);
   await page.evaluate(() => history.pushState({}, "", "/search?q=different-page"));
   await expect(pinned.first()).toBeVisible();
   await page.evaluate(url => history.pushState({}, "", url), google);
   await expect(pinned).toHaveCount(0);
-  await config.getByRole("button", { name: "Use built-in on this page" }).click();
+  await config.getByRole("button", { name: "AI Split view", exact: true }).click();
   await expect(pinned.first()).toBeVisible();
 
   await config.getByRole("button", { name: "Use this layout" }).click();
   await expect(config.locator("#currentLayoutStatus")).toHaveText("Showing Research layout");
   await expect(pinned).toHaveCount(0);
   await expect(custom.first()).toBeVisible();
-  await config.getByRole("button", { name: "Original website", exact: true }).click();
+  await config.getByRole("button", { name: "Original View", exact: true }).click();
   await expect(custom).toHaveCount(0);
   // The page's switch lists the layout by its name.
   await config.getByRole("button", { name: "Research layout", exact: true }).click();
@@ -84,7 +85,7 @@ test("browses ownership and switches between built-in, custom, and original layo
   await picker.selectOption("reddit.com");
   await expect(config.locator("#layoutDomainBuiltIn")).toBeHidden();
   await expect(config.getByRole("heading", { name: "Compact feed" })).toBeVisible();
-  await expect(config.getByRole("button", { name: "Original website", exact: true })).toBeHidden();
+  await expect(config.getByRole("button", { name: "Original View", exact: true })).toBeHidden();
   await expect(custom.first()).toBeVisible();
   await config.getByLabel(/^More actions for /).first().click();
   await config.getByRole("button", { name: "Submit as PR" }).click();
@@ -111,7 +112,7 @@ test("browses ownership and switches between built-in, custom, and original layo
   await expect(payload).not.toHaveValue(/private-example/);
 
   await config.getByRole("button", { name: "Close", exact: true }).click();
-  await config.getByRole("button", { name: "Use built-in on this page" }).click();
+  await config.getByRole("button", { name: "AI Split view", exact: true }).click();
   await expect(custom).toHaveCount(0);
   await expect(pinned.first()).toBeVisible();
   await config.getByLabel("More actions for Research layout").click();

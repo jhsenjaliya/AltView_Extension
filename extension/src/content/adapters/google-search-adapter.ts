@@ -197,7 +197,9 @@ export class GoogleSearchAdapter implements SiteAdapter {
   private sideHost: HTMLElement | null = null;
   // Sections moved into sideHost, with their priority (google-sections.ts).
   private readonly sideSections = new Map<HTMLElement, number>();
-  private hideSourceCards = true;
+  private relatedSearchesPopup = true;
+  private timeFilterEnabled = true;
+  private autoExpandAiOverview = true;
   private resultDensity: "native" | "compact" = "compact";
   private maximizeContentSpace = false;
   private detachTimeFilterListener: (() => void) | null = null;
@@ -273,21 +275,29 @@ export class GoogleSearchAdapter implements SiteAdapter {
   configure(prefs: UserPreferences): void {
     const side = prefs.googleSearchAiOverviewSide === "left" ? "left" : "right";
     const sections = prefs.googleSearchExtraSections === "edge" || prefs.googleSearchExtraSections === "results" ? prefs.googleSearchExtraSections : "side";
-    const hideSources = prefs.googleSearchHideAiSourceCards !== false;
+    const relatedPopup = prefs.googleSearchRelatedSearchesPopup !== false;
+    const timeFilter = prefs.googleSearchTimeFilter !== false;
+    const autoExpand = prefs.googleSearchAutoExpandAiOverview !== false;
     const density = prefs.googleSearchResultDensity === "native" ? "native" : "compact";
     const maximizeContentSpace = prefs.googleSearchMaximizeContentSpace === true;
-    const othersUnchanged = sections === this.sectionsPlacement && hideSources === this.hideSourceCards &&
+    const othersUnchanged = sections === this.sectionsPlacement &&
+      relatedPopup === this.relatedSearchesPopup &&
+      timeFilter === this.timeFilterEnabled &&
+      autoExpand === this.autoExpandAiOverview &&
       density === this.resultDensity && maximizeContentSpace === this.maximizeContentSpace;
     if (side !== this.aiOverviewSide && othersUnchanged && this.switchSideInPlace(side)) {
       return;
     }
     if (side !== this.aiOverviewSide || sections !== this.sectionsPlacement ||
-      hideSources !== this.hideSourceCards || density !== this.resultDensity ||
+      relatedPopup !== this.relatedSearchesPopup || timeFilter !== this.timeFilterEnabled ||
+      autoExpand !== this.autoExpandAiOverview || density !== this.resultDensity ||
       maximizeContentSpace !== this.maximizeContentSpace) {
       this.restore();
       this.aiOverviewSide = side;
       this.sectionsPlacement = sections;
-      this.hideSourceCards = hideSources;
+      this.relatedSearchesPopup = relatedPopup;
+      this.timeFilterEnabled = timeFilter;
+      this.autoExpandAiOverview = autoExpand;
       this.resultDensity = density;
       this.maximizeContentSpace = maximizeContentSpace;
     }
@@ -511,6 +521,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
 
   /** Expands the collapsed overview, now or when Google finishes rendering it. */
   private startExpansion(): void {
+    if (!this.autoExpandAiOverview) return;
     const answer = this.currentTarget;
     if (this.mode !== "ai-overview" || !answer) return;
     const generation = this.lifecycle.generation;
@@ -529,9 +540,9 @@ export class GoogleSearchAdapter implements SiteAdapter {
     if (!this.transformed || this.lifecycle.state !== "active") return;
     if (this.mode === "custom-answers") {
       this.movePeopleAlsoAsk(doc);
-      this.moveRelatedSearches(doc);
       this.placeSideSections(doc);
     }
+    this.moveRelatedSearches(doc);
     this.attachTimeFilter(doc);
     const railHost = this.panes?.overview ?? this.currentTarget;
     if (railHost) for (const root of this.overviewRoots(railHost)) this.formatFollowUpBars(root);
@@ -917,6 +928,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
         return false;
       }
     }
+    this.moveRelatedSearches(doc);
     this.attachTimeFilter(doc);
     this.startResultModulesWatcher(doc, railHost, this.roleElement(doc, "resultsList"));
     // The sources column is hidden by now when it is going to be: measure what the answer is left.
@@ -1923,7 +1935,12 @@ export class GoogleSearchAdapter implements SiteAdapter {
       for (const root of this.overviewRoots(overview)) {
         this.clampInternalGrids(root);
         this.formatFollowUpBars(root);
-        if (this.hideSourceCards) this.hideOverviewSourceCards(root);
+        this.hideOverviewSourceCards(root);
+      }
+      this.moveRelatedSearches(doc);
+      if (this.relatedEdgePanel && !Array.from(this.relatedModules).some((block) => doc.contains(block))) {
+        this.relatedEdgePanel.destroy();
+        this.relatedEdgePanel = null;
       }
       return;
     }
@@ -2082,7 +2099,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
   }
 
   private attachTimeFilter(doc: Document): void {
-    if (!canPlaceGoogleToolbar(doc)) return;
+    if (!this.timeFilterEnabled || !canPlaceGoogleToolbar(doc)) return;
     if (this.timeFilterHost && doc.contains(this.timeFilterHost)) {
       return;
     }
@@ -2591,6 +2608,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
       for (const heading of scope.querySelectorAll<HTMLElement>('h2, h3, [role="heading"]')) {
         const label = (heading.textContent || "").replace(/\s+/g, " ").trim();
         if (!/^(?:people\s+also\s+search\s+for|related\s+searches)$/i.test(label)) continue;
+        if (this.relatedEdgePanel?.panel.contains(heading)) continue;
         if (heading.closest(".g, .tF2Cxc, [data-snc]")) continue;
         let block = heading.parentElement;
         while (block && block !== doc.body &&
@@ -2711,7 +2729,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
   }
 
   private findFallbackModules(doc: Document): HTMLElement[] {
-    const relatedSearches = this.sectionsPlacement !== "results" && canPlaceGoogleToolbar(doc) ? this.findRelatedSearchBlocks(doc) : [];
+    const relatedSearches = this.relatedSearchesPopup && canPlaceGoogleToolbar(doc) ? this.findRelatedSearchBlocks(doc) : [];
     return [...relatedSearches, ...this.findQuestionBlocks(doc).filter((block) =>
       !relatedSearches.some((related) => related.contains(block) || block.contains(related)),
     )];
@@ -2723,9 +2741,9 @@ export class GoogleSearchAdapter implements SiteAdapter {
     );
   }
 
-  /** Related searches are a list of links, so they take a Tools row dropdown in both edge and side modes. */
+  /** Related searches are a list of links, so they take a Tools row dropdown before "Any time" when enabled. */
   private moveRelatedSearches(doc: Document): void {
-    if (this.sectionsPlacement === "results" || !canPlaceGoogleToolbar(doc)) return;
+    if (!this.relatedSearchesPopup || !canPlaceGoogleToolbar(doc)) return;
     for (const block of this.findRelatedSearchBlocks(doc)) {
       if (interactionBlocksMove(doc, [block]) || this.ledger.wouldMoveProtected(block)) continue;
       this.relatedModules.add(block);

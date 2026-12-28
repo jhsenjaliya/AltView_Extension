@@ -159,8 +159,8 @@ test("moves a block into another column by dragging or clicking, pins a card to 
   await expect(alpha).toHaveCSS("position", "sticky");
   expect(await covered()).toBeNull();
 
-  // Original website restores the exact markup; the layout comes back with its button.
-  await config.getByRole("button", { name: "Original website" }).click();
+  // Original View restores the exact markup; the layout comes back with its button.
+  await config.getByRole("button", { name: "Original View" }).click();
   await expect(page.locator("main > #beta")).toHaveCount(1);
   expect(await columnsMarkup(page)).toBe(baseline);
   await expect(page.locator("style[data-altview-created]")).toHaveCount(0);
@@ -202,7 +202,7 @@ test("a move or pin that cannot be applied leaves the page exactly as it was, an
   await expect(page.locator("aside > section").first()).toHaveAttribute("id", "beta");
 
   // Exiting without saving restores the exact markup, even after several edits.
-  await config.getByRole("button", { name: "Original website" }).click();
+  await config.getByRole("button", { name: "Original View" }).click();
   expect(await columnsMarkup(page)).toBe(baseline);
   await config.getByRole("button", { name: "Create layout", exact: true }).click();
   await expect(editor.getByRole("region", { name: "Layout editor" })).toBeVisible();
@@ -241,7 +241,7 @@ test("shows a list as a grid with 2, 3 or auto columns, and collapses it on narr
   await setNarrow(page, 500);
   await expect.poll(async () => new Set(await lefts()).size).toBe(1);
   await setNarrow(page, 1280);
-  await config.getByRole("button", { name: "Original website" }).click();
+  await config.getByRole("button", { name: "Original View" }).click();
   await expect.poll(async () => new Set(await lefts()).size).toBe(1);
   await expect(page.locator("#tiles")).not.toHaveAttribute("data-altview-grid", /.*/);
   await expect(page.locator("style[data-altview-created]")).toHaveCount(0);
@@ -299,7 +299,7 @@ test("hides or dims feed items that match words, including items that load later
   await expect(posts.filter({ hasText: "Another PROMO" })).toBeHidden();
 
   // With the layout off the page is untouched, and nothing keeps hiding what loads next.
-  await config.getByRole("button", { name: "Original website" }).click();
+  await config.getByRole("button", { name: "Original View" }).click();
   await expect(sponsored).toBeVisible();
   await expect(posts.filter({ hasText: "Another PROMO" })).toBeVisible();
   await append('<div class="post">Sponsored again</div>');
@@ -360,7 +360,7 @@ test("replaces text for the user only, puts it back when the site re-renders it,
   await page.evaluate(() => { document.querySelector(".blurb")!.textContent = "Welcome to the show"; });
   await expect(blurb).toHaveText("Hello there");
 
-  await config.getByRole("button", { name: "Original website" }).click();
+  await config.getByRole("button", { name: "Original View" }).click();
   await expect(blurb).toHaveText("Welcome to the show");
   await page.evaluate(() => { document.querySelector(".blurb")!.textContent = "Rewritten by the site"; });
   await page.waitForTimeout(500);

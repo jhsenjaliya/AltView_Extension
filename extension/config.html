@@ -769,7 +769,7 @@
               <strong id="currentLayoutAddress" class="site-description"></strong>
               <div class="layout-switch" role="group" aria-label="Current page layout">
                 <button type="button" class="ghost-btn" id="layoutUseOriginal" aria-pressed="false">
-                  <svg class="layout-icon" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><use href="#icon-original"/></svg>Original website
+                  <svg class="layout-icon" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><use href="#icon-original"/></svg>Original View
                 </button>
                 <span class="layout-choices" id="layoutChoices"></span>
               </div>
@@ -791,9 +791,6 @@
               </label>
               <input class="site-toggle" id="siteAlternateViewEnabled" type="checkbox" role="switch" aria-label="AltView" aria-describedby="siteViewDescription" disabled />
             </div>
-            <div class="authoring-actions" id="builtInLayoutActions" hidden>
-              <button type="button" class="ghost-btn" id="layoutChooseBuiltIn">Use built-in on this page</button>
-            </div>
             <div class="google-options" id="googleSearchLayout" hidden>
               <p class="hint" id="googleHealStatus" role="status" hidden></p>
               <div class="setting-row ai-side-field">
@@ -812,8 +809,25 @@
                 </div>
               </div>
               <div class="setting-row">
-                <label class="label" for="googleSearchHideAiSourceCards">Hide AI source cards</label>
-                <input class="site-toggle" id="googleSearchHideAiSourceCards" type="checkbox" role="switch" aria-label="Hide AI source cards" disabled />
+                <div class="setting-copy">
+                  <label class="label" for="googleSearchRelatedSearchesPopup">Related searches menu</label>
+                  <div class="hint" id="googleSearchRelatedSearchesPopupHint">Show "People also search for" on hover before "Any time".</div>
+                </div>
+                <input class="site-toggle" id="googleSearchRelatedSearchesPopup" type="checkbox" role="switch" aria-describedby="googleSearchRelatedSearchesPopupHint" disabled />
+              </div>
+              <div class="setting-row">
+                <div class="setting-copy">
+                  <label class="label" for="googleSearchTimeFilter">Time filter menu</label>
+                  <div class="hint" id="googleSearchTimeFilterHint">Show the quick "Any time" filter in the top bar.</div>
+                </div>
+                <input class="site-toggle" id="googleSearchTimeFilter" type="checkbox" role="switch" aria-describedby="googleSearchTimeFilterHint" disabled />
+              </div>
+              <div class="setting-row">
+                <div class="setting-copy">
+                  <label class="label" for="googleSearchAutoExpandAiOverview">Auto-expand AI Overview</label>
+                  <div class="hint" id="googleSearchAutoExpandAiOverviewHint">Expand collapsed AI Overviews automatically.</div>
+                </div>
+                <input class="site-toggle" id="googleSearchAutoExpandAiOverview" type="checkbox" role="switch" aria-describedby="googleSearchAutoExpandAiOverviewHint" disabled />
               </div>
               <div class="setting-row">
                 <span class="label" id="googleSearchResultDensityLabel">Result text</span>

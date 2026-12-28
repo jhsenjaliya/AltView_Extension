@@ -103,7 +103,7 @@ test("creates a Reddit layout from Configuration Center and replays both edit mo
     await expect(editor.getByRole("region", { name: "Layout editor" })).toBeHidden();
   }
 
-  await config.getByRole("button", { name: "Original website" }).click();
+  await config.getByRole("button", { name: "Original View" }).click();
   await expect(articles.first()).toHaveAttribute("id", "split");
   await expect(index).toHaveCount(0);
   await config.getByRole("button", { name: "My community feed", exact: true }).click();
@@ -737,7 +737,7 @@ test("hides, collapses and restyles elements, merges style changes and restores 
   await page.getByRole("button", { name: "Show Build a split keyboard" }).click();
   await expect(split).toBeVisible();
 
-  await config.getByRole("button", { name: "Original website" }).click();
+  await config.getByRole("button", { name: "Original View" }).click();
   await expect(guide).toBeVisible();
   await expect(split).toBeVisible();
   await expect(page.locator("[data-altview-created]")).toHaveCount(0);
@@ -803,7 +803,7 @@ test("reader mode and themes replay after reload, never invert media and restore
   expect(await filter("html")).toContain("sepia(");
   expect((await main.boundingBox())!.width).toBeLessThanOrEqual(704.5);
 
-  await config.getByRole("button", { name: "Original website" }).click();
+  await config.getByRole("button", { name: "Original View" }).click();
   await expect(aside).toBeVisible();
   await expect(heading).toBeVisible();
   expect(await filter("html")).toBe("none");
@@ -827,7 +827,7 @@ test("adds a note from the page's Add menu with its own text field and keeps it 
   await saveLayout(editor);
   await page.reload();
   await expect(note).toBeVisible();
-  await config.getByRole("button", { name: "Original website" }).click();
+  await config.getByRole("button", { name: "Original View" }).click();
   await expect(note).toHaveCount(0);
 });
 
@@ -906,7 +906,7 @@ test("keeps several layouts on one page and switches between them from the panel
     await expect(page.locator("#guide")).toBeHidden();
   }, "All of two-layouts-example.com", "Without guide");
 
-  // The page shows what was just saved; the panel lists both layouts and Original website.
+  // The page shows what was just saved; the panel lists both layouts and Original View.
   await expect(page.locator("#guide")).toBeHidden();
   await expect(articles.first()).toHaveAttribute("id", "split");
   const reordered = config.getByRole("button", { name: "Reordered", exact: true });
@@ -921,7 +921,7 @@ test("keeps several layouts on one page and switches between them from the panel
   await expect(articles.first()).toHaveAttribute("id", "switches");
   await withoutGuide.click();
   await expect(page.locator("#guide")).toBeHidden();
-  await config.getByRole("button", { name: "Original website", exact: true }).click();
+  await config.getByRole("button", { name: "Original View", exact: true }).click();
   await expect(page.locator("#guide")).toBeVisible();
   await expect(articles.first()).toHaveAttribute("id", "split");
 

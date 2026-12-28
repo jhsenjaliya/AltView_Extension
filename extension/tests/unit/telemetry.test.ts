@@ -49,7 +49,9 @@ describe("PostHog TelemetryReporter", () => {
         google_extra_sections: "side",
         google_result_density: "compact",
         google_maximize_space: false,
-        google_hide_sources: true,
+        google_related_searches_popup: true,
+        google_time_filter: true,
+        google_auto_expand_ai: true,
       }),
     });
 

@@ -85,7 +85,6 @@ export class LayoutLibrary {
     private readonly activeTab: () => ActiveTab | null,
   ) {
     element("layoutUseOriginal").onclick = () => void this.setView(this.hasChoices ? this.current?.view?.choice ?? "custom" : "built-in", true);
-    element("layoutChooseBuiltIn").onclick = () => void this.setView("built-in", false);
     element("contributionName").oninput = () => this.updateReview();
     element("contributionCopy").onclick = () => void this.copyContribution();
     element("contributionClose").onclick = () => this.closeReview(true);
@@ -197,8 +196,6 @@ export class LayoutLibrary {
     element("layoutDomainYours").hidden = !entries.length;
     element("builtInLayoutScope").hidden = !builtIn;
     element("builtInLayoutActive").hidden = !current || originalActive || !bundledActive || customActive || this.editing;
-    element("builtInLayoutActions").hidden = !current || !builtIn || !builtInEnabled || (!originalActive && bundledActive && !customActive);
-    element<HTMLButtonElement>("layoutChooseBuiltIn").disabled = this.busy || !enabled || this.editing;
     element("currentLayoutContext").hidden = !current || (!hasChoice && !view?.paused);
     element("layoutBrowsing").hidden = !this.current || current || !selected;
     this.renderCreate(current, siteOn, page.ordered.length > 0);
@@ -210,10 +207,11 @@ export class LayoutLibrary {
       original.setAttribute("aria-pressed", String(originalActive && !this.editing));
       original.disabled = this.busy || !enabled || this.editing;
       const locked = original.disabled || !siteOn;
-      this.renderChoices(page.ordered, customActive && !originalActive ? page.entry : null, locked);
+      const builtInChoice = builtIn ? { name: this.sites.builtInName, active: bundledActive && !originalActive && !customActive } : null;
+      this.renderChoices(page.ordered, customActive && !originalActive ? page.entry : null, builtInChoice, locked);
       element("currentLayoutStatus").textContent = !enabled ? "AltView is disabled." : !siteOn ? "AltView is off for this website." : this.editing ?
-        "Editing on the current page." : originalActive ? "Showing the original website." :
-        customActive ? "Showing " + page.entry?.layout.name : "Showing the built-in view.";
+        "Editing on the current page." : originalActive ? "Showing Original View." :
+        customActive ? "Showing " + page.entry?.layout.name : "Showing " + this.sites.builtInName;
     }
 
     const list = element("savedLayoutList");
@@ -280,31 +278,52 @@ export class LayoutLibrary {
   }
 
   /** One button for each layout that can show on this page, or a list when there are several. */
-  private renderChoices(layouts: LayoutEntry[], active: LayoutEntry | null, locked: boolean): void {
+  private renderChoices(
+    layouts: LayoutEntry[],
+    active: LayoutEntry | null,
+    builtInChoice: { name: string; active: boolean } | null,
+    locked: boolean,
+  ): void {
     const holder = element("layoutChoices");
-    const signature = JSON.stringify([layouts.map(({ id, layout }) => [id, layout.name]), active?.id, locked]);
+    const signature = JSON.stringify([layouts.map(({ id, layout }) => [id, layout.name]), active?.id, builtInChoice, locked, this.editing]);
     if (holder.dataset.signature === signature) return;
     holder.dataset.signature = signature;
-    if (layouts.length > 2) {
+    const totalChoices = layouts.length + (builtInChoice ? 1 : 0);
+    if (totalChoices > 2) {
       const label = document.createElement("label");
       label.className = "layout-choice-list";
       label.append("Layout on this page ");
       const select = document.createElement("select");
       select.className = "control";
       select.disabled = locked;
-      select.append(new Option("Choose a layout", "", !active, !active));
+      const hasActive = Boolean(active || builtInChoice?.active);
+      select.append(new Option("Choose a layout", "", !hasActive, !hasActive));
+      if (builtInChoice) {
+        select.append(new Option(builtInChoice.name, "__built-in__", builtInChoice.active, builtInChoice.active));
+      }
       for (const { id, layout } of layouts) select.append(new Option(layout.name, id, id === active?.id, id === active?.id));
-      select.onchange = () => { if (select.value) void this.setView("custom", false, select.value); };
+      select.onchange = () => {
+        if (select.value === "__built-in__") void this.setView("built-in", false);
+        else if (select.value) void this.setView("custom", false, select.value);
+      };
       label.append(select);
       holder.replaceChildren(label);
       return;
     }
-    holder.replaceChildren(...layouts.map(({ id, layout }) => {
+    const buttons: HTMLButtonElement[] = [];
+    if (builtInChoice) {
+      const control = button(builtInChoice.name, () => void this.setView("built-in", false), "icon-altview", false);
+      control.setAttribute("aria-pressed", String(builtInChoice.active && !this.editing));
+      control.disabled = locked;
+      buttons.push(control);
+    }
+    for (const { id, layout } of layouts) {
       const control = button(layout.name, () => void this.setView("custom", false, id), "icon-altview", false);
       control.setAttribute("aria-pressed", String(active?.id === id && !this.editing));
       control.disabled = locked;
-      return control;
-    }));
+      buttons.push(control);
+    }
+    holder.replaceChildren(...buttons);
   }
 
   /**

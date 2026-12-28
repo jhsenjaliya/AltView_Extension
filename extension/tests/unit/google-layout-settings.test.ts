@@ -121,11 +121,28 @@ describe("Google module placement controls", () => {
     expect(edgeBtn.getAttribute("aria-pressed")).toBe("true");
     expect(document.getElementById("googleSearchExtraSections")!.dataset.value).toBe("edge");
 
-    const hideCards = document.getElementById("googleSearchHideAiSourceCards") as HTMLInputElement;
-    expect(hideCards.disabled).toBe(false);
-    expect(hideCards.checked).toBe(true);
-    hideCards.checked = false;
-    hideCards.dispatchEvent(new Event("change", { bubbles: true }));
+    expect(document.getElementById("googleSearchHideAiSourceCards")).toBeNull();
+    expect(document.getElementById("builtInLayoutName")!.textContent).toBe("AI Split view");
+
+    const relatedPopup = document.getElementById("googleSearchRelatedSearchesPopup") as HTMLInputElement;
+    expect(relatedPopup.disabled).toBe(false);
+    expect(relatedPopup.checked).toBe(true);
+    relatedPopup.checked = false;
+    relatedPopup.dispatchEvent(new Event("change", { bubbles: true }));
+    await Promise.resolve();
+
+    const timeFilter = document.getElementById("googleSearchTimeFilter") as HTMLInputElement;
+    expect(timeFilter.disabled).toBe(false);
+    expect(timeFilter.checked).toBe(true);
+    timeFilter.checked = false;
+    timeFilter.dispatchEvent(new Event("change", { bubbles: true }));
+    await Promise.resolve();
+
+    const autoExpand = document.getElementById("googleSearchAutoExpandAiOverview") as HTMLInputElement;
+    expect(autoExpand.disabled).toBe(false);
+    expect(autoExpand.checked).toBe(true);
+    autoExpand.checked = false;
+    autoExpand.dispatchEvent(new Event("change", { bubbles: true }));
     await Promise.resolve();
 
     const nativeDensityBtn = document.querySelector('#googleSearchResultDensity [data-result-density="native"]') as HTMLButtonElement;
@@ -144,7 +161,9 @@ describe("Google module placement controls", () => {
 
     expect(controller.getGoogleLayoutPreferences()).toEqual({
       googleSearchExtraSections: "edge",
-      googleSearchHideAiSourceCards: false,
+      googleSearchRelatedSearchesPopup: false,
+      googleSearchTimeFilter: false,
+      googleSearchAutoExpandAiOverview: false,
       googleSearchResultDensity: "native",
       googleSearchMaximizeContentSpace: true,
     });
@@ -152,7 +171,9 @@ describe("Google module placement controls", () => {
     toggle.checked = false;
     toggle.dispatchEvent(new Event("change"));
     expect(edgeBtn.disabled).toBe(true);
-    expect(hideCards.disabled).toBe(true);
+    expect(relatedPopup.disabled).toBe(true);
+    expect(timeFilter.disabled).toBe(true);
+    expect(autoExpand.disabled).toBe(true);
     expect(nativeDensityBtn.disabled).toBe(true);
     expect(maximize.disabled).toBe(true);
     expect(controller.getGoogleLayoutPreferences().googleSearchExtraSections).toBe("edge");

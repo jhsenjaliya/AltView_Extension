@@ -107,9 +107,16 @@ export class SitePreferencesController {
 
     element<HTMLDivElement>("googleSearchLayout").addEventListener("change", async (event) => {
       const id = (event.target as HTMLElement | null)?.id;
-      if (id !== "googleSearchHideAiSourceCards" && id !== "googleSearchMaximizeContentSpace") return;
+      if (
+        id !== "googleSearchRelatedSearchesPopup" &&
+        id !== "googleSearchTimeFilter" &&
+        id !== "googleSearchAutoExpandAiOverview" &&
+        id !== "googleSearchMaximizeContentSpace"
+      ) return;
       const updates = {
-        googleSearchHideAiSourceCards: element<HTMLInputElement>("googleSearchHideAiSourceCards").checked,
+        googleSearchRelatedSearchesPopup: element<HTMLInputElement>("googleSearchRelatedSearchesPopup").checked,
+        googleSearchTimeFilter: element<HTMLInputElement>("googleSearchTimeFilter").checked,
+        googleSearchAutoExpandAiOverview: element<HTMLInputElement>("googleSearchAutoExpandAiOverview").checked,
         googleSearchMaximizeContentSpace: element<HTMLInputElement>("googleSearchMaximizeContentSpace").checked,
       };
       this.prefs = { ...this.prefs, ...updates };
@@ -188,6 +195,14 @@ export class SitePreferencesController {
   get supportsBuiltIn(): boolean {
     return Boolean(this.selected && supportsAlternateSiteView(getSiteViewConfiguration(this.selected, this.catalog)));
   }
+  get builtInName(): string {
+    if (!this.selected) return "AltView";
+    const configuration = getSiteViewConfiguration(this.selected, this.catalog);
+    if (!supportsAlternateSiteView(configuration)) return "AltView";
+    return configuration.alternateView.adapterIds.includes("google-search-ai-overview")
+      ? "AI Split view"
+      : "Verse study";
+  }
 
   setLayoutDomains(domains: Set<string>): void {
     const emptied = [...this.layoutDomains].filter((domain) => !domains.has(domain));
@@ -243,10 +258,20 @@ export class SitePreferencesController {
   getDomainSettings(): Record<string, DomainSettings> { return this.draft; }
   getAiOverviewSide(): UserPreferences["googleSearchAiOverviewSide"] { return this.aiOverviewSide; }
 
-  getGoogleLayoutPreferences(): Pick<UserPreferences, "googleSearchExtraSections" | "googleSearchHideAiSourceCards" | "googleSearchResultDensity" | "googleSearchMaximizeContentSpace"> {
+  getGoogleLayoutPreferences(): Pick<
+    UserPreferences,
+    | "googleSearchExtraSections"
+    | "googleSearchRelatedSearchesPopup"
+    | "googleSearchTimeFilter"
+    | "googleSearchAutoExpandAiOverview"
+    | "googleSearchResultDensity"
+    | "googleSearchMaximizeContentSpace"
+  > {
     return {
       googleSearchExtraSections: this.prefs.googleSearchExtraSections,
-      googleSearchHideAiSourceCards: this.prefs.googleSearchHideAiSourceCards,
+      googleSearchRelatedSearchesPopup: this.prefs.googleSearchRelatedSearchesPopup,
+      googleSearchTimeFilter: this.prefs.googleSearchTimeFilter,
+      googleSearchAutoExpandAiOverview: this.prefs.googleSearchAutoExpandAiOverview,
       googleSearchResultDensity: this.prefs.googleSearchResultDensity,
       googleSearchMaximizeContentSpace: this.prefs.googleSearchMaximizeContentSpace,
     };
@@ -423,7 +448,7 @@ export class SitePreferencesController {
       supported ? configuration.alternateView.adapterIds : []);
     const google = configuration.alternateView.adapterIds.includes("google-search-ai-overview");
     const name = document.getElementById("builtInLayoutName");
-    if (name) name.textContent = supported ? google ? "Search split view" : "Verse study" : hasLayouts ? "AltView for this site" : "AltView";
+    if (name) name.textContent = supported ? this.builtInName : hasLayouts ? "AltView for this site" : "AltView";
     this.boxes.disabled = false;
     element<HTMLDivElement>("siteViewDescription").textContent = supported
       ? configuration.alternateView.description + (hasLayouts ? " Also applies your saved layouts." : "")
@@ -462,9 +487,17 @@ export class SitePreferencesController {
     renderSegmented("googleSearchExtraSections", "extra-sections", this.prefs.googleSearchExtraSections, googleDisabled);
     renderSegmented("googleSearchResultDensity", "result-density", this.prefs.googleSearchResultDensity, googleDisabled);
 
-    const hideSourceCardsToggle = element<HTMLInputElement>("googleSearchHideAiSourceCards");
-    hideSourceCardsToggle.checked = this.prefs.googleSearchHideAiSourceCards;
-    hideSourceCardsToggle.disabled = googleDisabled;
+    const relatedPopupToggle = element<HTMLInputElement>("googleSearchRelatedSearchesPopup");
+    relatedPopupToggle.checked = this.prefs.googleSearchRelatedSearchesPopup;
+    relatedPopupToggle.disabled = googleDisabled;
+
+    const timeFilterToggle = element<HTMLInputElement>("googleSearchTimeFilter");
+    timeFilterToggle.checked = this.prefs.googleSearchTimeFilter;
+    timeFilterToggle.disabled = googleDisabled;
+
+    const autoExpandToggle = element<HTMLInputElement>("googleSearchAutoExpandAiOverview");
+    autoExpandToggle.checked = this.prefs.googleSearchAutoExpandAiOverview;
+    autoExpandToggle.disabled = googleDisabled;
 
     const maximizeToggle = element<HTMLInputElement>("googleSearchMaximizeContentSpace");
     maximizeToggle.checked = this.prefs.googleSearchMaximizeContentSpace;

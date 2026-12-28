@@ -247,14 +247,16 @@ describe("Google side column for extra sections", () => {
     expect(document.getElementById("Odp5De")!.hasAttribute("data-myspace-ai-pinned")).toBe(true);
     expect(pane.style.gridColumn).toBe(side === "left" ? "2 / span 12" : "14 / -1");
     const rso = document.getElementById("rso")!;
-    expect(ids(rso)).toEqual(["r1", "related", "videos", "paa", "forums", "r2"]);
-    expect(document.querySelector("#myspace-google-paa, #myspace-google-related, #myspace-google-videos")).toBeNull();
+    // Related searches move to the top-right hover menu (default ON); other sections stay inline with AI Overview.
+    expect(ids(rso)).toEqual(["r1", "videos", "paa", "forums", "r2"]);
+    expect(document.getElementById("myspace-google-related-panel")!.contains(document.getElementById("related")!)).toBe(true);
+    expect(document.querySelector("#myspace-google-paa, #myspace-google-videos")).toBeNull();
 
     const lateSection = section("talk", "What people are saying");
     rso.insertAdjacentHTML("beforeend", lateSection);
     adapter.amend(document);
     await Promise.resolve(); // Let the results watcher process the late section too.
-    expect(ids(rso)).toEqual(["r1", "related", "videos", "paa", "forums", "r2", "talk"]);
+    expect(ids(rso)).toEqual(["r1", "videos", "paa", "forums", "r2", "talk"]);
     expect(ids(pane)).toEqual([""]);
     adapter.restore();
     expect(document.body.innerHTML).toBe(markup.replace(`${result("r2")}</div>`, `${result("r2")}${lateSection}</div>`));

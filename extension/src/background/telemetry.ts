@@ -38,7 +38,9 @@ export interface PreferencesSummary {
   google_extra_sections: string;
   google_result_density: string;
   google_maximize_space: boolean;
-  google_hide_sources: boolean;
+  google_related_searches_popup: boolean;
+  google_time_filter: boolean;
+  google_auto_expand_ai: boolean;
 }
 
 export interface TelemetryReporterOptions {
@@ -182,7 +184,9 @@ export class TelemetryReporter {
           google_extra_sections: prefs.googleSearchExtraSections,
           google_result_density: prefs.googleSearchResultDensity,
           google_maximize_space: prefs.googleSearchMaximizeContentSpace,
-          google_hide_sources: prefs.googleSearchHideAiSourceCards,
+          google_related_searches_popup: prefs.googleSearchRelatedSearchesPopup,
+          google_time_filter: prefs.googleSearchTimeFilter,
+          google_auto_expand_ai: prefs.googleSearchAutoExpandAiOverview,
         };
       } catch {
         return null;

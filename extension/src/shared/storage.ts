@@ -363,7 +363,18 @@ function sanitizePreferences(input: StoredUserPreferences): UserPreferences {
         : DEFAULT_PREFERENCES.siteRestructuringEnabled,
     googleSearchAiOverviewSide: input.googleSearchAiOverviewSide === "left" ? "left" : "right",
     googleSearchExtraSections: normalizeExtraSections(input),
-    googleSearchHideAiSourceCards: typeof input.googleSearchHideAiSourceCards === "boolean" ? input.googleSearchHideAiSourceCards : DEFAULT_PREFERENCES.googleSearchHideAiSourceCards,
+    googleSearchRelatedSearchesPopup:
+      typeof input.googleSearchRelatedSearchesPopup === "boolean"
+        ? input.googleSearchRelatedSearchesPopup
+        : DEFAULT_PREFERENCES.googleSearchRelatedSearchesPopup,
+    googleSearchTimeFilter:
+      typeof input.googleSearchTimeFilter === "boolean"
+        ? input.googleSearchTimeFilter
+        : DEFAULT_PREFERENCES.googleSearchTimeFilter,
+    googleSearchAutoExpandAiOverview:
+      typeof input.googleSearchAutoExpandAiOverview === "boolean"
+        ? input.googleSearchAutoExpandAiOverview
+        : DEFAULT_PREFERENCES.googleSearchAutoExpandAiOverview,
     googleSearchResultDensity: input.googleSearchResultDensity === "native" ? "native" : "compact",
     googleSearchMaximizeContentSpace:
       typeof input.googleSearchMaximizeContentSpace === "boolean"

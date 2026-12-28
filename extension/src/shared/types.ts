@@ -242,7 +242,12 @@ export interface UserPreferences {
    * "edge" = Tools row dropdowns, "results" = left where Google put them.
    */
   googleSearchExtraSections: "side" | "edge" | "results";
-  googleSearchHideAiSourceCards: boolean;
+  /** When true, moves "People also search for" / "Related searches" into a hover menu before "Any time". */
+  googleSearchRelatedSearchesPopup: boolean;
+  /** When true, shows the quick "Any time" filter dropdown in the top bar. */
+  googleSearchTimeFilter: boolean;
+  /** When true, automatically clicks "Show more" on collapsed AI Overviews. */
+  googleSearchAutoExpandAiOverview: boolean;
   googleSearchResultDensity: "native" | "compact";
   /** When true, shifts Google Search page grids left to widen the side column and center the layout. */
   googleSearchMaximizeContentSpace: boolean;

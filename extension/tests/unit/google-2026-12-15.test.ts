@@ -375,17 +375,11 @@ describe("Google 2026-12-15 markup: wide AI unit above the five-track grid", () 
     expect(field.value).toBe("how long do panels last?");
   });
 
-  it("declines with INSUFFICIENT_LAYOUT_SPACE and leaves Google's layout when the sources column stays visible", () => {
-    // With "hide AI source cards" off the answer would be 574 - 452 = 122px wide beside the sources
-    // column: not readable, so the safe result is Google's own page.
-    adapter.configure({ ...DEFAULT_PREFERENCES, googleSearchAiOverviewSide: "right", googleSearchHideAiSourceCards: false });
-    const original = document.body.innerHTML;
-    expect(adapter.apply(document, adapter.probe(document))).toBe(false);
-    expect(adapter.safetyStatus()).toEqual({ state: "declined", reason: "INSUFFICIENT_LAYOUT_SPACE" });
-    expect(adapter.isTransformed()).toBe(false);
-    expect(document.body.innerHTML).toBe(original);
-    expect(document.querySelector("[data-myspace-managed]")).toBeNull();
-    expect(document.documentElement.dataset.myspaceAdapterState).not.toBe("transformed");
+  it("always hides the sources column so the answer stays readable in the rail", () => {
+    adapter.configure({ ...DEFAULT_PREFERENCES, googleSearchAiOverviewSide: "right" });
+    expect(adapter.apply(document, adapter.probe(document))).toBe(true);
+    expect(adapter.isTransformed()).toBe(true);
+    expect(getComputedStyle(document.getElementById("aio-sources")!).display).toBe("none");
   });
 
   it("declines before writing when the window is too narrow for two columns", () => {

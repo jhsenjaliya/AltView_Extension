@@ -151,7 +151,7 @@ describe("conservative Google module placement", () => {
     const markup = document.body.innerHTML;
     adapter.configure({ ...EDGE, googleSearchAiOverviewSide: side });
     expect(adapter.apply(document, adapter.probe(document))).toBe(true);
-    expect(document.querySelector("#center_col > #related")).not.toBeNull();
+    expect(document.querySelector("#myspace-google-related-panel > #related")).not.toBeNull();
     expect(document.querySelector("#shared-ai-pane #related")).toBeNull();
     expect(document.getElementById("rhs")!.style.gridColumn).toBe(side === "left" ? "2 / span 12" : "14 / -1");
     adapter.restore();
@@ -201,18 +201,27 @@ describe("conservative Google module placement", () => {
     expect(document.getElementById("related")).toBeNull();
   });
 
-  it("restores related searches exactly across all supported placement changes", () => {
+  it("restores related searches exactly across popup and placement changes", () => {
     document.body.innerHTML = page(relatedModule);
     const markup = document.body.innerHTML;
-    for (const placement of ["edge", "results", "side", "edge"] as const) {
-      adapter.configure({ ...DEFAULT_PREFERENCES, googleSearchExtraSections: placement });
+    for (const [placement, popup] of [
+      ["edge", true],
+      ["results", false],
+      ["side", true],
+      ["edge", false],
+    ] as const) {
+      adapter.configure({
+        ...DEFAULT_PREFERENCES,
+        googleSearchExtraSections: placement,
+        googleSearchRelatedSearchesPopup: popup,
+      });
       const probe = adapter.probe(document);
-      if (placement === "results") {
+      if (!popup) {
         expect(probe.status).toBe("ineligible");
         expect(document.querySelector("#rso > #related")).not.toBeNull();
       } else {
         expect(adapter.apply(document, probe)).toBe(true);
-        // Related searches take their dropdown in both edge and side modes.
+        // Related searches take their dropdown whenever the popup setting is on.
         expect(document.querySelector("#myspace-google-related-panel > #related")).not.toBeNull();
       }
     }

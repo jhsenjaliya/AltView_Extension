@@ -54,19 +54,31 @@ describe("preference storage migration", () => {
   });
 
   it("validates the other Google layout preferences", async () => {
-    installStorage({ googleSearchHideAiSourceCards: "false", googleSearchResultDensity: "tiny", googleSearchMaximizeContentSpace: "yes" });
+    installStorage({
+      googleSearchRelatedSearchesPopup: "false",
+      googleSearchTimeFilter: "no",
+      googleSearchAutoExpandAiOverview: 0,
+      googleSearchResultDensity: "tiny",
+      googleSearchMaximizeContentSpace: "yes",
+    });
     expect(await getUserPreferences()).toMatchObject({
-      googleSearchHideAiSourceCards: true,
+      googleSearchRelatedSearchesPopup: true,
+      googleSearchTimeFilter: true,
+      googleSearchAutoExpandAiOverview: true,
       googleSearchResultDensity: "compact",
       googleSearchMaximizeContentSpace: false,
     });
     await saveUserPreferences({
-      googleSearchHideAiSourceCards: false,
+      googleSearchRelatedSearchesPopup: false,
+      googleSearchTimeFilter: false,
+      googleSearchAutoExpandAiOverview: false,
       googleSearchResultDensity: "native",
       googleSearchMaximizeContentSpace: true,
     });
     expect(await getUserPreferences()).toMatchObject({
-      googleSearchHideAiSourceCards: false,
+      googleSearchRelatedSearchesPopup: false,
+      googleSearchTimeFilter: false,
+      googleSearchAutoExpandAiOverview: false,
       googleSearchResultDensity: "native",
       googleSearchMaximizeContentSpace: true,
     });
