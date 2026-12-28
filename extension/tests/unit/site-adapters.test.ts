@@ -1606,7 +1606,7 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
     expect(applied).toBe(true);
 
     expect(centerCol.style.gridColumn).toBe("2");
-    expect(bz.style.gridColumn).toBe("4 / -1");
+    expect(bz.style.gridColumn).toBe("3 / -1");
   });
 
   const extraSourceCardsHtml = `<div id="extra-sources" style="display:grid!important">

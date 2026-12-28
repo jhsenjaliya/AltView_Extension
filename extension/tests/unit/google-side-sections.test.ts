@@ -417,7 +417,7 @@ describe("Google side column for extra sections", () => {
     const side = document.getElementById("myspace-google-side")!;
     expect(ids(side)).toEqual(["vid", "imgs"]);
     expect(center.style.gridColumn).toBe("2");
-    expect(side.style.gridColumn).toBe("4 / -1");
+    expect(side.style.gridColumn).toBe("3 / -1");
     adapter.restore();
     expect(center.style.gridColumn).toBe("2 / -2");
   });

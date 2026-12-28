@@ -68,9 +68,9 @@ function boxOf(element: HTMLElement): Rect | null {
     return { left, top, right: left + Math.min(right - left, full, cap), bottom: top + RESULTS_HEIGHT };
   }
   if (element.id === "rhs") {
-    const { left, right } = gridArea(element, "4 / -1");
+    const { left, right } = gridArea(element, "3 / -1");
     const top = rowTop(element, 2);
-    return { left, top, right, bottom: top + Math.max(px($(".myspace-ai-slot")?.style.height), 1) };
+    return { left: left + px(element.style.marginLeft), top, right, bottom: top + Math.max(px($(".myspace-ai-slot")?.style.height), 1) };
   }
   if (element.classList.contains("myspace-ai-slot")) {
     const rail = boxOf($("#rhs"))!;
@@ -194,10 +194,11 @@ describe("Google 2026-12-15 markup: wide AI unit above the five-track grid", () 
 
   // Layout decision. The overview is 1212px wide with its own answer + sources columns, so it cannot
   // shrink into the rail unless its sources column goes away. Results keep track 2 (708px, as Google
-  // draws them); the overview takes the rail tracks 4 / -1 (428px + the right margin = 654px, 574px of
-  // text). Google's "hide AI source cards" default hides the overview's internal sources column in
-  // place (it is never moved out of the overview), which leaves the answer the whole rail.
-  it("puts the results on track 2 and the overview on tracks 4 / -1 beside them, ads staying with the results", () => {
+  // draws them); the overview takes tracks 3 / -1 (76px + 428px + the right margin = 730.5px, 650.5px
+  // of text) so its own divider padding does not double Google's gutter track. Google's "hide AI source
+  // cards" default hides the overview's internal sources column in place (it is never moved out of the
+  // overview), which leaves the answer the whole rail.
+  it("puts the results on track 2 and the overview on tracks 3 / -1 beside them, ads staying with the results", () => {
     const original = document.body.innerHTML;
     const probe = adapter.probe(document);
     expect(adapter.apply(document, probe)).toBe(true);
@@ -206,7 +207,7 @@ describe("Google 2026-12-15 markup: wide AI unit above the five-track grid", () 
     const results = $("#center_col");
     const rail = $("#rhs");
     expect(results.style.getPropertyValue("grid-column")).toBe("");
-    expect(rail.style.getPropertyValue("grid-column")).toBe("4 / -1");
+    expect(rail.style.getPropertyValue("grid-column")).toBe("3 / -1");
     expect(rail.style.getPropertyValue("grid-row")).toBe(results.style.getPropertyValue("grid-row") || "2");
     // Google's ads module is not part of the overview: it stays above the results, not in the rail.
     expect(results.contains($(".NmCNL"))).toBe(true);
@@ -274,13 +275,26 @@ describe("Google 2026-12-15 markup: wide AI unit above the five-track grid", () 
     expect(adapter.safetyStatus()).toEqual({ state: "active", reason: null });
     expect(document.documentElement.scrollWidth).toBe(VIEWPORT_WIDTH);
     // An empty ads wrapper is not a module: the whole unit moved (Case A), nothing was pinned or relocated.
-    expect($(".SLPe5b").style.getPropertyValue("grid-column")).toBe("4 / -1");
+    expect($(".SLPe5b").style.getPropertyValue("grid-column")).toBe("3 / -1");
     expect($("#Odp5De").hasAttribute("data-myspace-ai-pinned")).toBe(false);
     expect(document.getElementById("rhs")).toBeNull();
     expect($(".SLPe5b").contains($(".NmCNL"))).toBe(true);
     expect($("#center_col").contains($(".NmCNL"))).toBe(false);
     adapter.restore();
     expect(document.body.innerHTML).toBe(original);
+  });
+
+  it("pulls the right rail closer when #center_col is narrower than its grid track", () => {
+    $("#center_col").style.maxWidth = "652px";
+    expect(adapter.apply(document, adapter.probe(document))).toBe(true);
+    expect(adapter.safetyStatus()).toEqual({ state: "active", reason: null });
+
+    const resultsBox = toBox($("#center_col").getBoundingClientRect());
+    const railBox = toBox($("#rhs").getBoundingClientRect());
+    expect(resultsBox.right - resultsBox.left).toBe(652);
+    expect(railBox.left - resultsBox.right).toBe(24);
+    expect(boxesOverlap(resultsBox, railBox, 2)).toBe(false);
+    expect(document.documentElement.scrollWidth).toBe(VIEWPORT_WIDTH);
   });
 
   it.each([
@@ -298,7 +312,7 @@ describe("Google 2026-12-15 markup: wide AI unit above the five-track grid", () 
     const invalidated: number[] = [];
     adapter.setInvalidationHandler(() => invalidated.push(1));
     expect(adapter.apply(document, adapter.probe(document))).toBe(true);
-    expect($(".SLPe5b").style.getPropertyValue("grid-column")).toBe("4 / -1");
+    expect($(".SLPe5b").style.getPropertyValue("grid-column")).toBe("3 / -1");
     expect(adapter.probe(document)).toMatchObject({ status: "eligible", reason: "transformed" });
 
     $("#tads").innerHTML = '<div class="uEierd" data-text-ad="1"><a href="https://ads.example/late">Late ad</a></div>';

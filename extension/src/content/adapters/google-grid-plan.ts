@@ -30,8 +30,6 @@ export const LEGACY_COLUMN_PLAN: ColumnPlan = {
 export const LEGACY_MIN_TRACKS = 14;
 /** The width the results column needs before it is worth giving a pane of its own. */
 export const RESULTS_MIN_PX = 652;
-/** Tracks narrower than this between the panes are gutters: the rail starts after them. */
-export const GUTTER_MAX_PX = 120;
 
 function sum(tracks: number[], from: number, to: number, gap: number): number {
   let total = 0;
@@ -56,9 +54,9 @@ export function planColumns(tracks: number[] | null, resultsStart: number | null
   let end = start;
   while (end < count && sum(tracks, start, end, gap) < RESULTS_MIN_PX) end += 1;
   if (sum(tracks, start, end, gap) < RESULTS_MIN_PX) return null;
-  // The rail starts at the first real column after the results, skipping gutter tracks.
-  let railStart = end + 1;
-  while (railStart < count && tracks[railStart - 1]! < GUTTER_MAX_PX) railStart += 1;
+  // Start the rail right after the results track; the rail's own divider and padding provide the
+  // separation, so skipping Google's gutter track would double the space between the two panes.
+  const railStart = end + 1;
   if (railStart > count) return null;
   return {
     results: start === end ? `${start}` : `${start} / ${end + 1}`,

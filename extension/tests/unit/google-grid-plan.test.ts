@@ -3,10 +3,11 @@ import { LEGACY_COLUMN_PLAN, nativeStartLine, planColumns } from "../../src/cont
 
 describe("planColumns", () => {
   it("derives lines from the five-track grid Google serves now", () => {
-    // margin | results | gutter | rail | margin, as measured on a live results page
+    // margin | results | gutter | rail | margin, as measured on a live results page;
+    // the rail starts right after results so its own divider padding does not double the gutter.
     const plan = planColumns([225.5, 708, 76, 428, 225.5], 2, 0);
-    expect(plan).toMatchObject({ results: "2", rail: "4 / -1", source: "derived" });
-    expect(plan!.railPx).toBeCloseTo(653.5);
+    expect(plan).toMatchObject({ results: "2", rail: "3 / -1", source: "derived" });
+    expect(plan!.railPx).toBeCloseTo(729.5);
   });
 
   it("keeps the fine-grained grid placement when the grid has that many tracks", () => {
@@ -19,21 +20,21 @@ describe("planColumns", () => {
   });
 
   it("widens the results across tracks until they are readable", () => {
-    expect(planColumns([100, 400, 300, 40, 400, 100], 2, 0)).toMatchObject({ results: "2 / 4", rail: "5 / -1" });
+    expect(planColumns([100, 400, 300, 40, 400, 100], 2, 0)).toMatchObject({ results: "2 / 4", rail: "4 / -1" });
   });
 
   it("adds the column gap when it measures the results and the rail", () => {
     const plan = planColumns([100, 330, 330, 40, 400, 100], 2, 10);
-    expect(plan).toMatchObject({ results: "2 / 4" });
-    expect(plan!.railPx).toBe(400 + 10 + 100);
+    expect(plan).toMatchObject({ results: "2 / 4", rail: "4 / -1" });
+    expect(plan!.railPx).toBe(40 + 10 + 400 + 10 + 100);
   });
 
   it("follows a different native start line", () => {
-    expect(planColumns([50, 50, 700, 60, 300, 50], 3, 0)).toMatchObject({ results: "3", rail: "5 / -1" });
+    expect(planColumns([50, 50, 700, 60, 300, 50], 3, 0)).toMatchObject({ results: "3", rail: "4 / -1" });
   });
 
   it("falls back to the second track when the native start is unusable", () => {
-    expect(planColumns([225, 708, 76, 428, 225], null, 0)).toMatchObject({ results: "2", rail: "4 / -1" });
+    expect(planColumns([225, 708, 76, 428, 225], null, 0)).toMatchObject({ results: "2", rail: "3 / -1" });
   });
 
   it("returns no plan when the grid cannot hold readable results", () => {

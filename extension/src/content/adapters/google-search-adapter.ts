@@ -71,6 +71,9 @@ const TWO_COLUMN_MIN_VIEWPORT = 1100;
 // Whitespace padding separating left content pane and right rail content from the dividing line
 const PANE_WHITESPACE_PADDING = "40px";
 
+// Maximum gap between the native results box and the right rail's divider edge before pulling the rail closer
+const RIGHT_RAIL_MAX_GAP_PX = 24;
+
 // Whitespace padding on the right edge so right rail content leaves white space before the browser border
 const RIGHT_EDGE_WHITESPACE_PADDING = "40px";
 
@@ -849,12 +852,20 @@ export class GoogleSearchAdapter implements SiteAdapter {
     // the one layout the pin and the checks below measure, rather than invalidating it after them.
     this.installResultStyles(doc);
     if (keepNativeResults && isGrid && nativeResultsBox) {
-      // Google's results can start on a later track and extend into the usual rail track.
-      // Shift only the rail inside that track, leaving the native results box untouched.
-      const overlap = Math.ceil(nativeResultsBox.right - railHost.getBoundingClientRect().left);
+      // Google's results can start on a later track and extend into the rail track, or end well
+      // before the rail track starts (e.g. a 652px column inside a wider track). Shift only the
+      // rail horizontally, leaving the native results box untouched.
+      const railBox = railHost.getBoundingClientRect();
+      const overlap = Math.ceil(nativeResultsBox.right - railBox.left);
       if (overlap > 0) {
         this.ledger.setStyle(railHost, "margin-left", `${overlap}px`, "important");
         this.ledger.setStyle(railHost, "width", `calc(100% - ${overlap}px)`, "important");
+      } else if (railBox.width > 0 && railBox.left - nativeResultsBox.right > RIGHT_RAIL_MAX_GAP_PX) {
+        const pull = Math.floor(railBox.left - nativeResultsBox.right - RIGHT_RAIL_MAX_GAP_PX);
+        if (pull > 0) {
+          this.ledger.setStyle(railHost, "margin-left", `${-pull}px`, "important");
+          this.ledger.setStyle(railHost, "width", `calc(100% + ${pull}px)`, "important");
+        }
       }
     }
     this.leftOverviewPane = null;
