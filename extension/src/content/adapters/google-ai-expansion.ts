@@ -107,6 +107,7 @@ export class AiOverviewExpander {
   private host: ExpansionHost | null = null;
   private observer: MutationObserver | null = null;
   private interval: ReturnType<typeof setInterval> | null = null;
+  private deadlineTimer: ReturnType<typeof setTimeout> | null = null;
   private deadline = 0;
   private searchClicks = 0;
   private lastClickAt = 0;
@@ -132,7 +133,7 @@ export class AiOverviewExpander {
       this.observer = new Observer(() => this.tick());
       this.observer.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ["aria-expanded"] });
     }
-    this.interval = setInterval(() => this.tick(), EXPANSION_LIMITS.pollMs);
+    this.armDeadline();
   }
 
   /** Stops watching. What was already clicked or settled is remembered until `reset`. */
@@ -141,6 +142,8 @@ export class AiOverviewExpander {
     this.observer = null;
     if (this.interval !== null) clearInterval(this.interval);
     this.interval = null;
+    if (this.deadlineTimer !== null) clearTimeout(this.deadlineTimer);
+    this.deadlineTimer = null;
     this.root = null;
     this.answer = null;
     this.host = null;
@@ -155,6 +158,24 @@ export class AiOverviewExpander {
     this.settled = new WeakSet();
     this.clicks = new WeakMap();
     this.watchedRoots = new WeakSet();
+  }
+
+  private armDeadline(): void {
+    if (this.deadlineTimer !== null) clearTimeout(this.deadlineTimer);
+    const remaining = Math.max(0, this.deadline - Date.now());
+    this.deadlineTimer = setTimeout(() => {
+      this.deadlineTimer = null;
+      this.tick();
+    }, remaining);
+  }
+
+  private setPolling(active: boolean): void {
+    if (active && this.interval === null) {
+      this.interval = setInterval(() => this.tick(), EXPANSION_LIMITS.pollMs);
+    } else if (!active && this.interval !== null) {
+      clearInterval(this.interval);
+      this.interval = null;
+    }
   }
 
   private tick(): void {
@@ -178,8 +199,14 @@ export class AiOverviewExpander {
       return true;
     }
     if (now >= this.deadline) return true;
-    // No expander yet (still streaming), or one the user collapsed again: keep watching quietly.
-    if (!control || this.settled.has(control)) return false;
+    // No expander yet (still streaming), or one the user collapsed again: rely on MutationObserver
+    // without burning CPU on a 250ms polling interval.
+    if (!control || this.settled.has(control)) {
+      this.setPolling(false);
+      return false;
+    }
+    // An unsettled expander exists: poll only while waiting for layout/clamp/focus/retry readiness.
+    this.setPolling(true);
     if (!host.mayAct() || !isShown(control) || !answerRendered(root) || userIsInside(root)) return false;
 
     const used = this.clicks.get(control) ?? 0;
@@ -194,6 +221,7 @@ export class AiOverviewExpander {
     this.searchClicks += 1;
     this.lastClickAt = now;
     this.deadline = Math.max(this.deadline, now + EXPANSION_LIMITS.verifyMs * 2);
+    this.armDeadline();
     this.click(control);
     // Google usually flips aria-expanded inside the handler.
     return this.step();

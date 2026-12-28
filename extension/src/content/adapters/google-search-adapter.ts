@@ -186,6 +186,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
   private readonly relatedModules = new Set<HTMLElement>();
   private timeFilterHost: HTMLElement | null = null;
   private resultModulesObserver: MutationObserver | null = null;
+  private detachResultModulesWatcher: (() => void) | null = null;
   private videoEdgePanel: GoogleEdgePanel | null = null;
   private readonly videoModules = new Set<HTMLElement>();
   private sectionsPlacement: UserPreferences["googleSearchExtraSections"] = "side";
@@ -1026,6 +1027,8 @@ export class GoogleSearchAdapter implements SiteAdapter {
     this.stopMonitoring?.();
     this.detachAiModeGuard?.();
     this.detachInteractionWait?.();
+    this.detachResultModulesWatcher?.();
+    this.detachResultModulesWatcher = null;
     this.resultModulesObserver?.disconnect();
     this.resultModulesObserver = null;
     this.questionEdgePanel?.close();
@@ -2052,18 +2055,36 @@ export class GoogleSearchAdapter implements SiteAdapter {
   }
 
   private startResultModulesWatcher(doc: Document, overview: HTMLElement | null, results: HTMLElement | null): void {
+    this.detachResultModulesWatcher?.();
+    this.detachResultModulesWatcher = null;
     this.resultModulesObserver?.disconnect();
     this.resultModulesObserver = null;
+    const win = doc.defaultView;
+    const observedPanels = new WeakSet<Element>();
+    let refreshing = false;
+
     const refresh = () => {
-      this.refreshResultModules(doc, overview, results);
-      this.requestVerification?.();
-      for (const panel of [this.videoEdgePanel, this.questionEdgePanel, this.relatedEdgePanel]) {
-        if (panel) this.resultModulesObserver?.observe(panel.panel, {
-          childList: true, subtree: true, attributes: true, attributeFilter: ["style", "class"],
-        });
+      if (refreshing) return;
+      refreshing = true;
+      try {
+        this.refreshResultModules(doc, overview, results);
+        this.requestVerification?.();
+        for (const panel of [this.videoEdgePanel, this.questionEdgePanel, this.relatedEdgePanel]) {
+          if (panel && !observedPanels.has(panel.panel)) {
+            observedPanels.add(panel.panel);
+            this.resultModulesObserver?.observe(panel.panel, {
+              childList: true, subtree: true, attributes: true, attributeFilter: ["style", "class"],
+            });
+          }
+        }
+        // Discard mutation records caused by our own style writes / relocations in this pass.
+        this.resultModulesObserver?.takeRecords();
+      } finally {
+        refreshing = false;
       }
     };
-    const Observer = doc.defaultView?.MutationObserver;
+
+    const Observer = win?.MutationObserver;
     if (Observer) this.resultModulesObserver = new Observer(refresh);
     refresh();
     if (!this.resultModulesObserver) return;

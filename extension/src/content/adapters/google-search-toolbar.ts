@@ -149,52 +149,107 @@ export function attachGoogleToolbarControl(doc: Document, host: HTMLElement, ord
     const controls = new Map<HTMLElement, Control>();
     const win = doc.defaultView;
     const observed = new Set<Element>();
-    const observer = typeof win?.ResizeObserver === "function" ? new win.ResizeObserver(() => update()) : null;
-    const update = () => {
+    let frame: number | null = null;
+    let pendingUpdate = false;
+    let pendingFull = false;
+    let cachedZIndex = "127";
+    const runUpdate = (full: boolean) => {
       const { rows, middle, available } = toolbarLayout(doc);
-      const grids = Array.from(doc.querySelectorAll<HTMLElement>(".YNk70c"));
-      for (const node of [...rows, ...grids, doc.body, element]) {
-        if (!observed.has(node)) {
-          observed.add(node);
-          observer?.observe(node);
-          if (rows.includes(node as HTMLElement) || grids.includes(node as HTMLElement)) {
-            mutation?.observe(node, {
-              childList: true,
-              subtree: rows.includes(node as HTMLElement),
-              characterData: true,
-              attributes: true,
-              attributeFilter: ["class", "style"],
-            });
+      if (full) {
+        const grids = Array.from(doc.querySelectorAll<HTMLElement>(".YNk70c"));
+        for (const node of [...rows, ...grids, doc.body, element]) {
+          if (!observed.has(node)) {
+            observed.add(node);
+            observer?.observe(node);
+            if (rows.includes(node as HTMLElement) || grids.includes(node as HTMLElement)) {
+              mutation?.observe(node, {
+                childList: true,
+                subtree: rows.includes(node as HTMLElement),
+                characterData: true,
+                attributes: true,
+                attributeFilter: ["class", "style"],
+              });
+            }
           }
         }
       }
-      if (middle === undefined) { element.style.visibility = "hidden"; return; }
+      if (middle === undefined) {
+        if (element.style.visibility !== "hidden") element.style.visibility = "hidden";
+        return;
+      }
+      // Batch all layout reads before any style writes to avoid forced synchronous layouts.
       const parent = element.offsetParent as HTMLElement | null;
       const isRoot =
         !parent ||
         parent === doc.documentElement ||
         (parent === doc.body && win?.getComputedStyle(parent).position === "static");
       const origin = parent?.getBoundingClientRect();
+      const elementHeight = element.getBoundingClientRect().height;
+      if (full) cachedZIndex = toolbarZIndex(doc, rows);
+
       const y = isRoot
         ? -(win?.scrollY ?? 0)
         : (origin?.top ?? 0) + (parent?.clientTop ?? 0) - (parent?.scrollTop ?? 0);
       const docMiddle = middle - y;
-      element.style.maxWidth = `${available}px`;
-      element.style.zIndex = toolbarZIndex(doc, rows);
-      element.style.top = `${docMiddle - element.getBoundingClientRect().height / 2}px`;
-      element.style.visibility = docMiddle > 0 && available >= 88 ? "visible" : "hidden";
+      const nextMaxWidth = `${available}px`;
+      const nextTop = `${docMiddle - elementHeight / 2}px`;
+      const nextVisibility = docMiddle > 0 && available >= 88 ? "visible" : "hidden";
+
+      if (element.style.maxWidth !== nextMaxWidth) element.style.maxWidth = nextMaxWidth;
+      if (element.style.zIndex !== cachedZIndex) element.style.zIndex = cachedZIndex;
+      if (element.style.top !== nextTop) element.style.top = nextTop;
+      if (element.style.visibility !== nextVisibility) element.style.visibility = nextVisibility;
       for (const control of controls.values()) control.position();
+      mutation?.takeRecords();
     };
+    // Leading + trailing rAF throttle for scroll/observer bursts; resize runs immediately.
+    const scheduleUpdate = (full: boolean) => {
+      if (typeof win?.requestAnimationFrame !== "function") {
+        runUpdate(full);
+        return;
+      }
+      if (frame === null) {
+        runUpdate(full);
+        frame = win.requestAnimationFrame(() => {
+          frame = null;
+          if (pendingUpdate) {
+            const runFull = pendingFull;
+            pendingUpdate = false;
+            pendingFull = false;
+            runUpdate(runFull);
+          }
+        });
+      } else {
+        pendingUpdate = true;
+        if (full) pendingFull = true;
+      }
+    };
+    const updateImmediate = () => {
+      if (frame !== null) {
+        win?.cancelAnimationFrame?.(frame);
+        frame = null;
+      }
+      pendingUpdate = false;
+      pendingFull = false;
+      runUpdate(true);
+    };
+    const updateFull = () => scheduleUpdate(true);
+    const updateScroll = () => scheduleUpdate(false);
+    const observer = typeof win?.ResizeObserver === "function" ? new win.ResizeObserver(updateFull) : null;
     doc.body.appendChild(element);
-    win?.addEventListener("resize", update, { passive: true });
-    win?.addEventListener("scroll", update, { passive: true });
-    const mutation = typeof win?.MutationObserver === "function" ? new win.MutationObserver(update) : null;
+    win?.addEventListener("resize", updateImmediate, { passive: true });
+    win?.addEventListener("scroll", updateScroll, { passive: true });
+    const mutation = typeof win?.MutationObserver === "function" ? new win.MutationObserver(updateFull) : null;
     mutation?.observe(doc.body, { childList: true });
-    toolbar = { element, controls, position: update, destroy: () => {
+    toolbar = { element, controls, position: updateImmediate, destroy: () => {
+      if (frame !== null) win?.cancelAnimationFrame?.(frame);
+      frame = null;
+      pendingUpdate = false;
+      pendingFull = false;
       observer?.disconnect();
       mutation?.disconnect();
-      win?.removeEventListener("resize", update);
-      win?.removeEventListener("scroll", update);
+      win?.removeEventListener("resize", updateImmediate);
+      win?.removeEventListener("scroll", updateScroll);
       element.remove();
       toolbars.delete(doc);
     } };

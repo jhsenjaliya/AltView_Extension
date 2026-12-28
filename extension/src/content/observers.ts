@@ -129,12 +129,16 @@ export class DetectionObservers {
           window.location.hostname === "127.0.0.1",
       );
 
+    const urgentHeadingRe = /^(?:people\s+also\s+(?:ask|search\s+for)|related\s+searches|find\s+related\s+products\s*(?:&|and)\s*services)$/i;
+
     for (const record of records) {
       if (record.type === "childList") {
         if (this.isExtensionOverlayNode(record.target)) {
           continue;
         }
-        for (const node of Array.from(record.addedNodes)) {
+        const added = record.addedNodes;
+        for (let i = 0; i < added.length; i += 1) {
+          const node = added[i];
           if (!node || node.nodeType !== Node.ELEMENT_NODE || this.isExtensionOverlayNode(node)) {
             continue;
           }
@@ -154,19 +158,27 @@ export class DetectionObservers {
               el.id === "rcnt" ||
               el.classList?.contains("hdzaWe") ||
               el.classList?.contains("M8OgIe") ||
-              el.classList?.contains("GcKpu") ||
-              [el, ...Array.from(el.querySelectorAll('h2, h3, [role="heading"]'))].some(
-                (heading) =>
-                  heading.matches('h2, h3, [role="heading"]') &&
-                  /^(?:people\s+also\s+(?:ask|search\s+for)|related\s+searches|find\s+related\s+products\s*(?:&|and)\s*services)$/i.test((heading.textContent || "").trim()),
-              ) ||
-              Boolean(
-                el.querySelector?.(
-                  '#Odp5De, #ai-overview-block, .ai-overview-container, .hdzaWe, .M8OgIe, .GcKpu, [data-attrid="AIOverview"], [data-attnms]',
-                ),
-              )
+              el.classList?.contains("GcKpu")
             ) {
               return true;
+            }
+            if (el.matches('h2, h3, [role="heading"]') && urgentHeadingRe.test((el.textContent || "").trim())) {
+              return true;
+            }
+            if (el.childElementCount > 0) {
+              const headings = el.querySelectorAll('h2, h3, [role="heading"]');
+              for (let j = 0; j < headings.length; j += 1) {
+                if (urgentHeadingRe.test((headings[j].textContent || "").trim())) {
+                  return true;
+                }
+              }
+              if (
+                el.querySelector?.(
+                  '#Odp5De, #ai-overview-block, .ai-overview-container, .hdzaWe, .M8OgIe, .GcKpu, [data-attrid="AIOverview"], [data-attnms]',
+                )
+              ) {
+                return true;
+              }
             }
           }
         }
@@ -178,15 +190,13 @@ export class DetectionObservers {
   private hasMeaningfulMutation(records: MutationRecord[]): boolean {
     for (const record of records) {
       if (record.type === "childList") {
-        const hasRealAdded = Array.from(record.addedNodes).some(
-          (node) => !this.isInjectedNode(node),
-        );
-        const hasRealRemoved = Array.from(record.removedNodes).some(
-          (node) => !this.isInjectedNode(node),
-        );
-
-        if (hasRealAdded || hasRealRemoved) {
-          return true;
+        const added = record.addedNodes;
+        for (let i = 0; i < added.length; i += 1) {
+          if (!this.isInjectedNode(added[i])) return true;
+        }
+        const removed = record.removedNodes;
+        for (let i = 0; i < removed.length; i += 1) {
+          if (!this.isInjectedNode(removed[i])) return true;
         }
         continue;
       }

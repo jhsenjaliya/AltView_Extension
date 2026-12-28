@@ -106,36 +106,49 @@ export function installLayoutAuthoring(): void {
     void ensureMigrated();
   });
 
+  // Tabs where authoring.js is known to be loaded, so route notifications aren't broadcast to every tab.
+  const authoringTabs = new Set<number>();
+  chrome.tabs.onRemoved?.addListener((tabId) => { authoringTabs.delete(tabId); });
+
   // The script loads when a saved layout could apply to the page, on any website. The static
   // Reddit script stays available for existing installations and feed profiles.
   chrome.tabs.onUpdated?.addListener((tabId, change, tab) => {
     if (!change.url && change.status !== "complete") return;
-    if (change.url) {
-      void chrome.tabs.sendMessage(tabId, { type: "ALTVIEW_AUTHORING_ROUTE" }, { frameId: 0 }).catch(() => {});
-    }
     const url = tab.url && authoringUrl(tab.url);
     const domain = url && normalizeSiteDomain(url.hostname);
+    if (change.url && (authoringTabs.has(tabId) || (url && url.origin + "/*" === REDDIT_HOST_PERMISSION))) {
+      void chrome.tabs.sendMessage(tabId, { type: "ALTVIEW_AUTHORING_ROUTE" }, { frameId: 0 }).catch(() => {});
+    }
     if (!url || !domain) return;
     void (async () => {
-      const key = await pageLayoutKey(url.href);
-      const keys = [siteIndexKey(domain), key, MIGRATION_KEY];
-      let values = await storage().get(keys);
-      if (!readMigrationMarker(values[MIGRATION_KEY])) {
+      const indexKey = siteIndexKey(domain);
+      let initial = await storage().get([indexKey, MIGRATION_KEY]);
+      let marker = readMigrationMarker(initial[MIGRATION_KEY]);
+      if (!marker) {
         await ensureMigrated();
-        values = await storage().get(keys);
+        initial = await storage().get([indexKey, MIGRATION_KEY]);
+        marker = readMigrationMarker(initial[MIGRATION_KEY]);
       }
-      const pending = readMigrationMarker(values[MIGRATION_KEY])?.skipped.includes(key) && readLayout(values[key]);
-      const index = readSiteIndex(values[siteIndexKey(domain)]);
-      const deleted = isDeletedPage(values, key);
+      const index = readSiteIndex(initial[indexKey]);
+      const hasSkipped = Boolean(marker?.skipped.length);
+      // Fast path: no saved layouts on this domain and no skipped legacy pages to migrate.
+      if (!index.length && !hasSkipped) return;
+
+      const key = await pageLayoutKey(url.href);
+      const maybePending = Boolean(marker?.skipped.includes(key));
+      if (!maybePending && !shouldInjectAuthoring(index, key, false)) return;
+      const batchKeys = [...new Set([key, ...index.map(({ id }) => id)])];
+      const pageValues = await storage().get(batchKeys);
+      const pending = maybePending && readLayout(pageValues[key]);
+      const deleted = isDeletedPage(pageValues, key);
       if (!pending) {
-        if (!shouldInjectAuthoring(index, key, deleted)) return;
-        // Only now check that the indexed layouts still exist; an interrupted delete can leave an id behind.
-        const live = withoutGhostIds(index, await storage().get(index.map(({ id }) => id)));
+        const live = withoutGhostIds(index, pageValues);
         if (!shouldInjectAuthoring(live, key, deleted)) return;
       }
       if ((await chrome.tabs.get(tabId)).url !== url.href) return;
       if (pending) await migratePage(url.href, key);
       if (url.origin + "/*" !== REDDIT_HOST_PERMISSION && !legacyRedditLayoutKey(url.href)) {
+        authoringTabs.add(tabId);
         await chrome.scripting.executeScript({ target: { tabId }, files: ["authoring.js"] });
       }
     })().catch(() => {});
@@ -287,6 +300,7 @@ export function installLayoutAuthoring(): void {
         type !== "ALTVIEW_AUTHORING_SCOPE" && type !== "ALTVIEW_AUTHORING_BACKFILL") return false;
     if (sender.frameId !== 0 || !sender.tab?.id || !sender.url) return false;
     const tabId = sender.tab.id;
+    authoringTabs.add(tabId);
     const senderPage = authoringUrl(sender.url);
     if (!senderPage) return false;
 

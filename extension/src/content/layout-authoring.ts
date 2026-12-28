@@ -467,6 +467,7 @@ class LayoutEditor {
   private resizeTimer = 0;
   private pendingSpaObserver: MutationObserver | null = null;
   private pendingSpaTimer = 0;
+  private selectionUiVisible = false;
   private readonly backfilledEarly = new Set<string>();
   private enabled = false;
   private siteOff = false;
@@ -607,6 +608,7 @@ class LayoutEditor {
       event.preventDefault();
     }, { capture: true, signal });
     window.addEventListener("scroll", (event) => {
+      if (!this.active && !this.reloc && !this.drag && !this.geometryDrag && !this.selectionUiVisible) return;
       if (this.reloc) this.drawReloc();
       if (this.drag) this.endDrag(false);
       // Reallocating a clipped rail can cause an inner scroll event during a
@@ -615,19 +617,23 @@ class LayoutEditor {
       this.drawSelection();
     }, { capture: true, passive: true, signal });
     window.addEventListener("resize", () => {
-      this.endRelocate();
-      if (this.drag) this.endDrag(false);
-      if (this.geometryDrag) this.endGeometryDrag(false);
-      this.drawSelection();
+      if (this.active || this.reloc || this.drag || this.geometryDrag || this.selectionUiVisible) {
+        this.endRelocate();
+        if (this.drag) this.endDrag(false);
+        if (this.geometryDrag) this.endGeometryDrag(false);
+        this.drawSelection();
+      }
+      const edits = this.active ? this.draft : this.applied?.layout.edits;
+      if (!edits?.some((edit) => edit.kind === "geometry")) return;
       window.clearTimeout(this.resizeTimer);
       this.resizeTimer = window.setTimeout(() => {
-        const edits = this.active ? this.draft : this.applied?.layout.edits;
-        if (!this.drag && !this.geometryDrag && edits?.some((edit) => edit.kind === "geometry")) {
+        const current = this.active ? this.draft : this.applied?.layout.edits;
+        if (!this.drag && !this.geometryDrag && current?.some((edit) => edit.kind === "geometry")) {
           this.applyView();
           this.render();
         }
       }, 140);
-    }, { signal });
+    }, { passive: true, signal });
     document.addEventListener("visibilitychange", () => {
       if (!document.hidden) return;
       this.endDrag(false);
@@ -1522,7 +1528,9 @@ class LayoutEditor {
   }
 
   private drawSelection(): void {
+    if (!this.active && !this.selectionUiVisible && this.changed.size === 0) return;
     const node = this.active && !this.comparing && !this.drag && this.selected?.isConnected ? this.selected : null;
+    this.selectionUiVisible = this.active;
     const measured = node && inspectGeometry(node);
     const rect = measured?.visible ?? node?.getBoundingClientRect();
     for (const [changed, outline] of this.changed) {

@@ -75,18 +75,42 @@ export class AiOverviewPin {
     const view = target.ownerDocument.defaultView;
     // In AI Mode the stylesheet already let go of the target; leave Google's layout alone.
     if (!view || view.getComputedStyle(target).position !== "absolute") return;
+
+    // Batch all layout reads before any style writes to avoid forced synchronous layouts.
     const container = target.offsetParent as HTMLElement | null;
     const slotBox = slot.getBoundingClientRect();
     const width = Math.round(slot.clientWidth);
-    if (width > 0) this.ledger.setStyle(target, "--myspace-pin-width", `${width}px`);
-    if (container) {
-      const box = container.getBoundingClientRect();
-      const left = Math.round(slotBox.left - box.left - container.clientLeft + container.scrollLeft);
-      const top = Math.round(slotBox.top - box.top - container.clientTop + container.scrollTop);
-      this.ledger.setStyle(target, "--myspace-pin-left", `${left}px`);
-      this.ledger.setStyle(target, "--myspace-pin-top", `${top}px`);
+    const containerBox = container?.getBoundingClientRect() ?? null;
+    const left = container && containerBox
+      ? Math.round(slotBox.left - containerBox.left - container.clientLeft + container.scrollLeft)
+      : null;
+    const top = container && containerBox
+      ? Math.round(slotBox.top - containerBox.top - container.clientTop + container.scrollTop)
+      : null;
+    const currentHeight = Math.ceil(target.getBoundingClientRect().height);
+
+    // Only write CSS variables when their values actually changed, preventing redundant style
+    // mutations and MutationObserver / ResizeObserver feedback loops.
+    let widthChanged = false;
+    if (width > 0) {
+      const nextWidth = `${width}px`;
+      if (target.style.getPropertyValue("--myspace-pin-width") !== nextWidth) {
+        this.ledger.setStyle(target, "--myspace-pin-width", nextWidth);
+        widthChanged = true;
+      }
     }
-    const height = Math.ceil(target.getBoundingClientRect().height);
+    if (left !== null && top !== null) {
+      const nextLeft = `${left}px`;
+      const nextTop = `${top}px`;
+      if (target.style.getPropertyValue("--myspace-pin-left") !== nextLeft) {
+        this.ledger.setStyle(target, "--myspace-pin-left", nextLeft);
+      }
+      if (target.style.getPropertyValue("--myspace-pin-top") !== nextTop) {
+        this.ledger.setStyle(target, "--myspace-pin-top", nextTop);
+      }
+    }
+    // If width changed, the target's wrapped height may have changed too; re-measure only then.
+    const height = widthChanged ? Math.ceil(target.getBoundingClientRect().height) : currentHeight;
     if (height > 0 && slot.style.height !== `${height}px`) slot.style.height = `${height}px`;
   }
 

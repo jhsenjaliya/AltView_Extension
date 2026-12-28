@@ -34,6 +34,16 @@ export function initializeLayoutAuthoring(activeTab?: () => { id: number; url: s
   let modelReady = false;
   let lastAsk = 0;
   let wasActive = false;
+  let pollTimer: number | null = null;
+
+  const syncPolling = (active: boolean) => {
+    if (active && pollTimer === null) {
+      pollTimer = window.setInterval(() => void refresh().catch(() => {}), 650);
+    } else if (!active && pollTimer !== null) {
+      window.clearInterval(pollTimer);
+      pollTimer = null;
+    }
+  };
 
   // The status line is shared with layout-library.ts; this is its transient message.
   const show = (text: string) => {
@@ -71,6 +81,7 @@ export function initializeLayoutAuthoring(activeTab?: () => { id: number; url: s
     // A message about the last editing session is stale once the editor closes.
     if (wasActive && !state?.active && !starting) show("");
     wasActive = !!state?.active;
+    syncPolling(Boolean(state?.active));
     // The library picks the same layout for this page as the editor does.
     const similar = JSON.stringify(state?.similar ?? []);
     if (start.dataset.similar !== similar) {
@@ -240,9 +251,24 @@ export function initializeLayoutAuthoring(activeTab?: () => { id: number; url: s
     });
   }
 
-  window.setInterval(() => void refresh().catch(() => {}), 650);
-  window.addEventListener("pagehide", () => request?.abort());
-  window.addEventListener("focus", refreshModel);
-  void refresh().catch(() => {});
+  const triggerRefresh = () => { void refresh().catch(() => {}); };
+  chrome.tabs.onActivated?.addListener(triggerRefresh);
+  chrome.tabs.onUpdated?.addListener((updatedTabId, changeInfo) => {
+    if ((tabId === null || updatedTabId === tabId) && (changeInfo.url || changeInfo.status === "complete")) {
+      triggerRefresh();
+    }
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) triggerRefresh();
+  });
+  window.addEventListener("pagehide", () => {
+    request?.abort();
+    syncPolling(false);
+  });
+  window.addEventListener("focus", () => {
+    refreshModel();
+    triggerRefresh();
+  });
+  triggerRefresh();
   refreshModel();
 }

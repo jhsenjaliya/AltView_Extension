@@ -68,18 +68,38 @@ if (typeof chrome !== "undefined" && chrome.action?.onClicked) {
   });
 }
 
+const CONTENT_SCRIPT_HOST_RE = /(?:^|\.)google\.[a-z.]+$|^vedapath\.app$|^localhost$|^127\.0\.0\.1$/;
+
 chrome.tabs.onActivated.addListener((activeInfo) => {
-  void chrome.tabs
-    .sendMessage(activeInfo.tabId, {
-      type: "MYSPACE_ASSIST_TAB_ACTIVATED",
-    })
-    .catch((error: unknown) => {
-      const message =
-        error instanceof Error ? error.message : String(error ?? "");
-      if (!message.includes("Receiving end does not exist")) {
-        console.warn("[myspace-assistant] tab activation message failed", message);
+  const notify = () => {
+    void chrome.tabs
+      .sendMessage(activeInfo.tabId, {
+        type: "MYSPACE_ASSIST_TAB_ACTIVATED",
+      })
+      .catch((error: unknown) => {
+        const message =
+          error instanceof Error ? error.message : String(error ?? "");
+        if (!message.includes("Receiving end does not exist")) {
+          console.warn("[myspace-assistant] tab activation message failed", message);
+        }
+      });
+  };
+  if (typeof chrome.tabs.get !== "function") {
+    notify();
+    return;
+  }
+  void chrome.tabs.get(activeInfo.tabId).then((tab) => {
+    if (!tab?.url) return;
+    try {
+      const parsed = new URL(tab.url);
+      if ((parsed.protocol === "https:" || parsed.protocol === "http:") &&
+          CONTENT_SCRIPT_HOST_RE.test(parsed.hostname.toLowerCase())) {
+        notify();
       }
-    });
+    } catch {
+      // Ignore non-standard tab URLs (chrome://, about:, etc.)
+    }
+  }).catch(() => {});
 });
 
 chrome.storage.onChanged.addListener((changes, areaName) => {
@@ -97,8 +117,27 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
 /* Google layout safety: a tab whose layout was disabled after a failure gets a badge. */
 
 const SAFETY_BADGE_COLOR = "#b45309";
+const SAFETY_KEY_PREFIX = "adapterSafety:";
+const safetyBadgedTabs = new Set<number>();
+let safetyTabsHydrated: Promise<void> | null = null;
+
+function hydrateSafetyTabs(): Promise<void> {
+  if (safetyTabsHydrated) return safetyTabsHydrated;
+  if (typeof chrome.storage.session?.get !== "function") {
+    return Promise.resolve();
+  }
+  safetyTabsHydrated = chrome.storage.session.get(null).then((items) => {
+    for (const key of Object.keys(items ?? {})) {
+      if (!key.startsWith(SAFETY_KEY_PREFIX)) continue;
+      const tabId = Number(key.slice(SAFETY_KEY_PREFIX.length));
+      if (Number.isInteger(tabId)) safetyBadgedTabs.add(tabId);
+    }
+  }).catch(() => {});
+  return safetyTabsHydrated;
+}
 
 async function showAdapterSafety(tabId: number, state: string, reason: string | null): Promise<void> {
+  safetyBadgedTabs.add(tabId);
   // State name and reason code only: nothing about the page is stored.
   await chrome.storage.session?.set({ [adapterSafetyKey(tabId)]: { state, reason } });
   await chrome.action.setBadgeText({ tabId, text: "!" });
@@ -112,6 +151,11 @@ async function showAdapterSafety(tabId: number, state: string, reason: string | 
 }
 
 async function clearAdapterSafety(tabId: number, tabClosed: boolean): Promise<void> {
+  if (typeof chrome.storage.session?.get === "function") {
+    await hydrateSafetyTabs();
+    if (!safetyBadgedTabs.has(tabId)) return;
+  }
+  safetyBadgedTabs.delete(tabId);
   await chrome.storage.session?.remove(adapterSafetyKey(tabId));
   if (tabClosed) return;
   // A null value drops the tab's override so the global badge and title show again.

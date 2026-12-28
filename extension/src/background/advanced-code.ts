@@ -46,11 +46,14 @@ export function installAdvancedCode(): void {
       const previous = fresh ? "" : await appliedCss(tabId);
       let css = "";
       if (host) {
-        const [prefs, stored] = await Promise.all([getUserPreferences(), local().get(cssKeysFor(host))]);
-        css = desiredCss(host, prefs, stored);
+        const prefs = await getUserPreferences();
+        if (prefs.enabled && prefs.advancedEditing) {
+          const stored = await local().get(cssKeysFor(host));
+          css = desiredCss(host, prefs, stored);
+        }
       }
       if (css === previous && !(committed && css)) {
-        if (fresh) await remember(tabId, css);
+        if (fresh && memory.has(tabId)) await remember(tabId, css);
         return;
       }
       if (previous) await chrome.scripting.removeCSS({ target: { tabId }, css: previous }).catch(() => {});
@@ -103,7 +106,9 @@ export function installAdvancedCode(): void {
     } else if (change.status === "complete") void syncTabCss(tabId, change.url ?? tab.url, false, true);
     else if (change.url) void syncTabCss(tabId, change.url);
   });
-  chrome.tabs.onRemoved?.addListener((tabId) => { void remember(tabId, ""); });
+  chrome.tabs.onRemoved?.addListener((tabId) => {
+    if (memory.has(tabId)) void remember(tabId, "");
+  });
 
   // The Configuration Center asks for a resync when it opens or regains focus, because turning
   // Chrome's switch on fires no event.
