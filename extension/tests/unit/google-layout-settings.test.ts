@@ -166,6 +166,8 @@ describe("Google module placement controls", () => {
       googleSearchAutoExpandAiOverview: false,
       googleSearchResultDensity: "native",
       googleSearchMaximizeContentSpace: true,
+      googleSearchLocalAiOverview: true,
+      googleSearchKnowledgePanelMode: "above",
     });
     const toggle = document.getElementById("siteAlternateViewEnabled") as HTMLInputElement;
     toggle.checked = false;
