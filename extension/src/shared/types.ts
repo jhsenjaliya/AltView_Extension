@@ -251,6 +251,10 @@ export interface UserPreferences {
   googleSearchResultDensity: "native" | "compact";
   /** When true, shifts Google Search page grids left to widen the side column and center the layout. */
   googleSearchMaximizeContentSpace: boolean;
+  /** When true, shows an on-device Local AI Overview when Google's native AI Overview is absent. */
+  googleSearchLocalAiOverview: boolean;
+  /** How Local AI Overview behaves when a Google Knowledge Panel occupies #rhs. */
+  googleSearchKnowledgePanelMode: "above" | "keep-only";
   siteViewsExcludedDomains: string[];
   disabledSiteAdapters: string[];
   heroCompanionPlacementEnabled: boolean;

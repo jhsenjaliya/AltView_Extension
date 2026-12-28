@@ -380,6 +380,12 @@ function sanitizePreferences(input: StoredUserPreferences): UserPreferences {
       typeof input.googleSearchMaximizeContentSpace === "boolean"
         ? input.googleSearchMaximizeContentSpace
         : DEFAULT_PREFERENCES.googleSearchMaximizeContentSpace,
+    googleSearchLocalAiOverview:
+      typeof input.googleSearchLocalAiOverview === "boolean"
+        ? input.googleSearchLocalAiOverview
+        : DEFAULT_PREFERENCES.googleSearchLocalAiOverview,
+    googleSearchKnowledgePanelMode:
+      input.googleSearchKnowledgePanelMode === "keep-only" ? "keep-only" : "above",
     disabledSiteAdapters: Array.isArray(input.disabledSiteAdapters)
       ? input.disabledSiteAdapters.filter(
           (value): value is string => typeof value === "string" && Boolean(value.trim()),
@@ -535,4 +541,5 @@ export async function savePagePanelOverride(
 export const STORAGE_KEYS = {
   USER_PREFERENCES: STORAGE_KEY,
   PAGE_PANEL_OVERRIDES: LOCAL_PAGE_PANEL_OVERRIDES_KEY,
+  LOCAL_SEARCH_LOG: "altview_local_search_log",
 };

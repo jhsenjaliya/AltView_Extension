@@ -79,6 +79,8 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   googleSearchAutoExpandAiOverview: true,
   googleSearchResultDensity: "compact",
   googleSearchMaximizeContentSpace: false,
+  googleSearchLocalAiOverview: true,
+  googleSearchKnowledgePanelMode: "above",
   siteViewsExcludedDomains: [],
   disabledSiteAdapters: [],
   heroCompanionPlacementEnabled: true,

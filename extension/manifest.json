@@ -19,7 +19,8 @@
     "activeTab"
   ],
   "optional_permissions": [
-    "userScripts"
+    "userScripts",
+    "history"
   ],
   "optional_host_permissions": [
     "https://*/*",

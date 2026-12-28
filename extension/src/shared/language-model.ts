@@ -1,8 +1,14 @@
 /** Typings and options for Chrome's on-device Prompt API (`LanguageModel`), shared by every caller. */
 export type Availability = "available" | "downloadable" | "downloading" | "unavailable";
 
+export interface InitialPromptMessage {
+  role: "system" | "user" | "assistant";
+  content: string;
+}
+
 export interface ModelSession {
-  prompt(input: string, options: { responseConstraint: object; signal: AbortSignal }): Promise<string>;
+  prompt(input: string, options?: { responseConstraint?: object; signal?: AbortSignal }): Promise<string>;
+  promptStreaming?(input: string, options?: { signal?: AbortSignal }): AsyncIterable<string>;
   destroy(): void;
 }
 
@@ -14,8 +20,9 @@ export interface ModelOptions {
 export interface PromptApi {
   availability(options: ModelOptions): Promise<Availability>;
   create(options: ModelOptions & {
-    signal: AbortSignal;
-    monitor: (target: EventTarget) => void;
+    signal?: AbortSignal;
+    monitor?: (target: EventTarget) => void;
+    initialPrompts?: InitialPromptMessage[];
   }): Promise<ModelSession>;
 }
 
