@@ -21,7 +21,7 @@ const TEST_HOST_PATTERNS = ["http://127.0.0.1/*", "http://localhost/*"];
 async function writeManifest() {
   const manifest = JSON.parse(await readFile(path.join(root, "manifest.json"), "utf8"));
   if (TEST_BUILD) {
-    manifest.host_permissions = [...manifest.host_permissions, ...TEST_HOST_PATTERNS];
+    manifest.host_permissions = [...(manifest.host_permissions ?? []), ...TEST_HOST_PATTERNS];
     for (const script of manifest.content_scripts) {
       script.matches.push(...(script.js.includes("authoring.js")
         ? ["http://127.0.0.1/tests/fixtures/reddit-community-feed.html"]

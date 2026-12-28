@@ -10,6 +10,7 @@ let store: Record<string, unknown>;
 let session: Record<string, unknown>;
 let updated: Updated;
 let changed: Changed;
+let permissionAdded: () => void;
 let insertCSS: ReturnType<typeof vi.fn>;
 let removeCSS: ReturnType<typeof vi.fn>;
 let tabUrl: () => string;
@@ -50,7 +51,7 @@ beforeEach(async () => {
       query: vi.fn(async () => [{ id: 7, url: "https://example.com/a" }]),
     },
     scripting: { insertCSS, removeCSS },
-    permissions: { onAdded: { addListener: vi.fn() } },
+    permissions: { onAdded: { addListener: (l: () => void) => { permissionAdded = l; } } },
     userScripts: userScripts(),
     storage: {
       onChanged: { addListener: (l: Changed) => { changed = l; } },
@@ -167,4 +168,12 @@ it("keeps good scripts and records the failing one when a registration is reject
   await edit(siteScriptKey("other.com"), { code: "2", enabled: true });
   expect(registered.map((s) => s.id)).toEqual(["altview-user-script:other.com"]);
   expect(session["altview_user_script_failures"]).toEqual(["altview-user-script:example.com"]);
+});
+
+it("syncs both CSS and user scripts when a new optional permission is granted", async () => {
+  store[siteScriptKey("example.com")] = { code: "1", enabled: true };
+  permissionAdded();
+  await settle();
+  expect(insertCSS).toHaveBeenCalledWith({ target: { tabId: 7 }, css: css.code });
+  expect(registered.map((s) => s.id)).toEqual(["altview-user-script:example.com"]);
 });

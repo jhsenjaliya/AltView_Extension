@@ -15,12 +15,13 @@
   "permissions": [
     "storage",
     "sidePanel",
-    "scripting"
+    "scripting",
+    "activeTab"
   ],
   "optional_permissions": [
     "userScripts"
   ],
-  "host_permissions": [
+  "optional_host_permissions": [
     "https://*/*",
     "http://*/*"
   ],

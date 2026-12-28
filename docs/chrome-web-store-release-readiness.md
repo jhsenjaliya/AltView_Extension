@@ -16,7 +16,7 @@ Updated: December 27, 2026, for version 0.2.0.
 
 - [Home](https://jhsenjaliya.github.io/AltView/), [Privacy policy](https://jhsenjaliya.github.io/AltView/privacy/), and [Support](https://jhsenjaliya.github.io/AltView/support/) are publicly reachable.
 - **Action before publishing:** Sync the updated `PRIVACY.md` (effective December 27, 2026) to `https://jhsenjaliya.github.io/AltView/privacy/` so the live privacy policy matches the extension and dashboard disclosures.
-- The [listing draft](../CHROMEWEBSTORE.md) contains updated store copy, permission justifications (`storage`, `sidePanel`, `scripting`, optional `userScripts`, host permissions), privacy tab guidance, and reviewer instructions.
+- The [listing draft](../CHROMEWEBSTORE.md) contains updated store copy, permission justifications (`storage`, `sidePanel`, `activeTab`, `scripting`, optional `userScripts`, and per-site `optional_host_permissions`), privacy tab guidance, and reviewer instructions.
 
 ## Before Store submission
 

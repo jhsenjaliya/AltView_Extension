@@ -127,8 +127,8 @@ export function installAdvancedCode(): void {
     if (keys.some((key) => key.startsWith(SITE_JS_PREFIX))) void syncScripts();
   });
 
-  // Granting the optional permission, or the user switching Chrome's toggle on, makes the API appear.
-  chrome.permissions?.onAdded?.addListener(() => { void syncScripts(); });
+  // Granting an optional permission (host or userScripts), or switching Chrome's toggle on, lets CSS and scripts apply.
+  chrome.permissions?.onAdded?.addListener(syncEverything);
   chrome.runtime.onInstalled.addListener(syncEverything);
   chrome.runtime.onStartup.addListener(syncEverything);
 }

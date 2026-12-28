@@ -2,6 +2,7 @@ import {
   MAX_SITE_CSS_BYTES, MAX_SITE_JS_BYTES, byteLength, isPublicSuffix, readSiteCode, siteCssKey, siteScriptKey, userScriptId, userScriptsState,
   type SiteCode, type UserScriptsState,
 } from "../shared/advanced-code";
+import { domainOriginPatterns, ensureSiteAccess } from "../shared/site-permissions";
 
 function element<T extends HTMLElement>(id: string): T {
   const value = document.getElementById(id);
@@ -106,6 +107,11 @@ export class SiteCodeController {
     if (kind === "js" && enabled && !this.saved.js.enabled && code.trim() &&
         !window.confirm("User scripts run with access to the page, including what you type and see there. Only run code you trust.\n\nTurn this script on for " + domain + "?")) {
       toggle.checked = this.saved.js.enabled;
+      return;
+    }
+    if (enabled && code.trim() && !await ensureSiteAccess(domainOriginPatterns(domain))) {
+      note.textContent = "Allow AltView access to " + domain + " to run custom " + (kind === "css" ? "CSS" : "JavaScript") + " on this site.";
+      toggle.checked = this.saved[kind].enabled;
       return;
     }
     const key = this.key(kind, domain);

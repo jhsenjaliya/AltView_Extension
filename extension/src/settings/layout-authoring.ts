@@ -1,5 +1,6 @@
 import { authoringUrl, type EditorStatus } from "../shared/layout-authoring";
 import { aiEditsToAnswer, type AiEdit } from "../shared/layout-ai-edits";
+import { ensureSiteAccess, siteOriginPattern } from "../shared/site-permissions";
 import { renderCreateStatus } from "./create-status";
 import { aiAvailability, suggestEdits } from "./layout-ai";
 
@@ -155,8 +156,21 @@ export function initializeLayoutAuthoring(activeTab?: () => { id: number; url: s
     try {
       const selected = activeTab?.();
       const tab = selected ? await chrome.tabs.get(selected.id) : (await chrome.tabs.query({ active: true, currentWindow: true }))[0];
-      if (typeof tab?.id !== "number" || !tab.url || !authoringUrl(tab.url)) {
-        show("Open a website and check AltView’s site access in Chrome.");
+      if (typeof tab?.id !== "number") {
+        show("Open a website and try again.");
+        return;
+      }
+      if (!tab.url) {
+        show("Click the AltView toolbar icon on this tab to allow access, then try again.");
+        return;
+      }
+      const parsed = authoringUrl(tab.url);
+      if (!parsed) {
+        show("Open a regular website to create a layout.");
+        return;
+      }
+      if (!await ensureSiteAccess([siteOriginPattern(parsed)])) {
+        show("Allow AltView access to " + parsed.hostname + " to create and replay layouts on this site.");
         return;
       }
       tabId = tab.id;

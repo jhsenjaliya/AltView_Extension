@@ -60,9 +60,10 @@ AltView customizes webpage layouts in the user's browser — providing a built-i
 | --- | --- |
 | `storage` | Saves user preferences in `chrome.storage.sync`, per-tab safety badge state in `chrome.storage.session`, and user-created layouts, local element fingerprints, and self-healing state in `chrome.storage.local`. |
 | `sidePanel` | Opens the AltView Configuration Center in Chrome's side panel when the toolbar icon is clicked, so users can configure layouts and start visual editing alongside the active page. |
-| `scripting` | Injects the layout authoring script on demand when the user clicks "Create layout" or revisits a URL with a saved custom layout, so pages without saved layouts are not modified. |
-| `userScripts` (optional) | Only requested if the user explicitly enables Advanced CSS/JS editing for custom layouts, allowing their own local scripts to run safely in Chrome's userScripts world. |
-| Host permissions: `https://*/*`, `http://*/*` | Required so users can create and replay their own saved layouts on any website they choose (with `early.js` / `authoring.js` pre-registered on Reddit and `content.js` on Google Search domains and Vedapath). Outside those built-in matches, AltView only injects when the user edits a page or visits a URL they previously saved a layout for. |
+| `activeTab` | Reads the active tab's URL when the user clicks the AltView toolbar icon so the Configuration Center can show controls for that site and request per-site host permission if the user chooses to create a layout there. |
+| `scripting` | Injects the bundled `authoring.js` script on demand when the user clicks "Create layout" or revisits a URL with a saved custom layout, inserts/removes optional per-site user CSS when Advanced Editing is enabled, and cleans up legacy script registrations on update. All extension scripts are packaged locally; no remote code is downloaded or executed. |
+| `userScripts` (optional) | Only requested at runtime if the user explicitly turns on Advanced Editing for per-site JavaScript, allowing their own locally saved scripts to run safely in Chrome's isolated `USER_SCRIPT` world. |
+| `optional_host_permissions`: `https://*/*`, `http://*/*` | Requested per site only when the user explicitly clicks "Create layout" or saves enabled custom CSS/JS for that site, so saved layouts and styles can replay automatically on future visits without requiring broad host permissions at install time. Built-in layouts on Google Search, Vedapath, and Reddit use static `content_scripts` matches. |
 
 **Remote code:** No, I am not using remote code. All JavaScript is packaged in the extension. (A build-time option can fetch a JSON catalog of display text; it is not configured in store builds and never contains code.)
 

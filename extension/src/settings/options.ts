@@ -224,8 +224,14 @@ async function loadActiveTabContext(): Promise<void> {
       if (focusedTabs[0]?.url && /^https?:\/\//i.test(focusedTabs[0].url)) {
         return focusedTabs[0];
       }
+      if (focusedTabs[0] && focusedTabs[0].url === undefined) {
+        return focusedTabs[0];
+      }
       const currentTabs = await chrome.tabs.query({ active: true, currentWindow: true });
       if (currentTabs[0]?.url && /^https?:\/\//i.test(currentTabs[0].url)) {
+        return currentTabs[0];
+      }
+      if (currentTabs[0] && currentTabs[0].url === undefined) {
         return currentTabs[0];
       }
       const windowTabs = await chrome.tabs.query({ lastFocusedWindow: true });
