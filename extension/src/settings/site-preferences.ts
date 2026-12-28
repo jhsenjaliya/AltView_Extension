@@ -9,6 +9,7 @@ import { saveUserPreferences } from "../shared/storage";
 import { isViewShape, resetBudget, type HealState } from "../shared/heal-store";
 import { hasGivenUp, isHealKey, readSiteHealState, updateHealShapes } from "./heal-status";
 import { listedSiteDomains, pruneDomainSettings } from "./site-list";
+import { LocalAiSettingsController } from "./local-ai-controls";
 import type { DomainSettings, UserPreferences } from "../shared/types";
 
 function element<T extends HTMLElement>(id: string): T {
@@ -29,6 +30,7 @@ export class SitePreferencesController {
   private lastActiveHostname = "";
   private patternSaveTimer: ReturnType<typeof setTimeout> | undefined;
   private aiOverviewSide: UserPreferences["googleSearchAiOverviewSide"] = "right";
+  private readonly localAiControls: LocalAiSettingsController;
   /** Repair state of the selected site; it only matters for the built-in Google layout. */
   private heal: HealState | undefined;
   private healDomain = "";
@@ -39,6 +41,7 @@ export class SitePreferencesController {
     private readonly onContentBoxesVisibilityChange?: (visible: boolean) => void,
     private readonly onSiteRendered?: () => void,
   ) {
+    this.localAiControls = new LocalAiSettingsController({ onStatus: (msg) => this.status(msg) });
     try {
       chrome.storage?.onChanged?.addListener((changes, area) => {
         if (area === "local" && this.healDomain && Object.keys(changes).some((key) => isHealKey(key))) void this.loadHeal(this.healDomain);
@@ -111,18 +114,33 @@ export class SitePreferencesController {
         id !== "googleSearchRelatedSearchesPopup" &&
         id !== "googleSearchTimeFilter" &&
         id !== "googleSearchAutoExpandAiOverview" &&
-        id !== "googleSearchMaximizeContentSpace"
+        id !== "googleSearchMaximizeContentSpace" &&
+        id !== "googleSearchLocalAiOverview"
       ) return;
+      const localAiToggle = document.getElementById("googleSearchLocalAiOverview") as HTMLInputElement | null;
       const updates = {
         googleSearchRelatedSearchesPopup: element<HTMLInputElement>("googleSearchRelatedSearchesPopup").checked,
         googleSearchTimeFilter: element<HTMLInputElement>("googleSearchTimeFilter").checked,
         googleSearchAutoExpandAiOverview: element<HTMLInputElement>("googleSearchAutoExpandAiOverview").checked,
         googleSearchMaximizeContentSpace: element<HTMLInputElement>("googleSearchMaximizeContentSpace").checked,
+        ...(localAiToggle ? { googleSearchLocalAiOverview: localAiToggle.checked } : {}),
       };
       this.prefs = { ...this.prefs, ...updates };
       this.render(false);
       await this.save(updates, "Saved Google Search layout preferences");
     });
+
+    document.getElementById("googleSearchKnowledgePanelMode")?.addEventListener("click", (event) => {
+      const button = (event.target as HTMLElement | null)?.closest<HTMLButtonElement>("[data-kp-mode]");
+      if (!button || button.disabled) return;
+      const googleSearchKnowledgePanelMode: UserPreferences["googleSearchKnowledgePanelMode"] =
+        button.dataset.kpMode === "keep-only" ? "keep-only" : "above";
+      this.prefs = { ...this.prefs, googleSearchKnowledgePanelMode };
+      this.render(false);
+      void this.save({ googleSearchKnowledgePanelMode }, "Saved Google Search layout preferences");
+    });
+
+    this.localAiControls.bind();
     this.scope.addEventListener("change", () => {
       if (!this.selected) return;
       this.update({ contentBoxesEnabled: true, contentBoxUrlPatterns: this.readPatterns() });
@@ -266,6 +284,8 @@ export class SitePreferencesController {
     | "googleSearchAutoExpandAiOverview"
     | "googleSearchResultDensity"
     | "googleSearchMaximizeContentSpace"
+    | "googleSearchLocalAiOverview"
+    | "googleSearchKnowledgePanelMode"
   > {
     return {
       googleSearchExtraSections: this.prefs.googleSearchExtraSections,
@@ -274,6 +294,8 @@ export class SitePreferencesController {
       googleSearchAutoExpandAiOverview: this.prefs.googleSearchAutoExpandAiOverview,
       googleSearchResultDensity: this.prefs.googleSearchResultDensity,
       googleSearchMaximizeContentSpace: this.prefs.googleSearchMaximizeContentSpace,
+      googleSearchLocalAiOverview: this.prefs.googleSearchLocalAiOverview,
+      googleSearchKnowledgePanelMode: this.prefs.googleSearchKnowledgePanelMode,
     };
   }
 
@@ -502,6 +524,20 @@ export class SitePreferencesController {
     const maximizeToggle = element<HTMLInputElement>("googleSearchMaximizeContentSpace");
     maximizeToggle.checked = this.prefs.googleSearchMaximizeContentSpace;
     maximizeToggle.disabled = googleDisabled;
+
+    const localAiToggle = document.getElementById("googleSearchLocalAiOverview") as HTMLInputElement | null;
+    if (localAiToggle) {
+      localAiToggle.checked = this.prefs.googleSearchLocalAiOverview;
+      localAiToggle.disabled = googleDisabled;
+    }
+    if (document.getElementById("googleSearchKnowledgePanelMode")) {
+      renderSegmented(
+        "googleSearchKnowledgePanelMode",
+        "kp-mode",
+        this.prefs.googleSearchKnowledgePanelMode,
+        googleDisabled || !this.prefs.googleSearchLocalAiOverview,
+      );
+    }
     if (updateControls || selectedBefore !== this.selected) {
       alternate.checked = switchable && preferences.alternateViewEnabled;
       this.boxes.checked = preferences.contentBoxesEnabled;

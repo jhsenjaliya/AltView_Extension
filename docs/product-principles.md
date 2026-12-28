@@ -31,6 +31,7 @@ Site Views is the current feature. My Content is an earlier experiment parked fo
    - Reversible, fail-closed layout optimizations for explicitly supported sites (beginning with Google Search AI Overview side-by-side layout and toolbar/side-column organization).
    - Controlled per site via **Alternate site view**.
    - Site-specific options appear inline when the site is supported and enabled (for example, the single-line Left / Right toggle for **Google Search AI Overview**).
+   - **Local AI Overview (on-device):** When Google Search does not display a native AI Overview, AltView can synthesize an on-device overview with follow-up chat using Chrome's built-in model, grounded in the current results page plus local search/click history and optional Chrome browsing history. All Phase 1 inference and history stay strictly on-device.
 
 2. **My Content (Adaptive Whitespace Assistance) — parked, not in 0.1.0**
    - User-selected content cards placed only in verified, non-overlapping page whitespace on explicitly permitted domains or URL rules.

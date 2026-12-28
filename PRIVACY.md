@@ -14,8 +14,18 @@ AltView rearranges Google Search results and lets you create a personal layout f
 - **Google Search result pages.** On Google Search domains only (for example `www.google.com`
   and Google's regional domains), AltView's content script reads the structure of the page —
   which elements are the AI Overview, the results and the extra sections, and their sizes — so it
-  can move them into columns. This happens entirely in your browser. AltView does not record,
-  store or transmit your search terms, the results or the page content.
+  can move them into columns. When **Local AI Overview** is enabled and Chrome's on-device AI is
+  available, AltView also reads the visible search query, top organic result titles/snippets, and
+  People Also Ask questions on the page to synthesize an on-device overview and answer follow-up
+  questions locally.
+- **Local search log and optional Chrome browsing history.** While **Local AI Overview** is enabled
+  (and outside Incognito windows), AltView keeps a bounded local search and click log (up to 500
+  entries or 90 days) in `chrome.storage.local` so your on-device overview can reflect recent
+  research threads. If you explicitly opt into **Use Chrome browsing history** in the Configuration
+  Center, AltView requests Chrome's optional `history` permission to search recent page titles
+  locally for relevance. Neither the local search log nor your Chrome browsing history is ever
+  synced or transmitted to any server. Both reading and writing history are disabled in Incognito
+  windows.
 - **Page authoring.** The manifest declares access to HTTP and HTTPS pages. AltView reads rendered elements and visible headings to edit the page or restore its saved layout. Outside Reddit, the authoring script loads only when you start editing or revisit a saved URL.
 - **AI enhancement requests.** If you ask for an AI suggestion, the text you enter and the selected HTML tag are processed by Chrome’s on-device model. AltView does not send the request to a remote model or save the prompt. Any note you keep and save in a layout is included as local layout content.
 - **The address of your active tab.** The Configuration Center checks the current address to identify the supported site and page type. New layouts are stored under a local digest of the exact URL. The library keeps the site and path for each layout so you can browse saved layouts by website. It excludes URL query strings and fragments.
@@ -29,7 +39,7 @@ AltView uses Chrome's extension storage:
 | `chrome.storage.sync` | Your settings: on/off, per-site layout switch, AI Overview side, extra-section placement, source-card, text-size and content-space choices, plus default values for features that are switched off in this version. | If you have turned on Chrome Sync, Chrome synchronises these settings across your signed-in browsers through your Google account, under Google's privacy policy. AltView itself never receives them. |
 | `chrome.storage.session` | For a tab where AltView stepped back after a layout problem: a status name and reason code, used for the toolbar badge. | Nothing about the page is stored. Cleared when the tab loads a new page, closes, or the browser restarts. |
 
-`chrome.storage.local` keeps saved layouts, local element references, any notes you saved in the layout, the site and path associated with a saved layout, and per-page view choices. These layouts stay in the current Chrome profile. To keep your views working when a site changes, AltView stores short labels from the page parts a view uses (such as headings) in your browser's local extension storage; they never leave your device. AltView does not save a prompt transcript, Reddit post bodies, or a record of visits.
+`chrome.storage.local` keeps saved layouts, local element references, any notes you saved in the layout, the site and path associated with a saved layout, per-page view choices, and—while **Local AI Overview** is enabled—the bounded local search and click log (`altview_local_search_log`, capped at 500 entries or 90 days). All of this stays strictly in the current Chrome profile and never leaves your device. You can clear the local search log at any time in the Configuration Center. To keep your views working when a site changes, AltView stores short labels from the page parts a view uses (such as headings) in your browser's local extension storage; they never leave your device. AltView does not save follow-up chat transcripts or Reddit post bodies.
 
 ## Network requests
 
@@ -54,7 +64,8 @@ including the Limited Use requirements.
 - Turn the layout off for Google with **Search split view**.
 - Choose **Original website** to pause the layout for the current page, or use Chrome’s extension settings to control site access.
 - Rename or delete saved layouts in the Configuration Center.
-- Turn off **Diagnostic reporting** in the Configuration Center to stop all PostHog diagnostic and usage requests.
+- Turn off **Local AI Overview**, disconnect **Use Chrome browsing history**, or click **Clear search history** in the Configuration Center at any time.
+- Turn off **Diagnostic reporting** in the Configuration Center to stop all PostHog diagnostic and usage requests. PostHog reports never include search queries, browsing history, or AI prompts.
 - Uninstall AltView to remove it and its local settings from your browser. If you use Chrome
   Sync, you can manage synced data in your Google Account’s Chrome Sync settings.
 

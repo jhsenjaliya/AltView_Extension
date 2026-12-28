@@ -843,6 +843,36 @@
                 </div>
                 <input class="site-toggle" id="googleSearchMaximizeContentSpace" type="checkbox" role="switch" aria-describedby="googleSearchMaximizeContentSpaceHint" disabled />
               </div>
+              <div class="setting-row">
+                <div class="setting-copy">
+                  <label class="label" for="googleSearchLocalAiOverview">Local AI Overview</label>
+                  <div class="hint" id="googleSearchLocalAiOverviewHint">Show an on-device AI overview with follow-up chat when Google's AI Overview is absent.</div>
+                </div>
+                <input class="site-toggle" id="googleSearchLocalAiOverview" type="checkbox" role="switch" aria-describedby="googleSearchLocalAiOverviewHint" disabled />
+              </div>
+              <div class="setting-row" id="googleSearchKnowledgePanelRow">
+                <span class="label" id="googleSearchKnowledgePanelModeLabel" title="Behavior when a Google Knowledge Panel appears on the right">Knowledge Panel</span>
+                <div class="segmented-switch" id="googleSearchKnowledgePanelMode" role="group" aria-labelledby="googleSearchKnowledgePanelModeLabel" data-value="above">
+                  <button class="segmented-btn active" type="button" data-kp-mode="above" aria-pressed="true" disabled>Show above</button>
+                  <button class="segmented-btn" type="button" data-kp-mode="keep-only" aria-pressed="false" disabled>Keep only</button>
+                </div>
+              </div>
+              <div class="setting-row" id="localAiHistoryRow">
+                <div class="setting-copy">
+                  <label class="label" for="localAiUseChromeHistory">Use Chrome browsing history</label>
+                  <div class="hint" id="localAiUseChromeHistoryHint">Improves local relevance using visited pages. Stays strictly on-device.</div>
+                </div>
+                <input class="site-toggle" id="localAiUseChromeHistory" type="checkbox" role="switch" aria-describedby="localAiUseChromeHistoryHint" />
+              </div>
+              <div class="setting-row" id="localAiStatusRow">
+                <div class="setting-copy">
+                  <div class="hint" id="localAiModelStatus" role="status">Checking on-device AI…</div>
+                </div>
+                <div class="authoring-actions">
+                  <button type="button" class="ghost-btn" id="localAiDownloadModel" hidden>Download on-device AI</button>
+                  <button type="button" class="ghost-btn" id="localAiClearHistory">Clear search history</button>
+                </div>
+              </div>
             </div>
             <div id="savedLayoutList" class="layout-list" aria-label="Saved layouts" hidden></div>
             <section class="layout-review" id="layoutContribution" aria-labelledby="layoutContributionTitle" hidden>
