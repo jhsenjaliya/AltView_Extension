@@ -112,15 +112,15 @@ Paste into the dashboard's test instructions field:
 No account or login is needed.
 1. In a wide Chrome window, open https://www.google.com/search?q=how+solar+panels+work&hl=en
    When Google provides an AI Overview on a supported All results page, it appears to the right of the regular results by default. If needed, try https://www.google.com/search?q=why+do+cats+purr&hl=en .
-2. Click the AltView toolbar icon to open the side panel. With google.com selected, switch the AI Overview to Left, change "Extra sections", and turn "Alternate site view" off and on; open Google tabs update immediately.
+2. Click the AltView toolbar icon to open the side panel. With google.com selected, switch the AI Overview to Left, change "Extra sections", and turn "Search split view" off and on; open Google tabs update immediately.
 3. On any webpage (for example https://example.com or a Reddit post), click "Create layout" in the side panel, select a block to hide or reposition, and save the layout. Reload the page to confirm the custom layout replays automatically, then choose "Original website" to restore the native layout.
-4. In the side panel, "Diagnostic & usage reporting" can be turned off to stop all anonymous PostHog diagnostic/usage requests.
-5. Turn the top "Enabled" switch off; the page's normal layout returns without a reload.
+4. In the side panel, "Diagnostic reporting" (under General) can be turned off to stop all anonymous PostHog diagnostic/usage requests.
+5. Turn the top "On/Off" switch off; the page's normal layout returns without a reload.
 ```
 
 ## Version history
 
 | Version | Date | Changes | Status |
 | --- | --- | --- | --- |
-| 0.2.0 | 2026-12-27 | Custom visual layout editor for any website, pre-paint CSS fast path, Reddit SPA & sidebar anchoring/persistence fixes, self-healing drifted layouts, and opt-out anonymous PostHog diagnostic & daily usage reporting. | Release candidate |
+| 0.2.0 | 2026-12-27 | Custom visual layout editor for any website, pre-paint CSS fast path, Reddit SPA & sidebar anchoring/persistence fixes, self-healing drifted layouts, streamlined side panel UI, and opt-out anonymous PostHog diagnostic & daily usage reporting. | Release candidate |
 | 0.1.0 | 2026-11-27 | First release: Google Search AI Overview side-by-side layout with configurable side, extra sections, source cards, text size and content space. | Superseded |

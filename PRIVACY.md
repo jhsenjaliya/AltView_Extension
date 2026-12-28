@@ -33,7 +33,7 @@ AltView uses Chrome's extension storage:
 
 ## Network requests
 
-- **Diagnostic and usage reporting (PostHog).** Enabled by default and toggleable in the Configuration Center (**Diagnostic & usage reporting**). When a layout incompatibility, safety fallback, or self-healing event occurs, AltView sends an anonymous event to PostHog (`https://us.i.posthog.com/capture/`) containing the error/reason code, site hostname (without path or query parameters), coarse viewport width bucket, extension version, non-personal layout preference summary, and consolidated usage counts (total/period applies and active days) tied to a random per-install ID. When there are no errors, AltView sends at most one consolidated daily usage summary every 24 hours. Search queries, full URLs, page text, and saved layouts are never transmitted.
+- **Diagnostic and usage reporting (PostHog).** Enabled by default and toggleable in the Configuration Center (**Diagnostic reporting**). When a layout incompatibility, safety fallback, or self-healing event occurs, AltView sends an anonymous event to PostHog (`https://us.i.posthog.com/capture/`) containing the error/reason code, site hostname (without path or query parameters), coarse viewport width bucket, extension version, non-personal layout preference summary, and consolidated usage counts (total/period applies and active days) tied to a random per-install ID. When there are no errors, AltView sends at most one consolidated daily usage summary every 24 hours. Search queries, full URLs, page text, and saved layouts are never transmitted.
 - **Third-party sites and on-device AI.** Google and Reddit continue to load their pages as usual. If you enable the optional AI feature, Chrome may download its on-device model. Layout suggestions and self-healing use that model locally.
 
 ## Data sharing and sale
@@ -51,10 +51,10 @@ including the Limited Use requirements.
 
 - Turn AltView off with the switch in the Configuration Center; Google's own layout comes back
   immediately.
-- Turn the layout off for Google with **Alternate site view**.
+- Turn the layout off for Google with **Search split view**.
 - Choose **Original website** to pause the layout for the current page, or use Chrome’s extension settings to control site access.
 - Rename or delete saved layouts in the Configuration Center.
-- Turn off **Diagnostic & usage reporting** in the Configuration Center to stop all PostHog diagnostic and usage requests.
+- Turn off **Diagnostic reporting** in the Configuration Center to stop all PostHog diagnostic and usage requests.
 - Uninstall AltView to remove it and its local settings from your browser. If you use Chrome
   Sync, you can manage synced data in your Google Account’s Chrome Sync settings.
 
