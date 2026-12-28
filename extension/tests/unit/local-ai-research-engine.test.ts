@@ -1,0 +1,156 @@
+import { describe, expect, it, vi } from "vitest";
+import { normalizeStreamChunk } from "../../src/background/research/model-runner";
+import { createResearchPortHandler } from "../../src/background/research/research-engine";
+import {
+  LOCAL_AI_PORT_NAME,
+  type LocalAiClientMessage,
+  type LocalAiServerMessage,
+  type ModelRunner,
+  type ModelRunSession,
+} from "../../src/shared/local-ai-protocol";
+import { createGoogleSerpSource } from "../../src/background/research/evidence-sources";
+
+function createFakePort(name = LOCAL_AI_PORT_NAME) {
+  const messageListeners: Array<(msg: unknown) => void> = [];
+  const disconnectListeners: Array<() => void> = [];
+  const sent: LocalAiServerMessage[] = [];
+  const port = {
+    name,
+    postMessage: vi.fn((msg: LocalAiServerMessage) => {
+      sent.push(msg);
+    }),
+    onMessage: {
+      addListener: (fn: (msg: unknown) => void) => messageListeners.push(fn),
+    },
+    onDisconnect: {
+      addListener: (fn: () => void) => disconnectListeners.push(fn),
+    },
+    emitMessage: (msg: LocalAiClientMessage) => {
+      for (const fn of messageListeners) fn(msg);
+    },
+    emitDisconnect: () => {
+      for (const fn of disconnectListeners) fn();
+    },
+  };
+  return { port: port as unknown as chrome.runtime.Port & typeof port, sent };
+}
+
+describe("model-runner and research-engine", () => {
+  it("normalizes both incremental and cumulative streaming chunks without duplication", () => {
+    // Incremental
+    let acc = "";
+    const inc1 = normalizeStreamChunk(acc, "Hello");
+    acc = inc1.fullText;
+    const inc2 = normalizeStreamChunk(acc, " world");
+    expect(inc1).toEqual({ delta: "Hello", fullText: "Hello" });
+    expect(inc2).toEqual({ delta: " world", fullText: "Hello world" });
+
+    // Cumulative
+    acc = "";
+    const cum1 = normalizeStreamChunk(acc, "Hello");
+    acc = cum1.fullText;
+    const cum2 = normalizeStreamChunk(acc, "Hello world");
+    expect(cum1).toEqual({ delta: "Hello", fullText: "Hello" });
+    expect(cum2).toEqual({ delta: " world", fullText: "Hello world" });
+  });
+
+  it("streams overview and supports follow-up on the same session, then cleans up on disconnect", async () => {
+    const destroy = vi.fn();
+    let callCount = 0;
+    const session: ModelRunSession = {
+      async *promptStreaming(_input, _signal) {
+        callCount++;
+        if (callCount === 1) {
+          yield { delta: "Answer ", fullText: "Answer " };
+          yield { delta: "[1].", fullText: "Answer [1]." };
+        } else {
+          yield { delta: "Follow-up reply.", fullText: "Follow-up reply." };
+        }
+      },
+      destroy,
+    };
+    const runner: ModelRunner = {
+      availability: vi.fn(async () => "available" as const),
+      createSession: vi.fn(async () => session),
+    };
+    const openSettings = vi.fn();
+
+    const handler = createResearchPortHandler({
+      runner,
+      sources: [createGoogleSerpSource()],
+      hasHistoryPermission: async () => false,
+      openSettings,
+    });
+
+    const { port, sent } = createFakePort();
+    handler(port);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(sent[0]).toEqual({ type: "AVAILABILITY", state: "available", historyConnected: false });
+
+    port.emitMessage({
+      type: "START",
+      requestId: "r1",
+      query: "vitest vs jest",
+      serpResults: [{ index: 1, title: "Vitest", url: "https://vitest.dev", domain: "vitest.dev", snippet: "Fast." }],
+      paaQuestions: [],
+      useHistory: false,
+    });
+    await new Promise((r) => setTimeout(r, 20));
+
+    expect(sent.some((m) => m.type === "CONTEXT_SUMMARY" && m.serpCount === 1)).toBe(true);
+    expect(sent.filter((m) => m.type === "CHUNK")).toHaveLength(2);
+    expect(sent.some((m) => m.type === "DONE" && m.requestId === "r1")).toBe(true);
+    expect(runner.createSession).toHaveBeenCalledTimes(1);
+
+    // Follow-up reuses the same session
+    port.emitMessage({ type: "FOLLOW_UP", requestId: "r2", message: "What about speed?" });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(runner.createSession).toHaveBeenCalledTimes(1);
+    expect(sent.some((m) => m.type === "CHUNK" && m.requestId === "r2" && m.fullText === "Follow-up reply.")).toBe(true);
+    expect(sent.some((m) => m.type === "DONE" && m.requestId === "r2")).toBe(true);
+
+    // Open settings
+    port.emitMessage({ type: "OPEN_SETTINGS", section: "local-ai-overview" });
+    expect(openSettings).toHaveBeenCalledTimes(1);
+
+    // Disconnect destroys session
+    port.emitDisconnect();
+    expect(destroy).toHaveBeenCalledTimes(1);
+  });
+
+  it("re-seeds a fresh session when FOLLOW_UP arrives with priorContext after reconnect", async () => {
+    const createSession = vi.fn(async (systemPrompt: string): Promise<ModelRunSession> => {
+      expect(systemPrompt).toContain("Original query: vitest vs jest");
+      expect(systemPrompt).toContain("Previous overview:\nVitest is faster");
+      return {
+        async *promptStreaming() {
+          yield { delta: "Seeded reply", fullText: "Seeded reply" };
+        },
+        destroy: vi.fn(),
+      };
+    });
+    const handler = createResearchPortHandler({
+      runner: { availability: async () => "available", createSession },
+      sources: [],
+      hasHistoryPermission: async () => false,
+      openSettings: vi.fn(),
+    });
+    const { port, sent } = createFakePort();
+    handler(port);
+    await new Promise((r) => setTimeout(r, 10));
+
+    port.emitMessage({
+      type: "FOLLOW_UP",
+      requestId: "f1",
+      message: "Does it support jsdom?",
+      priorContext: {
+        query: "vitest vs jest",
+        overviewText: "Vitest is faster [1].",
+        serpResults: [{ index: 1, title: "Vitest", url: "https://vitest.dev", domain: "vitest.dev", snippet: "Fast." }],
+      },
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(createSession).toHaveBeenCalledTimes(1);
+    expect(sent.some((m) => m.type === "CHUNK" && m.fullText === "Seeded reply")).toBe(true);
+  });
+});

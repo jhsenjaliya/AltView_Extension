@@ -1,5 +1,6 @@
 import { installAdvancedCode } from "./advanced-code";
 import { installLayoutAuthoring } from "./layout-authoring";
+import { installLocalAiOverview } from "./research/research-engine";
 import { installTelemetry } from "./telemetry";
 import { adapterSafetyKey } from "../shared/constants";
 import { getUserPreferences, STORAGE_KEYS } from "../shared/storage";
@@ -7,6 +8,7 @@ import { getUserPreferences, STORAGE_KEYS } from "../shared/storage";
 installLayoutAuthoring();
 installAdvancedCode();
 installTelemetry();
+installLocalAiOverview();
 
 const ENABLED_BADGE_COLOR = "#2f855a";
 const DISABLED_BADGE_COLOR = "#6b7280";
