@@ -1,0 +1,114 @@
+import { describe, expect, it, vi } from "vitest";
+import { LocalAiOverviewView, type LocalAiViewCallbacks } from "../../src/content/local-ai-view";
+import type { SerpResult } from "../../src/shared/local-ai-protocol";
+
+function createCallbacks(): LocalAiViewCallbacks {
+  return {
+    onGenerate: vi.fn(),
+    onRegenerate: vi.fn(),
+    onRetryWithoutHistory: vi.fn(),
+    onFollowUp: vi.fn(),
+    onStop: vi.fn(),
+    onHide: vi.fn(),
+    onOpenSettings: vi.fn(),
+    onCitationClick: vi.fn(),
+  };
+}
+
+describe("LocalAiOverviewView", () => {
+  const sampleResults: SerpResult[] = [
+    { index: 1, title: "Vitest Guide", url: "https://vitest.dev", domain: "vitest.dev", snippet: "Fast." },
+    { index: 2, title: "Jest Docs", url: "https://jestjs.io", domain: "jestjs.io", snippet: "Classic." },
+  ];
+
+  it("renders safe markdown-lite DOM with zero script or img injection from untrusted output", () => {
+    const doc = document.implementation.createHTMLDocument("Google");
+    const cbs = createCallbacks();
+    const view = new LocalAiOverviewView(doc, cbs);
+    doc.body.appendChild(view.root);
+
+    view.beginOverviewStream();
+    view.updateOverviewText(
+      `<img src=x onerror=alert(1)> **Vitest** is faster [1].\n- Supports <script>evil()</script> ESM [2]`,
+      sampleResults,
+    );
+
+    expect(view.root.querySelector("script")).toBeNull();
+    expect(view.root.querySelector("img")).toBeNull();
+    expect(view.root.querySelector("strong")?.textContent).toBe("Vitest");
+    expect(view.root.querySelector("ul li")?.textContent).toContain("<script>evil()</script>");
+
+    const citeButtons = Array.from(view.root.querySelectorAll<HTMLButtonElement>(".altview-local-ai-cite"));
+    expect(citeButtons.map((b) => b.textContent)).toEqual(["1", "2"]);
+    citeButtons[0]!.click();
+    expect(cbs.onCitationClick).toHaveBeenCalledWith(1);
+  });
+
+  it("renders context disclosure, retry without history, and Chrome history settings link", () => {
+    const doc = document.implementation.createHTMLDocument("Google");
+    const cbs = createCallbacks();
+    const view = new LocalAiOverviewView(doc, cbs);
+    doc.body.appendChild(view.root);
+
+    view.setContextSummary(
+      6,
+      [{ label: "vitest config", source: "search-log" }],
+      false,
+      true,
+    );
+
+    const toggle = view.root.querySelector<HTMLButtonElement>(".altview-local-ai-context-toggle")!;
+    expect(toggle.textContent).toContain("6 page results");
+    expect(toggle.textContent).toContain("1 past item");
+    toggle.click();
+
+    const buttons = Array.from(view.root.querySelectorAll<HTMLButtonElement>(".altview-local-ai-link-btn"));
+    const retryBtn = buttons.find((b) => b.textContent === "Retry without history")!;
+    const histBtn = buttons.find((b) => b.textContent?.includes("Include Chrome history"))!;
+    retryBtn.click();
+    histBtn.click();
+    expect(cbs.onRetryWithoutHistory).toHaveBeenCalledTimes(1);
+    expect(cbs.onOpenSettings).toHaveBeenCalledTimes(1);
+  });
+
+  it("handles follow-up submission, stop during streaming, manual/downloadable prompts, and destroy", () => {
+    const doc = document.implementation.createHTMLDocument("Google");
+    const cbs = createCallbacks();
+    const view = new LocalAiOverviewView(doc, cbs);
+    doc.body.appendChild(view.root);
+
+    view.renderDownloadablePrompt();
+    const enableBtn = view.root.querySelector<HTMLButtonElement>(".altview-local-ai-primary-btn")!;
+    expect(enableBtn.textContent).toBe("Enable in Settings");
+    enableBtn.click();
+    expect(cbs.onOpenSettings).toHaveBeenCalledTimes(1);
+
+    view.renderManualPrompt();
+    view.root.querySelector<HTMLButtonElement>(".altview-local-ai-primary-btn")!.click();
+    expect(cbs.onGenerate).toHaveBeenCalledTimes(1);
+
+    view.beginOverviewStream();
+    view.finishOverviewStream();
+
+    const input = view.root.querySelector<HTMLInputElement>(".altview-local-ai-chat-input")!;
+    const form = view.root.querySelector<HTMLFormElement>(".altview-local-ai-chat-form")!;
+    input.value = "   ";
+    form.dispatchEvent(new Event("submit", { cancelable: true }));
+    expect(cbs.onFollowUp).not.toHaveBeenCalled();
+
+    input.value = "What about coverage?";
+    form.dispatchEvent(new Event("submit", { cancelable: true }));
+    expect(cbs.onFollowUp).toHaveBeenCalledWith("What about coverage?");
+
+    view.appendFollowUpUser("What about coverage?");
+    const stopBtn = Array.from(view.root.querySelectorAll<HTMLButtonElement>("button")).find(
+      (b) => b.textContent === "Stop",
+    )!;
+    expect(stopBtn.hidden).toBe(false);
+    stopBtn.click();
+    expect(cbs.onStop).toHaveBeenCalledTimes(1);
+
+    view.destroy();
+    expect(doc.body.querySelector("[data-altview-local-ai]")).toBeNull();
+  });
+});

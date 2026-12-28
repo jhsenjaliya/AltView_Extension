@@ -1,0 +1,666 @@
+import type { ContextSummaryItem, SerpResult } from "../shared/local-ai-protocol";
+
+export interface LocalAiViewCallbacks {
+  onGenerate(): void;
+  onRegenerate(): void;
+  onRetryWithoutHistory(): void;
+  onFollowUp(message: string): void;
+  onStop(): void;
+  onHide(): void;
+  onOpenSettings(): void;
+  onCitationClick(index: number): void;
+}
+
+const STYLE_ID = "altview-local-ai-overview-styles";
+
+const COMPONENT_CSS = `
+.altview-local-ai-card {
+  box-sizing: border-box;
+  width: 100%;
+  margin: 0 0 18px 0;
+  padding: 16px 18px 14px;
+  border-radius: 16px;
+  border: 1px solid color-mix(in srgb, currentColor 14%, transparent);
+  background: color-mix(in srgb, currentColor 3.5%, transparent);
+  font-family: -apple-system, BlinkMacSystemFont, "Google Sans", Roboto, Arial, sans-serif;
+  font-size: 14px;
+  line-height: 1.58;
+  color: inherit;
+}
+.altview-local-ai-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.altview-local-ai-title-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.altview-local-ai-sparkle {
+  font-size: 16px;
+  line-height: 1;
+  color: #4285f4;
+}
+.altview-local-ai-title {
+  font-size: 15px;
+  font-weight: 600;
+  margin: 0;
+  letter-spacing: -0.01em;
+}
+.altview-local-ai-badge {
+  font-size: 11px;
+  font-weight: 500;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+  background: color-mix(in srgb, currentColor 5%, transparent);
+  opacity: 0.85;
+  white-space: nowrap;
+}
+.altview-local-ai-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.altview-local-ai-icon-btn {
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: inherit;
+  opacity: 0.72;
+  cursor: pointer;
+  padding: 4px 8px;
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: 1.2;
+}
+.altview-local-ai-icon-btn:hover {
+  opacity: 1;
+  background: color-mix(in srgb, currentColor 8%, transparent);
+}
+.altview-local-ai-body {
+  word-wrap: break-word;
+}
+.altview-local-ai-body p {
+  margin: 0 0 10px 0;
+}
+.altview-local-ai-body ul {
+  margin: 0 0 10px 0;
+  padding-left: 18px;
+}
+.altview-local-ai-body li {
+  margin-bottom: 6px;
+}
+.altview-local-ai-cite {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  margin: 0 2px;
+  padding: 0 5px;
+  border: none;
+  border-radius: 999px;
+  background: color-mix(in srgb, #4285f4 16%, transparent);
+  color: #1a73e8;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  vertical-align: middle;
+}
+.altview-local-ai-cite:hover {
+  background: color-mix(in srgb, #4285f4 28%, transparent);
+}
+.altview-local-ai-context {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid color-mix(in srgb, currentColor 10%, transparent);
+  font-size: 12px;
+  opacity: 0.84;
+}
+.altview-local-ai-context-toggle {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  padding: 2px 0;
+  font-size: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.altview-local-ai-context-details {
+  margin-top: 6px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: color-mix(in srgb, currentColor 4%, transparent);
+}
+.altview-local-ai-context-list {
+  margin: 0 0 8px 0;
+  padding-left: 16px;
+}
+.altview-local-ai-context-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.altview-local-ai-link-btn {
+  appearance: none;
+  border: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+}
+.altview-local-ai-link-btn:hover {
+  background: color-mix(in srgb, currentColor 8%, transparent);
+}
+.altview-local-ai-thread {
+  margin-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.altview-local-ai-turn-user {
+  align-self: flex-end;
+  max-width: 88%;
+  padding: 7px 12px;
+  border-radius: 14px;
+  background: color-mix(in srgb, #4285f4 14%, transparent);
+  font-size: 13px;
+}
+.altview-local-ai-turn-assistant {
+  padding-top: 6px;
+  border-top: 1px dashed color-mix(in srgb, currentColor 12%, transparent);
+}
+.altview-local-ai-chat-form {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent);
+}
+.altview-local-ai-chat-input {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 12px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, currentColor 22%, transparent);
+  background: transparent;
+  color: inherit;
+  font-size: 13px;
+  outline: none;
+}
+.altview-local-ai-chat-input:focus {
+  border-color: #4285f4;
+}
+.altview-local-ai-primary-btn {
+  appearance: none;
+  border: none;
+  border-radius: 999px;
+  padding: 7px 14px;
+  background: #1a73e8;
+  color: #ffffff;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.altview-local-ai-primary-btn:hover {
+  background: #1558b0;
+}
+.altview-local-ai-status {
+  font-size: 13px;
+  opacity: 0.78;
+}
+.altview-local-ai-prompt-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.altview-local-ai-highlight {
+  outline: 2px solid #4285f4 !important;
+  outline-offset: 4px;
+  border-radius: 8px;
+  transition: outline-color 0.4s ease;
+}
+`;
+
+function ensureStyles(doc: Document): void {
+  if (doc.getElementById(STYLE_ID)) return;
+  const style = doc.createElement("style");
+  style.id = STYLE_ID;
+  style.textContent = COMPONENT_CSS;
+  (doc.head ?? doc.documentElement).appendChild(style);
+}
+
+/**
+ * Safely renders inline **bold** and [1] citation tokens using DOM nodes only (never innerHTML).
+ */
+function appendInlineTokens(
+  doc: Document,
+  parent: HTMLElement,
+  text: string,
+  serpResults: SerpResult[],
+  onCitationClick: (index: number) => void,
+): void {
+  const tokenRe = /(\*\*[^*]+\*\*|\[\d+\])/g;
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+
+  while ((match = tokenRe.exec(text)) !== null) {
+    if (match.index > lastIndex) {
+      parent.appendChild(doc.createTextNode(text.slice(lastIndex, match.index)));
+    }
+    const token = match[0];
+    if (token.startsWith("**") && token.endsWith("**") && token.length > 4) {
+      const strong = doc.createElement("strong");
+      strong.textContent = token.slice(2, -2);
+      parent.appendChild(strong);
+    } else if (token.startsWith("[") && token.endsWith("]")) {
+      const num = Number(token.slice(1, -1));
+      const matchedResult = serpResults.find((r) => r.index === num);
+      if (Number.isInteger(num) && num >= 1 && (serpResults.length === 0 || matchedResult)) {
+        const btn = doc.createElement("button");
+        btn.type = "button";
+        btn.className = "altview-local-ai-cite";
+        btn.textContent = String(num);
+        btn.setAttribute(
+          "aria-label",
+          matchedResult ? `Jump to source ${num}: ${matchedResult.title}` : `Jump to source ${num}`,
+        );
+        if (matchedResult) btn.title = `${matchedResult.title} (${matchedResult.domain})`;
+        btn.addEventListener("click", () => onCitationClick(num));
+        parent.appendChild(btn);
+      } else {
+        parent.appendChild(doc.createTextNode(token));
+      }
+    }
+    lastIndex = tokenRe.lastIndex;
+  }
+
+  if (lastIndex < text.length) {
+    parent.appendChild(doc.createTextNode(text.slice(lastIndex)));
+  }
+}
+
+function renderMarkdownLite(
+  doc: Document,
+  container: HTMLElement,
+  text: string,
+  serpResults: SerpResult[],
+  onCitationClick: (index: number) => void,
+): void {
+  container.textContent = "";
+  const lines = text.split(/\r?\n/);
+  let currentList: HTMLUListElement | null = null;
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) {
+      currentList = null;
+      continue;
+    }
+    const bulletMatch = /^[-*•]\s+(.*)$/.exec(line);
+    if (bulletMatch) {
+      if (!currentList) {
+        currentList = doc.createElement("ul");
+        container.appendChild(currentList);
+      }
+      const li = doc.createElement("li");
+      appendInlineTokens(doc, li, bulletMatch[1] ?? "", serpResults, onCitationClick);
+      currentList.appendChild(li);
+    } else {
+      currentList = null;
+      const p = doc.createElement("p");
+      appendInlineTokens(doc, p, line, serpResults, onCitationClick);
+      container.appendChild(p);
+    }
+  }
+}
+
+export class LocalAiOverviewView {
+  readonly root: HTMLElement;
+  private readonly doc: Document;
+  private readonly callbacks: LocalAiViewCallbacks;
+  private readonly bodyEl: HTMLElement;
+  private readonly contextEl: HTMLElement;
+  private readonly threadEl: HTMLElement;
+  private readonly chatForm: HTMLFormElement;
+  private readonly chatInput: HTMLInputElement;
+  private readonly submitBtn: HTMLButtonElement;
+  private readonly stopBtn: HTMLButtonElement;
+  private readonly regenBtn: HTMLButtonElement;
+  private activeFollowUpAnswerEl: HTMLElement | null = null;
+  private streaming = false;
+
+  constructor(doc: Document, callbacks: LocalAiViewCallbacks) {
+    this.doc = doc;
+    this.callbacks = callbacks;
+    ensureStyles(doc);
+
+    const card = doc.createElement("section");
+    card.className = "altview-local-ai-card";
+    card.setAttribute("data-myspace-managed", "true");
+    card.setAttribute("data-altview-local-ai", "true");
+    card.setAttribute("aria-label", "Local AI Overview");
+    this.root = card;
+
+    // Header
+    const header = doc.createElement("div");
+    header.className = "altview-local-ai-header";
+
+    const titleGroup = doc.createElement("div");
+    titleGroup.className = "altview-local-ai-title-group";
+
+    const sparkle = doc.createElement("span");
+    sparkle.className = "altview-local-ai-sparkle";
+    sparkle.setAttribute("aria-hidden", "true");
+    sparkle.textContent = "✦";
+
+    const title = doc.createElement("h2");
+    title.className = "altview-local-ai-title";
+    title.textContent = "AI Overview";
+
+    const badge = doc.createElement("span");
+    badge.className = "altview-local-ai-badge";
+    badge.textContent = "On-device";
+
+    titleGroup.append(sparkle, title, badge);
+
+    const actions = doc.createElement("div");
+    actions.className = "altview-local-ai-actions";
+
+    const regenBtn = doc.createElement("button");
+    regenBtn.type = "button";
+    regenBtn.className = "altview-local-ai-icon-btn";
+    regenBtn.textContent = "↻";
+    regenBtn.title = "Regenerate Local AI Overview";
+    regenBtn.setAttribute("aria-label", "Regenerate Local AI Overview");
+    regenBtn.addEventListener("click", () => this.callbacks.onRegenerate());
+    this.regenBtn = regenBtn;
+
+    const hideBtn = doc.createElement("button");
+    hideBtn.type = "button";
+    hideBtn.className = "altview-local-ai-icon-btn";
+    hideBtn.textContent = "Hide";
+    hideBtn.setAttribute("aria-label", "Hide Local AI Overview");
+    hideBtn.addEventListener("click", () => this.callbacks.onHide());
+
+    actions.append(regenBtn, hideBtn);
+    header.append(titleGroup, actions);
+
+    // Body
+    this.bodyEl = doc.createElement("div");
+    this.bodyEl.className = "altview-local-ai-body";
+
+    // Context disclosure
+    this.contextEl = doc.createElement("div");
+    this.contextEl.className = "altview-local-ai-context";
+    this.contextEl.hidden = true;
+
+    // Follow-up thread
+    this.threadEl = doc.createElement("div");
+    this.threadEl.className = "altview-local-ai-thread";
+    this.threadEl.hidden = true;
+
+    // Follow-up chat bar
+    this.chatForm = doc.createElement("form");
+    this.chatForm.className = "altview-local-ai-chat-form";
+    this.chatForm.hidden = true;
+
+    this.chatInput = doc.createElement("input");
+    this.chatInput.type = "text";
+    this.chatInput.className = "altview-local-ai-chat-input";
+    this.chatInput.placeholder = "Ask a follow-up…";
+    this.chatInput.setAttribute("aria-label", "Ask a follow-up");
+
+    this.submitBtn = doc.createElement("button");
+    this.submitBtn.type = "submit";
+    this.submitBtn.className = "altview-local-ai-primary-btn";
+    this.submitBtn.textContent = "Ask";
+
+    this.stopBtn = doc.createElement("button");
+    this.stopBtn.type = "button";
+    this.stopBtn.className = "altview-local-ai-link-btn";
+    this.stopBtn.textContent = "Stop";
+    this.stopBtn.hidden = true;
+    this.stopBtn.addEventListener("click", () => this.callbacks.onStop());
+
+    this.chatForm.addEventListener("submit", (event) => {
+      event.preventDefault();
+      if (this.streaming) return;
+      const text = this.chatInput.value.trim();
+      if (!text) return;
+      this.chatInput.value = "";
+      this.callbacks.onFollowUp(text);
+    });
+
+    this.chatForm.append(this.chatInput, this.submitBtn, this.stopBtn);
+    card.append(header, this.bodyEl, this.contextEl, this.threadEl, this.chatForm);
+  }
+
+  private setStreaming(active: boolean): void {
+    this.streaming = active;
+    this.stopBtn.hidden = !active;
+    this.submitBtn.hidden = active;
+    this.chatInput.disabled = active;
+  }
+
+  renderManualPrompt(): void {
+    this.bodyEl.textContent = "";
+    this.contextEl.hidden = true;
+    this.threadEl.hidden = true;
+    this.chatForm.hidden = true;
+    this.regenBtn.hidden = true;
+
+    const row = this.doc.createElement("div");
+    row.className = "altview-local-ai-prompt-row";
+
+    const label = this.doc.createElement("span");
+    label.className = "altview-local-ai-status";
+    label.textContent = "Ask on-device AI to summarize these results with your local context.";
+
+    const btn = this.doc.createElement("button");
+    btn.type = "button";
+    btn.className = "altview-local-ai-primary-btn";
+    btn.textContent = "Generate";
+    btn.addEventListener("click", () => this.callbacks.onGenerate());
+
+    row.append(label, btn);
+    this.bodyEl.appendChild(row);
+  }
+
+  renderDownloadablePrompt(): void {
+    this.bodyEl.textContent = "";
+    this.contextEl.hidden = true;
+    this.threadEl.hidden = true;
+    this.chatForm.hidden = true;
+    this.regenBtn.hidden = true;
+
+    const row = this.doc.createElement("div");
+    row.className = "altview-local-ai-prompt-row";
+
+    const label = this.doc.createElement("span");
+    label.className = "altview-local-ai-status";
+    label.textContent = "Enable Local AI Overview — uses Chrome's built-in on-device AI (one-time download).";
+
+    const btn = this.doc.createElement("button");
+    btn.type = "button";
+    btn.className = "altview-local-ai-primary-btn";
+    btn.textContent = "Enable in Settings";
+    btn.addEventListener("click", () => this.callbacks.onOpenSettings());
+
+    row.append(label, btn);
+    this.bodyEl.appendChild(row);
+  }
+
+  renderDownloading(progress?: number): void {
+    this.bodyEl.textContent = "";
+    this.contextEl.hidden = true;
+    this.threadEl.hidden = true;
+    this.chatForm.hidden = true;
+    this.regenBtn.hidden = true;
+
+    const p = this.doc.createElement("p");
+    p.className = "altview-local-ai-status";
+    p.textContent =
+      typeof progress === "number"
+        ? `Downloading Chrome's on-device AI (${Math.round(progress * 100)}%)…`
+        : "Downloading Chrome's on-device AI…";
+    this.bodyEl.appendChild(p);
+  }
+
+  beginOverviewStream(): void {
+    this.regenBtn.hidden = false;
+    this.threadEl.textContent = "";
+    this.threadEl.hidden = true;
+    this.activeFollowUpAnswerEl = null;
+    this.chatForm.hidden = false;
+    this.setStreaming(true);
+
+    this.bodyEl.textContent = "";
+    const status = this.doc.createElement("p");
+    status.className = "altview-local-ai-status";
+    status.textContent = "Synthesizing results on-device…";
+    this.bodyEl.appendChild(status);
+  }
+
+  updateOverviewText(fullText: string, serpResults: SerpResult[]): void {
+    renderMarkdownLite(this.doc, this.bodyEl, fullText, serpResults, this.callbacks.onCitationClick);
+  }
+
+  finishOverviewStream(): void {
+    this.setStreaming(false);
+  }
+
+  setContextSummary(
+    serpCount: number,
+    historyItems: Array<Pick<ContextSummaryItem, "label" | "source">>,
+    historyConnected: boolean,
+    usedHistory: boolean,
+  ): void {
+    this.contextEl.textContent = "";
+    this.contextEl.hidden = false;
+
+    const toggle = this.doc.createElement("button");
+    toggle.type = "button";
+    toggle.className = "altview-local-ai-context-toggle";
+    toggle.setAttribute("aria-expanded", "false");
+
+    const parts = [`${serpCount} page result${serpCount === 1 ? "" : "s"}`];
+    if (usedHistory && historyItems.length > 0) {
+      parts.push(`${historyItems.length} past item${historyItems.length === 1 ? "" : "s"}`);
+    }
+    const summaryText = `Context: ${parts.join(" · ")}`;
+    toggle.textContent = `▸ ${summaryText}`;
+
+    const details = this.doc.createElement("div");
+    details.className = "altview-local-ai-context-details";
+    details.hidden = true;
+
+    toggle.addEventListener("click", () => {
+      const nextOpen = details.hidden;
+      details.hidden = !nextOpen;
+      toggle.setAttribute("aria-expanded", String(nextOpen));
+      toggle.textContent = `${nextOpen ? "▾" : "▸"} ${summaryText}`;
+    });
+
+    if (usedHistory && historyItems.length > 0) {
+      const list = this.doc.createElement("ul");
+      list.className = "altview-local-ai-context-list";
+      for (const item of historyItems) {
+        const li = this.doc.createElement("li");
+        const prefix = item.source === "chrome-history" ? "Visited: " : "Searched: ";
+        li.textContent = `${prefix}${item.label}`;
+        list.appendChild(li);
+      }
+      details.appendChild(list);
+    }
+
+    const actionRow = this.doc.createElement("div");
+    actionRow.className = "altview-local-ai-context-actions";
+
+    if (usedHistory && historyItems.length > 0) {
+      const retryBtn = this.doc.createElement("button");
+      retryBtn.type = "button";
+      retryBtn.className = "altview-local-ai-link-btn";
+      retryBtn.textContent = "Retry without history";
+      retryBtn.addEventListener("click", () => this.callbacks.onRetryWithoutHistory());
+      actionRow.appendChild(retryBtn);
+    }
+
+    if (!historyConnected) {
+      const histBtn = this.doc.createElement("button");
+      histBtn.type = "button";
+      histBtn.className = "altview-local-ai-link-btn";
+      histBtn.textContent = "Include Chrome history → Settings";
+      histBtn.addEventListener("click", () => this.callbacks.onOpenSettings());
+      actionRow.appendChild(histBtn);
+    }
+
+    if (actionRow.childElementCount > 0) {
+      details.appendChild(actionRow);
+    }
+
+    this.contextEl.append(toggle, details);
+  }
+
+  appendFollowUpUser(message: string): void {
+    this.threadEl.hidden = false;
+    const userBubble = this.doc.createElement("div");
+    userBubble.className = "altview-local-ai-turn-user";
+    userBubble.textContent = message;
+
+    const answerWrap = this.doc.createElement("div");
+    answerWrap.className = "altview-local-ai-turn-assistant altview-local-ai-body";
+    const thinking = this.doc.createElement("p");
+    thinking.className = "altview-local-ai-status";
+    thinking.textContent = "Thinking…";
+    answerWrap.appendChild(thinking);
+
+    this.threadEl.append(userBubble, answerWrap);
+    this.activeFollowUpAnswerEl = answerWrap;
+    this.setStreaming(true);
+  }
+
+  updateFollowUpAnswer(fullText: string, serpResults: SerpResult[]): void {
+    if (!this.activeFollowUpAnswerEl) return;
+    renderMarkdownLite(
+      this.doc,
+      this.activeFollowUpAnswerEl,
+      fullText,
+      serpResults,
+      this.callbacks.onCitationClick,
+    );
+  }
+
+  finishFollowUpStream(): void {
+    this.setStreaming(false);
+    this.activeFollowUpAnswerEl = null;
+  }
+
+  renderError(message: string): void {
+    this.setStreaming(false);
+    const target = this.activeFollowUpAnswerEl ?? this.bodyEl;
+    target.textContent = "";
+    const p = this.doc.createElement("p");
+    p.className = "altview-local-ai-status";
+    p.textContent = message;
+    target.appendChild(p);
+    this.activeFollowUpAnswerEl = null;
+  }
+
+  destroy(): void {
+    this.root.remove();
+  }
+}
