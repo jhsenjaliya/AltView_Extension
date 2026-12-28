@@ -173,6 +173,7 @@ export class GoogleHeal {
       const outcome = held ? "verified" : "dropped";
       sendTelemetryError({
         category: "heal",
+        component: "google_heal",
         adapterId: "google-search-ai-overview",
         state: outcome,
         reason: null,
@@ -189,6 +190,7 @@ export class GoogleHeal {
         await this.runtime.afterApply(this.key, new Set());
         sendTelemetryError({
           category: "heal",
+          component: "google_heal",
           adapterId: "google-search-ai-overview",
           state: "dropped",
           reason: host.failed() ? "safety-failure" : "primary-restored",
@@ -219,6 +221,7 @@ export class GoogleHeal {
     if (outcome === "repaired" || outcome === "failed" || outcome === "too-many") {
       sendTelemetryError({
         category: "heal",
+        component: "google_heal",
         adapterId: "google-search-ai-overview",
         state: outcome,
         reason: this.settledDrift.failure,

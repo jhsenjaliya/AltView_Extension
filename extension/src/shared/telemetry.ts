@@ -2,14 +2,32 @@
  * Privacy-safe diagnostic and usage telemetry message helpers.
  *
  * Only content-free metadata (event/reason codes, hostname, coarse viewport bucket, extension
- * version, and aggregate usage counts) is ever sent — never search queries, URL paths, or page text.
+ * version, component/environment tags, and aggregate usage counts) is ever sent — never search
+ * queries, URL paths, or page text.
  */
 
 export const POSTHOG_API_KEY = "phc_o9nQDAQjEgsPcamE8pCnhv7ekA8CmA2VQXechLju9LA9";
 export const POSTHOG_CAPTURE_URL = "https://us.i.posthog.com/capture/";
+export const TELEMETRY_APP = "altview";
+export const TELEMETRY_SOURCE = "chrome_extension";
 export const TELEMETRY_STORAGE_KEY = "altview_telemetry_state";
 export const DAILY_REPORT_INTERVAL_MS = 24 * 60 * 60 * 1000;
 export const ERROR_DEDUPE_WINDOW_MS = 30 * 60 * 1000;
+export const PENDING_EVENT_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+export const MAX_PENDING_EVENTS = 10;
+export const MAX_FLUSH_PER_TRIGGER = 5;
+export const FETCH_TIMEOUT_MS = 5000;
+
+export type TelemetryEnvironment = "production" | "development" | "test";
+
+export type TelemetryComponent =
+  | "google_search_adapter"
+  | "google_heal"
+  | "saved_view"
+  | "site_adapter"
+  | "background_telemetry";
+
+export type TelemetrySeverity = "error" | "warning" | "info";
 
 export type TelemetryUsageKind = "google" | "adapter" | "saved_view";
 
@@ -18,6 +36,7 @@ export type TelemetryErrorCategory = "adapter_safety" | "adapter_declined" | "he
 export interface TelemetryUsageMessage {
   type: "ALTVIEW_TELEMETRY_USAGE";
   kind: TelemetryUsageKind;
+  component?: TelemetryComponent;
   adapterId?: string;
   hostname?: string;
 }
@@ -25,6 +44,7 @@ export interface TelemetryUsageMessage {
 export interface TelemetryErrorMessage {
   type: "ALTVIEW_TELEMETRY_ERROR";
   category: TelemetryErrorCategory;
+  component?: TelemetryComponent;
   adapterId: string;
   state: string;
   reason: string | null;

@@ -1135,6 +1135,7 @@ export class ContentRuntime {
         }
         sendTelemetryError({
           category: "adapter_safety",
+          component: adapter.id === "google-search-ai-overview" ? "google_search_adapter" : "site_adapter",
           adapterId: adapter.id,
           state: status.state,
           reason: status.reason,
@@ -1150,6 +1151,7 @@ export class ContentRuntime {
         this.reportedAdapterDecline = declineSignature;
         sendTelemetryError({
           category: "adapter_declined",
+          component: adapter.id === "google-search-ai-overview" ? "google_search_adapter" : "site_adapter",
           adapterId: adapter.id,
           state: status.state,
           reason: status.reason,
@@ -1379,6 +1381,9 @@ export class ContentRuntime {
                 this.reportedUsageHref = window.location.href;
                 sendTelemetryUsage({
                   kind: matchingAdapter.id === "google-search-ai-overview" ? "google" : "adapter",
+                  component: matchingAdapter.id === "google-search-ai-overview"
+                    ? "google_search_adapter"
+                    : "site_adapter",
                   adapterId: matchingAdapter.id,
                   hostname: window.location.hostname,
                 });

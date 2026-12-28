@@ -1221,7 +1221,11 @@ class LayoutEditor {
       if (this.retained.length > 0) this.heal.abortRepair();
       if (this.applied && this.retained.length > 0 && this.reportedUsageUrl !== this.lastUrl) {
         this.reportedUsageUrl = this.lastUrl;
-        sendTelemetryUsage({ kind: "saved_view", hostname: location.hostname });
+        sendTelemetryUsage({
+          kind: "saved_view",
+          component: "saved_view",
+          hostname: location.hostname,
+        });
       }
       if (this.healTargets.size) this.heal.scheduleIdle(() => void this.healIdle());
     }, anchorStats);
