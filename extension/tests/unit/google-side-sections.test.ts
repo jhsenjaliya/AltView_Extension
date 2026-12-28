@@ -40,7 +40,7 @@ describe("Google side column for extra sections", () => {
 
   it.each([
     ["Videos", "videos"], ["Short videos", "videos"], ["Popular products", "products"], ["More products", "products"],
-    ["Find related products & services", "products"], ["Top stories", "top-stories"], ["News", "top-stories"],
+    ["Find related products & services", "related"], ["Top stories", "top-stories"], ["News", "top-stories"],
     ["Latest news", "top-stories"], ["In the news", "top-stories"], ["Also in the news", "top-stories"],
     ["People also ask", "questions"],
     ["Images", "images"], ["What people are saying", "discussions"], ["Discussions and forums", "discussions"],
@@ -473,7 +473,8 @@ describe("Google side column for extra sections", () => {
     applyAndCheck();
 
     const side = document.getElementById("myspace-google-side")!;
-    expect(ids(side)).toEqual(["products-outer", "forums"]);
+    expect(ids(side)).toEqual(["forums"]);
+    expect(document.querySelector("#myspace-google-related-panel #products-outer")).not.toBeNull();
     expect(center.style.gridColumn).toBe("2 / span 12");
     expect(center.style.gridRow).toBe("2");
     expect(side.style.gridColumn).toBe("14 / -1");

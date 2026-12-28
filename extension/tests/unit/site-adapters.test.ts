@@ -1126,6 +1126,21 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
     expect(document.body.innerHTML).toBe(markup);
   });
 
+  it("includes Find related products & services alongside People also search for in the Related searches menu", () => {
+    adapter.configure({ ...SIDE_PREFERENCES, googleSearchAiOverviewSide: "right", googleSearchRelatedSearchesPopup: true });
+    const relatedProductsHtml =
+      '<div class="MjjYud" id="related-products"><div class="ULSxyf"><h2><style>.x{}</style>Find related products &amp; services</h2><p>Pipe wrench</p></div></div>';
+    document.getElementById("rso")!.insertAdjacentHTML("beforeend", relatedProductsHtml);
+    document.getElementById("center_col")!.insertAdjacentHTML("beforeend", `<div id="bres">${relatedSearchesHtml}</div>`);
+    const markup = document.body.innerHTML;
+    expect(adapter.apply(document, adapter.probe(document))).toBe(true);
+    const panel = document.getElementById("myspace-google-related-panel")!;
+    expect(panel.querySelector("#related-products")).not.toBeNull();
+    expect(panel.querySelector("#related-searches")).not.toBeNull();
+    adapter.restore();
+    expect(document.body.innerHTML).toBe(markup);
+  });
+
   it.each(["hidden", "article", "external", "empty"])("does not create a related-search rail from a %s candidate", (kind) => {
     adapter.configure(SIDE_PREFERENCES);
     document.body.innerHTML = relatedSearchPage;

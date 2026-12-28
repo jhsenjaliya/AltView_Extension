@@ -158,7 +158,7 @@ export class DetectionObservers {
               [el, ...Array.from(el.querySelectorAll('h2, h3, [role="heading"]'))].some(
                 (heading) =>
                   heading.matches('h2, h3, [role="heading"]') &&
-                  /^(?:people\s+also\s+(?:ask|search\s+for)|related\s+searches)$/i.test((heading.textContent || "").trim()),
+                  /^(?:people\s+also\s+(?:ask|search\s+for)|related\s+searches|find\s+related\s+products\s*(?:&|and)\s*services)$/i.test((heading.textContent || "").trim()),
               ) ||
               Boolean(
                 el.querySelector?.(

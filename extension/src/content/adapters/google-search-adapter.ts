@@ -2598,6 +2598,10 @@ export class GoogleSearchAdapter implements SiteAdapter {
   }
 
   private findRelatedSearchBlocks(doc: Document): HTMLElement[] {
+    const RELATED_MENU_HEADING =
+      /^(?:people\s+also\s+search\s+for|related\s+searches|find\s+related\s+products\s*(?:&|and)\s*services)$/i;
+    const RELATED_PRODUCTS_SERVICES_HEADING =
+      /^find\s+related\s+products\s*(?:&|and)\s*services$/i;
     const root = this.roleElement(doc, "resultsGrid") ?? this.roleElement(doc, "centerColumn") ?? doc.body;
     const blocks: HTMLElement[] = [];
     // The side column may sit outside #rcnt (positioned layouts) and can hold related searches
@@ -2606,11 +2610,14 @@ export class GoogleSearchAdapter implements SiteAdapter {
     for (const scope of scopes) {
       if (!scope) continue;
       for (const heading of scope.querySelectorAll<HTMLElement>('h2, h3, [role="heading"]')) {
-        const label = (heading.textContent || "").replace(/\s+/g, " ").trim();
-        if (!/^(?:people\s+also\s+search\s+for|related\s+searches)$/i.test(label)) continue;
+        const label = this.cleanHeadingText(heading).replace(/\s+/g, " ").trim();
+        if (!RELATED_MENU_HEADING.test(label)) continue;
+        const isRelatedProducts = RELATED_PRODUCTS_SERVICES_HEADING.test(label);
         if (this.relatedEdgePanel?.panel.contains(heading)) continue;
         if (heading.closest(".g, .tF2Cxc, [data-snc]")) continue;
-        let block = heading.parentElement;
+        let block = isRelatedProducts
+          ? (heading.closest<HTMLElement>(".ULSxyf, .MjjYud") ?? heading.parentElement)
+          : heading.parentElement;
         while (block && block !== doc.body &&
           !block.matches("#rcnt, #center_col, #search, #rso")) {
           if (this.relatedModules.has(block) || (this.mode === "custom-answers" && block === this.currentTarget)) break;
@@ -2618,18 +2625,22 @@ export class GoogleSearchAdapter implements SiteAdapter {
             block.querySelector(`${GOOGLE_AI_CONTENT}, .g, .tF2Cxc, [data-snc], #search, #rso`)) break;
           if (Array.from(block.querySelectorAll<HTMLElement>('h2, [role="heading"][aria-level="2"]')).some((title) =>
             this.isVisible(title) &&
-            !/^(?:people\s+also\s+search\s+for|related\s+searches)$/i.test((title.textContent || "").replace(/\s+/g, " ").trim()))) break;
-          const queries = new Set(Array.from(block.querySelectorAll<HTMLAnchorElement>("a[href]")).flatMap((link) => {
-            try {
-              const url = new URL(link.href, doc.baseURI);
-              const isSearchHost = url.origin === doc.location.origin || /(^|\.)google\.[a-z.]+$/.test(url.hostname);
-              const query = url.searchParams.get("q")?.trim();
-              return /^https?:$/.test(url.protocol) && isSearchHost && url.pathname === "/search" && query ? [query] : [];
-            } catch {
-              return [];
-            }
-          }));
-          if (queries.size >= 2 && this.isVisible(block) && hasRenderedContent(block)) {
+            !RELATED_MENU_HEADING.test(this.cleanHeadingText(title).replace(/\s+/g, " ").trim()))) break;
+          let qualifies = isRelatedProducts;
+          if (!qualifies) {
+            const queries = new Set(Array.from(block.querySelectorAll<HTMLAnchorElement>("a[href]")).flatMap((link) => {
+              try {
+                const url = new URL(link.href, doc.baseURI);
+                const isSearchHost = url.origin === doc.location.origin || /(^|\.)google\.[a-z.]+$/.test(url.hostname);
+                const query = url.searchParams.get("q")?.trim();
+                return /^https?:$/.test(url.protocol) && isSearchHost && url.pathname === "/search" && query ? [query] : [];
+              } catch {
+                return [];
+              }
+            }));
+            qualifies = queries.size >= 2;
+          }
+          if (qualifies && this.isVisible(block) && hasRenderedContent(block)) {
             // Take the wrappers that hold only this module, so no empty shell stays in the results.
             while (block.parentElement && block.parentElement.children.length === 1 &&
               !block.parentElement.matches("#rcnt, #center_col, #search, #rso, #botstuff, #bres, #rhs, #myspace-google-side, body")) {

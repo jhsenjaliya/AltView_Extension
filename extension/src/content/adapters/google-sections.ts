@@ -30,7 +30,7 @@ export const SIDE_SECTION_RULES: readonly SideSectionRule[] = [
   {
     kind: "products",
     priority: 3,
-    heading: /^(?:popular products|more products|products|find related products\s*(?:&|and)\s*services)$/i,
+    heading: /^(?:popular products|more products|products)$/i,
   },
   { kind: "top-stories", priority: 4, heading: /^(?:top stories|latest news|in the news|also in the news|news)$/i },
   { kind: "questions", priority: 5, heading: /^people also ask$/i },
@@ -45,7 +45,11 @@ export const SIDE_SECTION_RULES: readonly SideSectionRule[] = [
     priority: 8,
     heading: /^(?:songs|albums|movies|tv shows|books|podcasts|episodes|cast|tracks)$/i,
   },
-  { kind: "related", priority: 9, heading: /^(?:people also search for|related searches)$/i },
+  {
+    kind: "related",
+    priority: 9,
+    heading: /^(?:people also search for|related searches|find related products\s*(?:&|and)\s*services)$/i,
+  },
 ];
 
 // A query that asks for the section itself makes it the main answer, so it stays with results.
@@ -204,7 +208,9 @@ export function findSideSections(doc: Document, options: { skip?: (block: HTMLEl
         break;
       }
       if (sectionBlock.matches(NEVER_MOVED) || sectionBlock.querySelector(NEVER_MOVED) || !holdsOnly(sectionBlock, rule)) continue;
-      if (!isRendered(sectionBlock) || !hasRenderedContent(sectionBlock) || (rule.kind === "related" && !linksToSearches(doc, sectionBlock))) continue;
+      const isRelatedProducts = /^find related products\s*(?:&|and)\s*services$/i.test(headingText(heading).replace(/\s+/g, " ").trim());
+      if (!isRendered(sectionBlock) || !hasRenderedContent(sectionBlock) ||
+        (rule.kind === "related" && !isRelatedProducts && !linksToSearches(doc, sectionBlock))) continue;
       if (options.skip?.(sectionBlock)) continue;
       const candidate = sectionBlock;
       if (found.some((section) => section.block === candidate || section.block.contains(candidate) || candidate.contains(section.block))) {
