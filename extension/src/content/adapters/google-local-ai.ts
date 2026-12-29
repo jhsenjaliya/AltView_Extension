@@ -13,6 +13,7 @@ import { recordResultClick, recordSearchQuery } from "../../shared/local-search-
 import { extractSearchQuery } from "../local-ai-query";
 import { attachResultClickTracker, extractSerpEvidence, findSerpElementByIndex } from "../local-ai-serp";
 import { LocalAiOverviewView } from "../local-ai-view";
+import { LocalAiStatusIndicator } from "./local-ai-status-indicator";
 
 export type LocalAiUnavailableReason = "not-ready" | "unavailable" | "failed";
 
@@ -39,6 +40,7 @@ export class GoogleLocalAiController {
   private container: HTMLElement | null = null;
   private opts: MountLocalAiOptions | null = null;
   private view: LocalAiOverviewView | null = null;
+  private statusIndicator: LocalAiStatusIndicator | null = null;
   private port: chrome.runtime.Port | null = null;
   private settleTimer: ReturnType<typeof setTimeout> | null = null;
   private prepareTimer: ReturnType<typeof setTimeout> | null = null;
@@ -129,6 +131,7 @@ export class GoogleLocalAiController {
   }
 
   private revealViewForStream(): LocalAiOverviewView | null {
+    this.clearStatusIndicator();
     const isNew = this.view === null;
     const view = this.ensureView();
     if (!view) return null;
@@ -148,7 +151,18 @@ export class GoogleLocalAiController {
     return view;
   }
 
+  private showWarmingIndicator(): void {
+    if (!this.doc || this.view || this.statusIndicator || !this.mounted) return;
+    this.statusIndicator = new LocalAiStatusIndicator(this.doc, { phase: "warming" });
+  }
+
+  private clearStatusIndicator(): void {
+    this.statusIndicator?.destroy();
+    this.statusIndicator = null;
+  }
+
   private dismissSilently(reason: LocalAiUnavailableReason): void {
+    this.clearStatusIndicator();
     this.pendingContextSummary = null;
     this.activeRequestId = null;
     this.activeKind = null;
@@ -509,9 +523,12 @@ export class GoogleLocalAiController {
     const requestId = `req-${++this.requestCounter}`;
     this.activeRequestId = requestId;
     this.activeKind = "overview";
-    // Only show streaming status immediately when regenerating inside an already-visible card
+    // Only show streaming status immediately when regenerating inside an already-visible card;
+    // on initial load, show the compact toolbar indicator until the first chunk arrives.
     if (this.view) {
       this.view.beginOverviewStream();
+    } else {
+      this.showWarmingIndicator();
     }
 
     if (this.useTabRunner) {
@@ -634,6 +651,7 @@ export class GoogleLocalAiController {
       this.settleTimer = null;
     }
     this.clearPrepareTimer();
+    this.clearStatusIndicator();
     this.detachClickTracker?.();
     this.detachClickTracker = null;
     this.tabAbort?.abort();

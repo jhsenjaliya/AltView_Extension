@@ -112,12 +112,13 @@ describe("GoogleSearchAdapter Local AI Overview integration", () => {
     emitFromBg({ type: "AVAILABILITY", state: "available", historyConnected: false });
     await new Promise((r) => setTimeout(r, 20));
 
-    // Not mounted while waiting for the model to respond (never shows loading placeholder)
+    // Not mounted while waiting for the model to respond; shows toolbar indicator instead
     const startMsg = sentToBg.find((m) => m.type === "START");
     expect(startMsg).toBeDefined();
     expect(side?.querySelector("[data-altview-local-ai]")).toBeNull();
+    expect(document.getElementById("altview-local-ai-status")).not.toBeNull();
 
-    // Appears as soon as the first chunk streams in
+    // Appears as soon as the first chunk streams in and removes the getting-ready indicator
     const reqId = (startMsg as Extract<LocalAiClientMessage, { type: "START" }>).requestId;
     emitFromBg({
       type: "CONTEXT_SUMMARY",
@@ -132,6 +133,7 @@ describe("GoogleSearchAdapter Local AI Overview integration", () => {
     await new Promise((r) => setTimeout(r, 20));
 
     expect(side?.querySelector("[data-altview-local-ai]")?.textContent).toContain("Vitest is faster");
+    expect(document.getElementById("altview-local-ai-status")).toBeNull();
 
     // Regression check: our own <h2>AI Overview</h2> must never trigger native AI Overview self-invalidation
     const reprobe = adapter.probe(document);
@@ -181,16 +183,18 @@ describe("GoogleSearchAdapter Local AI Overview integration", () => {
       expect(adapter.apply(document, probe)).toBe(true);
       await new Promise((r) => setTimeout(r, 20));
 
-      // Dismissed while downloadable -> side host cleaned up, no card shown
+      // Dismissed while downloadable -> side host cleaned up, no card shown, toolbar indicator active
       expect(document.getElementById("myspace-google-side")).toBeNull();
+      expect(document.getElementById("altview-local-ai-status")).not.toBeNull();
       expect(adapter.probe(document).status).toBe("ineligible");
 
-      // Model becomes available -> preparer fires onAvailable via click + check
+      // Model becomes available -> preparer fires onAvailable via click + check and clears indicator
       modelState = "available";
       document.dispatchEvent(new MouseEvent("click", { bubbles: true }));
       await new Promise((r) => setTimeout(r, 30));
 
       expect(invalidate).toHaveBeenCalled();
+      expect(document.getElementById("altview-local-ai-status")).toBeNull();
       expect(adapter.probe(document).status).toBe("eligible");
     } finally {
       delete (globalThis as unknown as { LanguageModel?: unknown }).LanguageModel;

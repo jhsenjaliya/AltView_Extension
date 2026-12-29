@@ -7,6 +7,7 @@ import { AiOverviewExpander, GOOGLE_AI_ANSWER_EXPANDER } from "./google-ai-expan
 import { AiOverviewPin, PINNED_ATTRIBUTE } from "./google-ai-pin";
 import { GoogleLocalAiController } from "./google-local-ai";
 import { OnDeviceModelPreparer } from "./local-ai-preparer";
+import { LocalAiStatusIndicator } from "./local-ai-status-indicator";
 import { extractSearchQuery } from "../local-ai-query";
 import { attachResultClickTracker } from "../local-ai-serp";
 import { recordResultClick, recordSearchQuery } from "../../shared/local-search-log";
@@ -212,6 +213,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
   private knowledgePanelMode: UserPreferences["googleSearchKnowledgePanelMode"] = "above";
   private localAiController: GoogleLocalAiController | null = null;
   private readonly modelPreparer = new OnDeviceModelPreparer();
+  private preparingIndicator: LocalAiStatusIndicator | null = null;
   private localAiSettleMs: number | undefined;
   private localAiDismissedHref: string | null = null;
   private detachNativeClickTracker: (() => void) | null = null;
@@ -327,7 +329,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
       this.localAiOverviewEnabled = localAiOverview;
       this.knowledgePanelMode = knowledgePanelMode;
       this.localAiDismissedHref = null;
-      if (!localAiOverview) this.modelPreparer.stop();
+      if (!localAiOverview) this.stopModelPreparation();
     }
   }
 
@@ -1061,6 +1063,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
 
   /** Stops all scheduled work and runs every inverse operation whose ownership is established. */
   private teardown(): RestoreOutcome {
+    this.stopModelPreparation();
     this.localAiController?.unmount();
     this.localAiController = null;
     this.detachNativeClickTracker?.();
@@ -1128,7 +1131,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
     if (this.doc !== doc) {
       if (this.doc) {
         this.heal?.newPage();
-        this.modelPreparer.stop();
+        this.stopModelPreparation();
       }
       this.doc = doc;
       this.lastHref = href;
@@ -1142,7 +1145,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
     } else if (href !== this.lastHref) {
       this.lastHref = href;
       this.localAiDismissedHref = null;
-      this.modelPreparer.stop();
+      this.stopModelPreparation();
       this.lastDecline = null;
       this.expander.reset();
       delete doc.documentElement.dataset.myspaceAiOverviewExpanded;
@@ -1448,7 +1451,43 @@ export class GoogleSearchAdapter implements SiteAdapter {
     });
   }
 
+  private stopModelPreparation(): void {
+    this.modelPreparer.stop();
+    this.preparingIndicator?.destroy();
+    this.preparingIndicator = null;
+  }
+
+  private startModelPreparation(doc: Document, mountHref: string): void {
+    this.stopModelPreparation();
+    this.modelPreparer.start(
+      doc,
+      () => {
+        this.stopModelPreparation();
+        if (this.doc === doc && (doc.location?.href ?? "") === mountHref && this.localAiOverviewEnabled) {
+          this.localAiDismissedHref = null;
+          this.invalidate?.();
+        }
+      },
+      {
+        onProgress: (info) => {
+          if (this.doc !== doc || (doc.location?.href ?? "") !== mountHref || !this.localAiOverviewEnabled) {
+            return;
+          }
+          if (!this.preparingIndicator) {
+            this.preparingIndicator = new LocalAiStatusIndicator(doc, info);
+          } else {
+            this.preparingIndicator.update(info);
+          }
+          this.preparingIndicator.setOnClick(
+            info.phase === "downloadable" ? () => this.modelPreparer.triggerFromUserGesture() : null,
+          );
+        },
+      },
+    );
+  }
+
   private mountLocalAi(doc: Document, container: HTMLElement): void {
+    this.stopModelPreparation();
     this.localAiController?.unmount();
     const controller = new GoogleLocalAiController();
     const mountHref = doc.location?.href ?? "";
@@ -1463,12 +1502,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
             this.restore();
           }
           if (reason === "not-ready" && this.localAiOverviewEnabled) {
-            this.modelPreparer.start(doc, () => {
-              if (this.doc === doc && (doc.location?.href ?? "") === mountHref && this.localAiOverviewEnabled) {
-                this.localAiDismissedHref = null;
-                this.invalidate?.();
-              }
-            });
+            this.startModelPreparation(doc, mountHref);
           }
         }
       },

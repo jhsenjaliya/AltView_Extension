@@ -10,8 +10,13 @@ describe("OnDeviceModelPreparer", () => {
   it("triggers offline download on user gesture when downloadable and invokes onAvailable once ready", async () => {
     let state: "downloadable" | "downloading" | "available" = "downloadable";
     const destroy = vi.fn();
-    const create = vi.fn(async () => {
+    const create = vi.fn(async (opts: { monitor?: (target: EventTarget) => void }) => {
       state = "downloading";
+      const target = new EventTarget();
+      opts.monitor?.(target);
+      const ev = new Event("downloadprogress");
+      Object.defineProperty(ev, "loaded", { value: 0.65 });
+      target.dispatchEvent(ev);
       return { prompt: vi.fn(), destroy };
     });
 
@@ -22,18 +27,21 @@ describe("OnDeviceModelPreparer", () => {
 
     const doc = document.implementation.createHTMLDocument("Google");
     const onAvailable = vi.fn();
+    const onProgress = vi.fn();
     const preparer = new OnDeviceModelPreparer();
-    preparer.start(doc, onAvailable, { pollMs: 15, maxPolls: 10 });
+    preparer.start(doc, onAvailable, { pollMs: 15, maxPolls: 10, onProgress });
 
     await new Promise((r) => setTimeout(r, 10));
     expect(create).not.toHaveBeenCalled();
     expect(onAvailable).not.toHaveBeenCalled();
+    expect(onProgress).toHaveBeenCalledWith({ phase: "downloadable" });
 
     // User clicks on the page -> satisfies UserActivation and triggers offline create()
     doc.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     await new Promise((r) => setTimeout(r, 20));
     expect(create).toHaveBeenCalledTimes(1);
     expect(destroy).toHaveBeenCalledTimes(1);
+    expect(onProgress).toHaveBeenCalledWith({ phase: "downloading", progress: 0.65 });
     expect(onAvailable).not.toHaveBeenCalled();
 
     // Model finishes downloading in the background
