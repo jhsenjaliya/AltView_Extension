@@ -2605,7 +2605,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
     // Strategy 1: Dedicated Google AI Overview element IDs (#Odp5De, #eKIzJc)
     const odp5de = doc.getElementById("Odp5De");
     if (odp5de && (searchRoot.contains(odp5de) || doc.body.contains(odp5de))) {
-      if (!odp5de.closest(".myspace-ai-rail, .g, .tF2Cxc, [data-snc]")) {
+      if (!odp5de.closest(".myspace-ai-rail, .g, .tF2Cxc, [data-snc], [data-altview-local-ai]")) {
         if (this.isValidAiOverview(odp5de)) {
           results.push(odp5de);
         }
@@ -2613,7 +2613,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
     }
     const ekizjc = doc.getElementById("eKIzJc");
     if (ekizjc && !ekizjc.closest("#rso") && (searchRoot.contains(ekizjc) || doc.body.contains(ekizjc))) {
-      if (!ekizjc.closest(".myspace-ai-rail, .g, .tF2Cxc, [data-snc]")) {
+      if (!ekizjc.closest(".myspace-ai-rail, .g, .tF2Cxc, [data-snc], [data-altview-local-ai]")) {
         if (this.isValidAiOverview(ekizjc) && !this.isContainedOrContains(ekizjc, results)) {
           results.push(ekizjc);
         }
@@ -2623,7 +2623,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
     // Strategy 2: Fixture / canonical container id (#ai-overview-block)
     const fixtureBlock = doc.getElementById("ai-overview-block");
     if (fixtureBlock && (searchRoot.contains(fixtureBlock) || doc.body.contains(fixtureBlock))) {
-      if (!fixtureBlock.closest(".myspace-ai-rail, .g, .tF2Cxc, [data-snc]")) {
+      if (!fixtureBlock.closest(".myspace-ai-rail, .g, .tF2Cxc, [data-snc], [data-altview-local-ai]")) {
         if (this.isValidAiOverview(fixtureBlock)) {
           results.push(fixtureBlock);
         }
@@ -2645,7 +2645,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
       for (const match of matches) {
         const explicit = match.matches('.ai-overview-container, [data-attrid="AIOverview"], [data-component="uni-ai-generated-summary"]');
         if (
-          match.closest(".myspace-ai-rail, .g, .tF2Cxc, [data-snc]") ||
+          match.closest(".myspace-ai-rail, .g, .tF2Cxc, [data-snc], [data-altview-local-ai]") ||
           (!explicit && match.closest("#rhs, #rso"))
         ) {
           continue;
@@ -2662,7 +2662,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
     // the "Featured results" card within #rso. Only the answer component moves; native pictures
     // and independent result modules remain with search results.
     for (const answer of Array.from(searchRoot.querySelectorAll<HTMLElement>(".hdzaWe"))) {
-      if (answer.closest(".myspace-ai-rail, .g, .tF2Cxc, [data-snc]")) {
+      if (answer.closest(".myspace-ai-rail, .g, .tF2Cxc, [data-snc], [data-altview-local-ai]")) {
         continue;
       }
       if (!answer.querySelector(GOOGLE_AI_ANSWER_EXPANDER)) {
@@ -2694,6 +2694,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
     for (const el of elements) {
       if (
         el.closest(".myspace-ai-rail") ||
+        el.closest("[data-altview-local-ai]") ||
         el.closest(".g, .tF2Cxc, [data-snc]")
       ) {
         continue;

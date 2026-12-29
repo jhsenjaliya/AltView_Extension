@@ -115,6 +115,11 @@ describe("GoogleSearchAdapter Local AI Overview integration", () => {
     expect(side?.querySelector("[data-altview-local-ai]")).not.toBeNull();
     expect(sentToBg.some((m) => m.type === "START" && m.query === "vitest vs jest performance")).toBe(true);
 
+    // Regression check: our own <h2>AI Overview</h2> must never trigger native AI Overview self-invalidation
+    const reprobe = adapter.probe(document);
+    expect(reprobe.status).toBe("eligible");
+    expect(reprobe.reason).toBe("transformed");
+
     // Restore cleanly removes Local AI Overview and sends ABORT
     adapter.restore();
     expect(document.querySelector("[data-altview-local-ai]")).toBeNull();

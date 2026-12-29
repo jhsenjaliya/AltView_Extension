@@ -8,7 +8,7 @@ const __dirname = path.dirname(__filename);
 const root = path.resolve(__dirname, "..");
 const dist = path.join(root, "dist");
 
-const STATIC_FILES = ["manifest.json", "config.html", "assets"];
+const STATIC_FILES = ["manifest.json", "config.html", "offscreen.html", "assets"];
 // Only the icon set the manifest references ships; store screenshots and alternative
 // icon sets stay in the repo for the listing and design work.
 const SHIPPED_ASSETS = ["assets/icons/altview"];
@@ -44,6 +44,7 @@ async function buildAll() {
       options: path.join(root, "src/settings/options.ts"),
       authoring: path.join(root, "src/content/layout-authoring.ts"),
       early: path.join(root, "src/content/early-inject.ts"),
+      offscreen: path.join(root, "src/offscreen/local-ai-offscreen.ts"),
     },
     outdir: dist,
     bundle: true,

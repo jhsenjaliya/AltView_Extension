@@ -106,6 +106,8 @@ export class DetectionObservers {
   }
 
   private isInjectedNode(node: Node | null): boolean {
+    const target = node && node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
+    if (this.matchesNodeOrAncestor(target, "[data-altview-local-ai]")) return true;
     return this.matchesNodeOrAncestor(
       node,
       "[data-myspace-assistant], [data-myspace-assistant-debug], [data-myspace-managed], .myspace-ai-rail",
@@ -113,6 +115,8 @@ export class DetectionObservers {
   }
 
   private isExtensionOverlayNode(node: Node | null): boolean {
+    const target = node && node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
+    if (this.matchesNodeOrAncestor(target, "[data-altview-local-ai]")) return true;
     return this.matchesNodeOrAncestor(
       node,
       "[data-myspace-assistant], [data-myspace-assistant-debug], #myspace-google-search-options, #myspace-google-side, .myspace-ai-rail",

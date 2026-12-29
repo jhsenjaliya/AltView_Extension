@@ -16,7 +16,8 @@
     "storage",
     "sidePanel",
     "scripting",
-    "activeTab"
+    "activeTab",
+    "offscreen"
   ],
   "optional_permissions": [
     "userScripts",
