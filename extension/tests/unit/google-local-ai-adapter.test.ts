@@ -163,6 +163,40 @@ describe("GoogleSearchAdapter Local AI Overview integration", () => {
     expect(adapter.probe(document).status).toBe("ineligible");
   });
 
+  it("triggers offline preparation when downloadable and re-enables Local AI Overview once available", async () => {
+    let modelState: "downloadable" | "available" = "downloadable";
+    (globalThis as unknown as { LanguageModel: unknown }).LanguageModel = {
+      availability: vi.fn(async () => modelState),
+      create: vi.fn(async () => ({ prompt: vi.fn(), destroy: vi.fn() })),
+    };
+
+    try {
+      installMockChromePort();
+      renderGooglePage();
+      const invalidate = vi.fn();
+      adapter.setInvalidationHandler(invalidate);
+      adapter.configure({ ...DEFAULT_PREFERENCES, googleSearchLocalAiOverview: true });
+
+      const probe = adapter.probe(document);
+      expect(adapter.apply(document, probe)).toBe(true);
+      await new Promise((r) => setTimeout(r, 20));
+
+      // Dismissed while downloadable -> side host cleaned up, no card shown
+      expect(document.getElementById("myspace-google-side")).toBeNull();
+      expect(adapter.probe(document).status).toBe("ineligible");
+
+      // Model becomes available -> preparer fires onAvailable via click + check
+      modelState = "available";
+      document.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 30));
+
+      expect(invalidate).toHaveBeenCalled();
+      expect(adapter.probe(document).status).toBe("eligible");
+    } finally {
+      delete (globalThis as unknown as { LanguageModel?: unknown }).LanguageModel;
+    }
+  });
+
   it("does not show an error card and tears down side host if generation fails before first chunk", async () => {
     const { sentToBg, emitFromBg } = installMockChromePort();
     renderGooglePage();

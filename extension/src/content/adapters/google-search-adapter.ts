@@ -6,6 +6,7 @@ import { GoogleEdgePanel, HOVER_CLOSE_DELAY_MS } from "./google-edge-panel";
 import { AiOverviewExpander, GOOGLE_AI_ANSWER_EXPANDER } from "./google-ai-expansion";
 import { AiOverviewPin, PINNED_ATTRIBUTE } from "./google-ai-pin";
 import { GoogleLocalAiController } from "./google-local-ai";
+import { OnDeviceModelPreparer } from "./local-ai-preparer";
 import { extractSearchQuery } from "../local-ai-query";
 import { attachResultClickTracker } from "../local-ai-serp";
 import { recordResultClick, recordSearchQuery } from "../../shared/local-search-log";
@@ -210,6 +211,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
   private localAiOverviewEnabled = true;
   private knowledgePanelMode: UserPreferences["googleSearchKnowledgePanelMode"] = "above";
   private localAiController: GoogleLocalAiController | null = null;
+  private readonly modelPreparer = new OnDeviceModelPreparer();
   private localAiSettleMs: number | undefined;
   private localAiDismissedHref: string | null = null;
   private detachNativeClickTracker: (() => void) | null = null;
@@ -325,6 +327,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
       this.localAiOverviewEnabled = localAiOverview;
       this.knowledgePanelMode = knowledgePanelMode;
       this.localAiDismissedHref = null;
+      if (!localAiOverview) this.modelPreparer.stop();
     }
   }
 
@@ -1123,7 +1126,10 @@ export class GoogleSearchAdapter implements SiteAdapter {
   private enterDocument(doc: Document): void {
     const href = doc.location?.href ?? "";
     if (this.doc !== doc) {
-      if (this.doc) this.heal?.newPage();
+      if (this.doc) {
+        this.heal?.newPage();
+        this.modelPreparer.stop();
+      }
       this.doc = doc;
       this.lastHref = href;
       this.localAiDismissedHref = null;
@@ -1136,6 +1142,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
     } else if (href !== this.lastHref) {
       this.lastHref = href;
       this.localAiDismissedHref = null;
+      this.modelPreparer.stop();
       this.lastDecline = null;
       this.expander.reset();
       delete doc.documentElement.dataset.myspaceAiOverviewExpanded;
@@ -1449,11 +1456,19 @@ export class GoogleSearchAdapter implements SiteAdapter {
       prepend: true,
       recordCreated: (el) => this.ledger.recordCreatedElement(el),
       settleMs: this.localAiSettleMs,
-      onUnavailable: () => {
+      onUnavailable: (reason) => {
         if (this.localAiController === controller) {
           this.localAiDismissedHref = mountHref;
           if (!this.sideSections.size && !this.relatedModules.size) {
             this.restore();
+          }
+          if (reason === "not-ready" && this.localAiOverviewEnabled) {
+            this.modelPreparer.start(doc, () => {
+              if (this.doc === doc && (doc.location?.href ?? "") === mountHref && this.localAiOverviewEnabled) {
+                this.localAiDismissedHref = null;
+                this.invalidate?.();
+              }
+            });
           }
         }
       },

@@ -14,11 +14,13 @@ import { extractSearchQuery } from "../local-ai-query";
 import { attachResultClickTracker, extractSerpEvidence, findSerpElementByIndex } from "../local-ai-serp";
 import { LocalAiOverviewView } from "../local-ai-view";
 
+export type LocalAiUnavailableReason = "not-ready" | "unavailable" | "failed";
+
 export interface MountLocalAiOptions {
   prepend?: boolean;
   recordCreated: (el: HTMLElement) => void;
   settleMs?: number;
-  onUnavailable?: () => void;
+  onUnavailable?: (reason: LocalAiUnavailableReason) => void;
 }
 
 const DEFAULT_SETTLE_MS = 350;
@@ -146,13 +148,13 @@ export class GoogleLocalAiController {
     return view;
   }
 
-  private dismissSilently(): void {
+  private dismissSilently(reason: LocalAiUnavailableReason): void {
     this.pendingContextSummary = null;
     this.activeRequestId = null;
     this.activeKind = null;
     this.view?.destroy();
     this.view = null;
-    this.opts?.onUnavailable?.();
+    this.opts?.onUnavailable?.(reason);
   }
 
   private clearPrepareTimer(): void {
@@ -183,7 +185,7 @@ export class GoogleLocalAiController {
           }
           if (!this.useTabRunner && this.activeRequestId) {
             if (!this.view) {
-              this.dismissSilently();
+              this.dismissSilently("failed");
             } else {
               this.activeRequestId = null;
               this.activeKind = null;
@@ -225,7 +227,7 @@ export class GoogleLocalAiController {
   private handleAvailability(state: "available" | "downloadable" | "downloading" | "unavailable"): void {
     // Only show Local AI Overview when the on-device model is actually available & ready
     if (state !== "available") {
-      this.dismissSilently();
+      this.dismissSilently(state === "unavailable" ? "unavailable" : "not-ready");
       return;
     }
     this.startSearchLogging();
@@ -300,7 +302,7 @@ export class GoogleLocalAiController {
     if (msg.type === "DONE") {
       if (this.activeKind === "overview") {
         if (!this.view) {
-          this.dismissSilently();
+          this.dismissSilently("failed");
           return;
         }
         this.view.finishOverviewStream();
@@ -315,7 +317,7 @@ export class GoogleLocalAiController {
     if (msg.type === "ERROR") {
       this.clearPrepareTimer();
       if (!this.view) {
-        this.dismissSilently();
+        this.dismissSilently("failed");
         return;
       }
       this.view.renderError(msg.message);
@@ -392,7 +394,7 @@ export class GoogleLocalAiController {
       if (!abort.signal.aborted && this.mounted && this.activeRequestId === requestId) {
         if (!emitted) {
           if (!this.view) {
-            this.dismissSilently();
+            this.dismissSilently("failed");
           } else {
             this.view.renderError("On-device AI returned an empty response. Try clicking ↻ to regenerate.");
             this.activeRequestId = null;
@@ -408,7 +410,7 @@ export class GoogleLocalAiController {
       if (abort.signal.aborted || !this.mounted || this.activeRequestId !== requestId) return;
       console.warn("[AltView LocalAI] tab overview failed:", error);
       if (!this.view) {
-        this.dismissSilently();
+        this.dismissSilently("failed");
       } else {
         const msg = error instanceof Error ? error.message : "Failed to generate Local AI Overview.";
         this.view.renderError(msg, { showSettings: msg.includes("Settings") || msg.includes("timed out") });
@@ -549,7 +551,7 @@ export class GoogleLocalAiController {
     });
     if (!posted) {
       if (!this.view) {
-        this.dismissSilently();
+        this.dismissSilently("failed");
       } else {
         this.activeRequestId = null;
         this.activeKind = null;
