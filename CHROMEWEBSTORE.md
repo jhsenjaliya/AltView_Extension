@@ -1,6 +1,6 @@
 # Chrome Web Store listing — AltView
 
-Last updated: 2026-12-27 · Extension version: 0.2.0
+Last updated: 2026-12-28 · Extension version: 0.3.0
 
 Copy each field into the Chrome Web Store Developer Dashboard. Items marked **TODO** still need
 the publisher. Current release status: [docs/chrome-web-store-release-readiness.md](docs/chrome-web-store-release-readiness.md).
@@ -17,8 +17,10 @@ Altview offers customized layout for power users.
 ```text
 Customize webpage layouts in your own browser. AltView ships with a built-in side-by-side layout for Google Search and lets you create, save, and replay your own custom layouts on websites you visit.
 
-Built-in Google Search layout
+Built-in Google Search layout & Local AI Overview
 • Moves Google's AI Overview into its own column — on the right by default, or on the left if you prefer.
+• Local AI Overview (on-device): when Google doesn't show a native AI Overview, AltView automatically generates a concise, citation-linked summary right in the side column using Chrome's built-in LanguageModel API — grounded in the current search results, your local search/click context, and optional Chrome browsing history, with an interactive follow-up chat box and expandable Context drawer. Everything runs strictly on-device (never sent to any remote server).
+• Configurable Knowledge Panel placement: show Local AI Overview above Google's Knowledge Panel or keep the Knowledge Panel only.
 • Gathers extra sections such as videos, products, People also ask and related searches into the side column, puts them in dropdowns on Google's Tools row, or leaves them in place.
 • Hides Google's separate AI source cards by default (sources stay linked inside the AI Overview), with a toggle to show them again.
 • Supports compact or native result text and an optional wider layout on large screens.
@@ -63,12 +65,13 @@ AltView customizes webpage layouts in the user's browser — providing a built-i
 | `activeTab` | Reads the active tab's URL when the user clicks the AltView toolbar icon so the Configuration Center can show controls for that site and request per-site host permission if the user chooses to create a layout there. |
 | `scripting` | Injects the bundled `authoring.js` script on demand when the user clicks "Create layout" or revisits a URL with a saved custom layout, inserts/removes optional per-site user CSS when Advanced Editing is enabled, and cleans up legacy script registrations on update. All extension scripts are packaged locally; no remote code is downloaded or executed. |
 | `userScripts` (optional) | Only requested at runtime if the user explicitly turns on Advanced Editing for per-site JavaScript, allowing their own locally saved scripts to run safely in Chrome's isolated `USER_SCRIPT` world. |
+| `history` (optional) | Only requested at runtime if the user explicitly enables "Use Chrome browsing history" in Settings to improve local relevance for on-device Local AI Overviews. Queried and used strictly on-device; never synced or transmitted to any server. |
 | `optional_host_permissions`: `https://*/*`, `http://*/*` | Requested per site only when the user explicitly clicks "Create layout" or saves enabled custom CSS/JS for that site, so saved layouts and styles can replay automatically on future visits without requiring broad host permissions at install time. Built-in layouts on Google Search, Vedapath, and Reddit use static `content_scripts` matches. |
 
 **Remote code:** No, I am not using remote code. All JavaScript is packaged in the extension. (A build-time option can fetch a JSON catalog of display text; it is not configured in store builds and never contains code.)
 
 **Data usage — what user data do you collect?**
-Review and select only the categories matching the anonymous PostHog diagnostic & usage reporting disclosed in [PRIVACY.md](PRIVACY.md) (e.g., anonymous diagnostic/crash/usage telemetry tied to a random per-install ID; no search queries, full URLs, page content, personal info, or browsing history). Confirm the exact Chrome Web Store dashboard checkboxes before certifying.
+Review and select only the categories matching the anonymous PostHog diagnostic & usage reporting disclosed in [PRIVACY.md](PRIVACY.md) (e.g., anonymous diagnostic/crash/usage telemetry tied to a random per-install ID; no search queries, full URLs, page content, personal info, or browsing history). Local AI Overview's bounded search log (`chrome.storage.local`) and optional `chrome.history` lookups stay strictly on-device and are never transmitted or collected by AltView. Confirm the exact Chrome Web Store dashboard checkboxes before certifying.
 
 **Certifications** (tick all three):
 
@@ -88,7 +91,7 @@ Review and select only the categories matching the anonymous PostHog diagnostic 
 
 - **Publisher name:** AltView
 - **Contact email:** jaysen@apache.org (must be verified in the dashboard)
-- **TODO:** confirm 2-Step Verification, trader / non-trader declaration, and publish the updated `PRIVACY.md` to `https://jhsenjaliya.github.io/AltView/privacy/`.
+- **TODO:** confirm 2-Step Verification, trader / non-trader declaration, and publish the updated `PRIVACY.md` (effective December 28, 2026) to `https://jhsenjaliya.github.io/AltView/privacy/`.
 
 ## Graphics and assets
 
@@ -113,15 +116,17 @@ Paste into the dashboard's test instructions field:
 No account or login is needed.
 1. In a wide Chrome window, open https://www.google.com/search?q=how+solar+panels+work&hl=en
    When Google provides an AI Overview on a supported All results page, it appears to the right of the regular results by default. If needed, try https://www.google.com/search?q=why+do+cats+purr&hl=en .
-2. Click the AltView toolbar icon to open the side panel. With google.com selected, switch the AI Overview to Left, change "Extra sections", and turn "Search split view" off and on; open Google tabs update immediately.
-3. On any webpage (for example https://example.com or a Reddit post), click "Create layout" in the side panel, select a block to hide or reposition, and save the layout. Reload the page to confirm the custom layout replays automatically, then choose "Original website" to restore the native layout.
-4. In the side panel, "Diagnostic reporting" (under General) can be turned off to stop all anonymous PostHog diagnostic/usage requests.
-5. Turn the top "On/Off" switch off; the page's normal layout returns without a reload.
+2. On a Google Search query where Google does not display an AI Overview (and Chrome's on-device AI is available), AltView automatically generates a Local AI Overview card in the side column with clickable result citations, an expandable "Context" drawer, and a follow-up chat input at the bottom — all running strictly on-device.
+3. Click the AltView toolbar icon to open the side panel. With google.com selected, switch the AI Overview to Left, adjust "Extra sections" or "Knowledge Panel" placement, toggle "Local AI Overview", or opt into "Use Chrome browsing history"; open Google tabs update immediately.
+4. On any webpage (for example https://example.com or a Reddit post), click "Create layout" in the side panel, select a block to hide or reposition, and save the layout. Reload the page to confirm the custom layout replays automatically, then choose "Original website" to restore the native layout.
+5. In the side panel, "Diagnostic reporting" (under General) can be turned off to stop all anonymous PostHog diagnostic/usage requests.
+6. Turn the top "On/Off" switch off; the page's normal layout returns without a reload.
 ```
 
 ## Version history
 
 | Version | Date | Changes | Status |
 | --- | --- | --- | --- |
-| 0.2.0 | 2026-12-27 | Custom visual layout editor for any website, pre-paint CSS fast path, Reddit SPA & sidebar anchoring/persistence fixes, self-healing drifted layouts, streamlined side panel UI, and opt-out anonymous PostHog diagnostic & daily usage reporting. | Release candidate |
+| 0.3.0 | 2026-12-28 | On-device Local AI Overview with follow-up chat, clickable SERP citations, local search/click context and optional Chrome browsing history, configurable Knowledge Panel placement, per-site optional host permissions, and resource/telemetry hardening. | Release candidate |
+| 0.2.0 | 2026-12-27 | Custom visual layout editor for any website, pre-paint CSS fast path, Reddit SPA & sidebar anchoring/persistence fixes, self-healing drifted layouts, streamlined side panel UI, and opt-out anonymous PostHog diagnostic & daily usage reporting. | Superseded |
 | 0.1.0 | 2026-11-27 | First release: Google Search AI Overview side-by-side layout with configurable side, extra sections, source cards, text size and content space. | Superseded |

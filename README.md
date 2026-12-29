@@ -19,6 +19,11 @@ Website: <https://jhsenjaliya.github.io/AltView/> · Privacy policy: <https://jh
 
 - **AI Overview beside the results.** The AI Overview moves into its own column, on the right
   by default. You can switch it to the left.
+- **Local AI Overview (on-device).** When Google does not show a native AI Overview, AltView
+  can synthesize an on-device overview directly in Chrome using Chrome's built-in model—grounded
+  in the page's results, clickable citations, your local search/click history, and optional Chrome
+  browsing history, with an interactive follow-up chat input at the bottom. Everything stays
+  strictly on-device.
 - **Extra sections out of the way.** Videos, products, People also ask and similar blocks move
   into the side column (default), into dropdowns on Google's Tools row, or stay where Google put
   them.
@@ -32,8 +37,9 @@ Website: <https://jhsenjaliya.github.io/AltView/> · Privacy policy: <https://jh
   domains. If a page doesn't look like a layout it recognises, or a change fails, it leaves the
   page exactly as Google made it and shows a **!** badge on its toolbar icon for that tab. Turning
   AltView off restores Google's own layout without a reload.
-- **Local only.** AltView makes no network requests of its own. Settings live in Chrome
-  storage. See [PRIVACY.md](PRIVACY.md).
+- **On-device privacy.** Local AI Overviews, search logs, and optional Chrome history run strictly
+  on-device and never leave your browser. By default, AltView sends anonymous layout-error and
+  daily usage counts to PostHog (toggleable in Settings). See [PRIVACY.md](PRIVACY.md).
 
 ## Configuration
 
@@ -50,6 +56,9 @@ Every change saves immediately and applies to open Google tabs live; there is no
 | **AI source cards** | Hide separate source cards / Show native source cards | Hide |
 | **Search result text** | Slightly compact / Native Google size | Slightly compact |
 | **Maximize content space** | On / Off | Off |
+| **Local AI Overview** | On / Off | On |
+| **Knowledge Panel** | Show above / Keep only | Show above |
+| **Use Chrome browsing history** | On / Off (optional `history` permission) | Off |
 
 The Google layout options appear whenever `google.com` is selected.
 

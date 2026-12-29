@@ -1,8 +1,8 @@
 # AltView Privacy Policy
 
-Effective date: December 27, 2026
+Effective date: December 28, 2026
 
-This policy covers the AltView Chrome extension, version 0.2.0 and later. It is published at
+This policy covers the AltView Chrome extension, version 0.3.0 and later. It is published at
 <https://jhsenjaliya.github.io/AltView/privacy/>.
 
 ## Summary
