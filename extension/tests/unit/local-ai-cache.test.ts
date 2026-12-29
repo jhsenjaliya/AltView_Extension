@@ -104,4 +104,43 @@ describe("local-ai-cache", () => {
       await readCachedOverview(`query ${LOCAL_AI_QUERY_CACHE_MAX_ENTRIES + 4}`, true, 60, 2_000),
     ).toBeNull();
   });
+
+  it("falls back to chrome.runtime.sendMessage when chrome.storage.session is unavailable in content scripts", async () => {
+    const messages: Array<Record<string, unknown>> = [];
+    (globalThis as unknown as { chrome?: unknown }).chrome = {
+      extension: { inIncognitoContext: false },
+      runtime: {
+        sendMessage: async (msg: Record<string, unknown>) => {
+          messages.push(msg);
+          if (msg.action === "get") {
+            return {
+              entry: {
+                text: "From background cache [1].",
+                serpResults: [],
+                contextSummary: null,
+                turns: [],
+                cachedAt: 1_000,
+              },
+            };
+          }
+          return { ok: true };
+        },
+      },
+    };
+
+    const hit = await readCachedOverview("vitest", true, 60, 2_000);
+    expect(hit?.text).toBe("From background cache [1].");
+
+    await writeCachedOverview(
+      "vitest",
+      true,
+      { text: "Updated [1].", serpResults: [], contextSummary: null, turns: [] },
+      60,
+      3_000,
+    );
+    await deleteCachedOverview("vitest", true);
+    await clearLocalAiQueryCache();
+
+    expect(messages.map((m) => m.action)).toEqual(["get", "set", "delete", "clear"]);
+  });
 });

@@ -2,6 +2,7 @@ import type { ContextSummaryItem, SerpResult } from "./local-ai-protocol";
 
 export const LOCAL_AI_QUERY_CACHE_KEY = "altview_local_ai_query_cache";
 export const LOCAL_AI_QUERY_CACHE_MAX_ENTRIES = 25;
+export const LOCAL_AI_CACHE_MESSAGE_TYPE = "ALTVIEW_LOCAL_AI_CACHE";
 
 export interface StoredLocalAiCacheEntry {
   text: string;
@@ -41,8 +42,29 @@ function isIncognitoContext(): boolean {
   }
 }
 
+function canSendRuntimeMessage(): boolean {
+  try {
+    return typeof chrome !== "undefined" && typeof chrome.runtime?.sendMessage === "function";
+  } catch {
+    return false;
+  }
+}
+
+async function sendCacheMessage<T>(payload: Record<string, unknown>): Promise<T | null> {
+  if (!canSendRuntimeMessage()) return null;
+  try {
+    const res = await chrome.runtime.sendMessage({
+      type: LOCAL_AI_CACHE_MESSAGE_TYPE,
+      ...payload,
+    });
+    return (res ?? null) as T | null;
+  } catch {
+    return null;
+  }
+}
+
 export function hasSessionQueryCache(): boolean {
-  return !isIncognitoContext() && sessionStorageArea() !== null;
+  return !isIncognitoContext() && (sessionStorageArea() !== null || canSendRuntimeMessage());
 }
 
 export function buildQueryCacheKey(query: string, useHistory: boolean): string {
@@ -91,6 +113,16 @@ export async function readCachedOverview(
   if (isIncognitoContext() || ttlMinutes <= 0) return null;
   const key = buildQueryCacheKey(query, useHistory);
   if (key.startsWith("|")) return null;
+  if (!sessionStorageArea()) {
+    const res = await sendCacheMessage<{ entry?: StoredLocalAiCacheEntry | null }>({
+      action: "get",
+      query,
+      useHistory,
+      ttlMinutes,
+      now,
+    });
+    return res?.entry ?? null;
+  }
   const map = await readCacheMap();
   const entry = map[key];
   if (!entry || typeof entry.text !== "string" || !entry.text.trim()) return null;
@@ -113,6 +145,17 @@ export async function writeCachedOverview(
   if (isIncognitoContext() || ttlMinutes <= 0 || !entry.text.trim()) return;
   const key = buildQueryCacheKey(query, useHistory);
   if (key.startsWith("|")) return;
+  if (!sessionStorageArea()) {
+    await sendCacheMessage({
+      action: "set",
+      query,
+      useHistory,
+      entry,
+      ttlMinutes,
+      now,
+    });
+    return;
+  }
   const map = await readCacheMap();
   map[key] = { ...entry, cachedAt: now };
   await writeCacheMap(pruneMap(map));
@@ -122,6 +165,10 @@ export async function deleteCachedOverview(query: string, useHistory: boolean): 
   if (isIncognitoContext()) return;
   const key = buildQueryCacheKey(query, useHistory);
   if (key.startsWith("|")) return;
+  if (!sessionStorageArea()) {
+    await sendCacheMessage({ action: "delete", query, useHistory });
+    return;
+  }
   const map = await readCacheMap();
   if (!(key in map)) return;
   delete map[key];
@@ -130,7 +177,10 @@ export async function deleteCachedOverview(query: string, useHistory: boolean): 
 
 export async function clearLocalAiQueryCache(): Promise<void> {
   const area = sessionStorageArea();
-  if (!area) return;
+  if (!area) {
+    await sendCacheMessage({ action: "clear" });
+    return;
+  }
   try {
     await area.remove(LOCAL_AI_QUERY_CACHE_KEY);
   } catch {

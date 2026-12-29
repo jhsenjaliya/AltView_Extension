@@ -369,6 +369,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
       this.localAiOverviewEnabled = localAiOverview;
       this.knowledgePanelMode = knowledgePanelMode;
       this.aiOverviewWidthPx = overviewWidthPx;
+      this.initialAutoOverviewWidthPx = null;
       this.localAiDismissedHref = null;
       if (!localAiOverview) this.stopModelPreparation();
     }
@@ -1122,7 +1123,6 @@ export class GoogleSearchAdapter implements SiteAdapter {
     this.resizeHandles?.destroy();
     this.resizeHandles = null;
     this.lastAppliedViewportWidth = 0;
-    this.initialAutoOverviewWidthPx = null;
     this.stopModelPreparation();
     this.localAiController?.unmount();
     this.localAiController = null;
@@ -1441,10 +1441,14 @@ export class GoogleSearchAdapter implements SiteAdapter {
           this.applyCustomOverviewWidth(doc, this.aiOverviewWidthPx);
         } else if (this.recenterLayout) {
           this.recenterLayout();
-        } else if (prevWidth > 0 && Math.abs(win.innerWidth - prevWidth) >= 20 && this.mode === "ai-overview") {
-          this.invalidate?.();
-          return;
         } else {
+          if (this.initialAutoOverviewWidthPx !== null && this.sideHost?.isConnected) {
+            this.ledger.setStyle(this.sideHost, "max-width", `${this.initialAutoOverviewWidthPx}px`, "important");
+          }
+          if (prevWidth > 0 && Math.abs(win.innerWidth - prevWidth) >= 20 && this.mode === "ai-overview") {
+            this.invalidate?.();
+            return;
+          }
           this.resizeHandles?.sync();
         }
       }
@@ -1720,7 +1724,10 @@ export class GoogleSearchAdapter implements SiteAdapter {
       this.ledger.setStyle(host, "align-self", "start", "important");
       this.ledger.setStyle(host, "min-width", "0", "important");
       this.ledger.setStyle(host, "width", "100%", "important");
-      this.ledger.setStyle(host, "max-width", !placeLeft && this.maximizeContentSpace ? "none" : `${maxWidthPx}px`, "important");
+      const autoMax = this.initialAutoOverviewWidthPx !== null
+        ? `${this.initialAutoOverviewWidthPx}px`
+        : (!placeLeft && this.maximizeContentSpace ? "none" : `${maxWidthPx}px`);
+      this.ledger.setStyle(host, "max-width", autoMax, "important");
       this.ledger.setStyle(host, "margin-left", "0", "important");
       if (placeLeft) {
         this.leftOverviewPane = host;
@@ -1805,9 +1812,14 @@ export class GoogleSearchAdapter implements SiteAdapter {
       const x = isRoot ? -win.scrollX : (origin?.left ?? 0) + (parent?.clientLeft ?? 0) - (parent?.scrollLeft ?? 0);
       const y = isRoot ? -win.scrollY : (origin?.top ?? 0) + (parent?.clientTop ?? 0) - (parent?.scrollTop ?? 0);
       const left = bounds.width ? bounds.right + 36 : 712;
+      const capWidth = this.aiOverviewWidthPx ?? this.initialAutoOverviewWidthPx ?? maxWidthPx;
+      const nextWidth = Math.max(0, Math.min(capWidth, win.innerWidth - left - 24));
+      if (this.aiOverviewWidthPx === null && this.initialAutoOverviewWidthPx === null && nextWidth >= AI_OVERVIEW_RESIZE_MIN_PX) {
+        this.initialAutoOverviewWidthPx = nextWidth;
+      }
       column.style.left = `${left - x}px`;
       column.style.top = `${bounds.top - y}px`;
-      column.style.width = `${Math.max(0, Math.min(maxWidthPx, win.innerWidth - left - 24))}px`;
+      column.style.width = `${nextWidth}px`;
     };
     position();
     win.addEventListener("resize", position, { passive: true });

@@ -7,6 +7,14 @@ import {
   type ModelRunner,
   type ModelRunSession,
 } from "../../shared/local-ai-protocol";
+import {
+  clearLocalAiQueryCache,
+  deleteCachedOverview,
+  LOCAL_AI_CACHE_MESSAGE_TYPE,
+  readCachedOverview,
+  writeCachedOverview,
+  type StoredLocalAiCacheEntry,
+} from "../../shared/local-ai-cache";
 import { getUserPreferences, STORAGE_KEYS } from "../../shared/storage";
 import { buildResearchPrompts, SYSTEM_PROMPT } from "./context-ranker";
 import { createGoogleSerpSource, createLocalHistorySource } from "./evidence-sources";
@@ -517,4 +525,48 @@ export function installLocalAiOverview(): void {
     pool,
   );
   chrome.runtime.onConnect.addListener(handler);
+  chrome.runtime.onMessage?.addListener((message, sender, sendResponse) => {
+    if (!message || message.type !== LOCAL_AI_CACHE_MESSAGE_TYPE) return false;
+    if (sender?.tab?.incognito) {
+      sendResponse({ entry: null });
+      return false;
+    }
+    const action = message.action as string | undefined;
+    if (action === "get") {
+      void readCachedOverview(
+        String(message.query ?? ""),
+        Boolean(message.useHistory),
+        Number(message.ttlMinutes ?? 0),
+        typeof message.now === "number" ? message.now : undefined,
+      )
+        .then((entry) => sendResponse({ entry }))
+        .catch(() => sendResponse({ entry: null }));
+      return true;
+    }
+    if (action === "set") {
+      void writeCachedOverview(
+        String(message.query ?? ""),
+        Boolean(message.useHistory),
+        message.entry as Omit<StoredLocalAiCacheEntry, "cachedAt">,
+        Number(message.ttlMinutes ?? 0),
+        typeof message.now === "number" ? message.now : undefined,
+      )
+        .then(() => sendResponse({ ok: true }))
+        .catch(() => sendResponse({ ok: false }));
+      return true;
+    }
+    if (action === "delete") {
+      void deleteCachedOverview(String(message.query ?? ""), Boolean(message.useHistory))
+        .then(() => sendResponse({ ok: true }))
+        .catch(() => sendResponse({ ok: false }));
+      return true;
+    }
+    if (action === "clear") {
+      void clearLocalAiQueryCache()
+        .then(() => sendResponse({ ok: true }))
+        .catch(() => sendResponse({ ok: false }));
+      return true;
+    }
+    return false;
+  });
 }
