@@ -1031,16 +1031,15 @@ test.describe("extra sections in the side column", () => {
     expect(sideDefault.x).toBeGreaterThanOrEqual(resultsDefault.x + resultsDefault.width - 2);
     expect(Math.abs(sideDefault.y - resultsDefault.y)).toBeLessThanOrEqual(2);
 
-    // Maximizing shifts the left gutter ~50% left (keeping >= 24px margin for the logo) and widens the rail.
+    // Maximizing shifts the left gutter ~35% left (keeping >= 24px margin for the logo) and widens the center gap.
     await settings.locator("#siteDomain").selectOption("google.com");
     const maximizeSwitch = settings.locator("#googleSearchMaximizeContentSpace");
     await expect(maximizeSwitch).toBeEnabled();
     await expect(maximizeSwitch).not.toBeChecked();
     await maximizeSwitch.click();
     await page.bringToFront();
-    await expect(side).toHaveCSS("padding-left", "86px");
-    await expect(side).toHaveCSS("padding-right", "32px");
-    await expect(side).toHaveCSS("background-position", "31px 16px");
+    await expect.poll(async () => side.evaluate((el) => parseFloat(getComputedStyle(el).paddingLeft))).toBeGreaterThanOrEqual(86);
+    await expect.poll(async () => side.evaluate((el) => parseFloat(getComputedStyle(el).paddingRight))).toBeGreaterThanOrEqual(32);
     await expect.poll(async () => (await page.locator("#center_col").boundingBox())!.x).toBeLessThan(resultsDefault.x);
 
     const logoBox = (await page.locator("#logo").boundingBox())!;

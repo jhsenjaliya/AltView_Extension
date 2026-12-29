@@ -479,9 +479,9 @@ describe("Google side column for extra sections", () => {
     expect(center.style.gridRow).toBe("2");
     expect(side.style.gridColumn).toBe("14 / -1");
     expect(side.style.gridRow).toBe("2");
-    const shiftedTracks = `130px ${"36px ".repeat(20)}minmax(0px, 1fr)`;
-    const narrowedRcntTracks = `130px ${"31px ".repeat(12)}${"36px ".repeat(8)}minmax(0px, 1fr)`;
-    expect(side.style.paddingLeft).toBe("86px");
+    const shiftedTracks = `169px ${"36px ".repeat(20)}minmax(0px, 1fr)`;
+    const narrowedRcntTracks = `169px ${"31px ".repeat(12)}${"36px ".repeat(8)}minmax(0px, 1fr)`;
+    expect(side.style.paddingLeft).toBe("207px");
     expect(side.style.paddingRight).toBe("32px");
     expect(rcnt.style.gridTemplateColumns).toBe(narrowedRcntTracks);
     expect(document.getElementById("searchform")!.style.gridTemplateColumns).toBe(shiftedTracks);

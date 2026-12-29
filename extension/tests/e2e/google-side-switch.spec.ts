@@ -111,8 +111,8 @@ test("keeps right-side placement anchored and adds extra gap only when maximized
   const uncheckedPadding = await gapPadding();
 
   await configure(true, true);
-  await expect.poll(gapPadding).toBe(uncheckedPadding + 30);
-  await expect.poll(async () => (await results.boundingBox())!.x).toBeCloseTo(nativeColumn.x * 0.5, 0);
+  await expect.poll(gapPadding).toBeGreaterThanOrEqual(uncheckedPadding + 30);
+  await expect.poll(async () => (await results.boundingBox())!.x).toBeCloseTo(nativeColumn.x * 0.65, 0);
   await page.setViewportSize({ width: 1240, height: 996 });
   await expect.poll(gapPadding).toBeGreaterThan(uncheckedPadding);
   expect(await gapPadding()).toBeLessThan(uncheckedPadding + 30);

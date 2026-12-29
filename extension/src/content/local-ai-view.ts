@@ -730,6 +730,21 @@ export class LocalAiOverviewView {
     this.setStreaming(false);
   }
 
+  restoreCachedOverview(
+    text: string,
+    serpResults: SerpResult[],
+    turns: Array<{ user: string; assistant: string }> = [],
+  ): void {
+    this.beginOverviewStream();
+    this.updateOverviewText(text, serpResults);
+    this.finishOverviewStream();
+    for (const turn of turns) {
+      this.appendFollowUpUser(turn.user);
+      this.updateFollowUpAnswer(turn.assistant, serpResults);
+      this.finishFollowUpStream();
+    }
+  }
+
   setContextSummary(
     _serpCount: number,
     historyItems: Array<Pick<ContextSummaryItem, "label" | "source">>,

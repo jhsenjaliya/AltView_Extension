@@ -154,6 +154,36 @@ describe("GoogleSearchAdapter Local AI Overview integration", () => {
     expect(disconnect).toHaveBeenCalled();
   });
 
+  it("caches completed Local AI Overview across config changes and clears cache on Regenerate", async () => {
+    const { sentToBg, emitFromBg } = installMockChromePort();
+    renderGooglePage();
+    adapter.configure({ ...DEFAULT_PREFERENCES, googleSearchLocalAiOverview: true });
+
+    expect(adapter.apply(document, adapter.probe(document))).toBe(true);
+    emitFromBg({ type: "AVAILABILITY", state: "available", historyConnected: false });
+    await new Promise((r) => setTimeout(r, 20));
+
+    const firstStart = sentToBg.find((m) => m.type === "START") as Extract<LocalAiClientMessage, { type: "START" }>;
+    expect(firstStart).toBeDefined();
+    emitFromBg({ type: "CHUNK", requestId: firstStart.requestId, delta: "Cached summary [1].", fullText: "Cached summary [1]." });
+    emitFromBg({ type: "DONE", requestId: firstStart.requestId });
+    await new Promise((r) => setTimeout(r, 20));
+
+    // Config change restores & re-applies, but must reuse cached overview without another START
+    adapter.configure({ ...DEFAULT_PREFERENCES, googleSearchLocalAiOverview: true, googleSearchResultDensity: "native" });
+    expect(adapter.apply(document, adapter.probe(document))).toBe(true);
+    await new Promise((r) => setTimeout(r, 20));
+
+    expect(sentToBg.filter((m) => m.type === "START")).toHaveLength(1);
+    expect(document.querySelector("[data-altview-local-ai]")?.textContent).toContain("Cached summary");
+
+    // Clicking Regenerate clears the cache and starts a fresh request
+    const regenBtn = document.querySelector<HTMLButtonElement>('[aria-label="Regenerate Local AI Overview"]')!;
+    regenBtn.click();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(sentToBg.filter((m) => m.type === "START")).toHaveLength(2);
+  });
+
   it("hides Local AI Overview completely and restores page when model is downloadable, unavailable, or errors before output", async () => {
     const { sentToBg, emitFromBg } = installMockChromePort();
     renderGooglePage();

@@ -17,11 +17,25 @@ import { LocalAiStatusIndicator } from "./local-ai-status-indicator";
 
 export type LocalAiUnavailableReason = "not-ready" | "unavailable" | "failed";
 
+export interface CachedLocalAiOverview {
+  text: string;
+  serpResults: SerpResult[];
+  contextSummary: {
+    serpCount: number;
+    historyItems: ContextSummaryItem[];
+    historyConnected: boolean;
+    usedHistory: boolean;
+  } | null;
+  turns: Array<{ user: string; assistant: string }>;
+}
+
 export interface MountLocalAiOptions {
   prepend?: boolean;
   recordCreated: (el: HTMLElement) => void;
   settleMs?: number;
   onUnavailable?: (reason: LocalAiUnavailableReason) => void;
+  cached?: CachedLocalAiOverview | null;
+  onCacheUpdate?: (entry: CachedLocalAiOverview | null) => void;
 }
 
 const DEFAULT_SETTLE_MS = 350;
@@ -52,12 +66,11 @@ export class GoogleLocalAiController {
   private activeRequestId: string | null = null;
   private activeKind: "overview" | "followup" | null = null;
   private waitingForPrepareRequestId: string | null = null;
-  private pendingContextSummary: {
-    serpCount: number;
-    historyItems: ContextSummaryItem[];
-    historyConnected: boolean;
-    usedHistory: boolean;
-  } | null = null;
+  private pendingContextSummary: CachedLocalAiOverview["contextSummary"] = null;
+  private lastContextSummary: CachedLocalAiOverview["contextSummary"] = null;
+  private completedTurns: Array<{ user: string; assistant: string }> = [];
+  private activeFollowUpUser: string | null = null;
+  private lastFollowUpText = "";
   private requestCounter = 0;
   private mounted = false;
   private hiddenByUser = false;
@@ -82,6 +95,32 @@ export class GoogleLocalAiController {
     this.mounted = true;
     this.hiddenByUser = false;
 
+    if (opts.cached?.text.trim()) {
+      this.serpResults = opts.cached.serpResults;
+      this.lastOverviewText = opts.cached.text;
+      this.lastContextSummary = opts.cached.contextSummary;
+      this.completedTurns = [...opts.cached.turns];
+      this.hasEmittedChunk = true;
+      const view = this.ensureView();
+      if (view) {
+        if (this.lastContextSummary) {
+          view.setContextSummary(
+            this.lastContextSummary.serpCount,
+            this.lastContextSummary.historyItems,
+            this.lastContextSummary.historyConnected,
+            this.lastContextSummary.usedHistory,
+          );
+        }
+        view.restoreCachedOverview(opts.cached.text, opts.cached.serpResults, opts.cached.turns);
+      }
+      this.startSearchLogging();
+      this.connectPort();
+      if (languageModel()) {
+        this.useTabRunner = true;
+      }
+      return;
+    }
+
     const settleMs = opts.settleMs ?? DEFAULT_SETTLE_MS;
     if (settleMs <= 0) {
       this.connectAndCheckAvailability();
@@ -91,6 +130,16 @@ export class GoogleLocalAiController {
         if (this.mounted) this.connectAndCheckAvailability();
       }, settleMs);
     }
+  }
+
+  private emitCacheUpdate(): void {
+    if (!this.lastOverviewText.trim()) return;
+    this.opts?.onCacheUpdate?.({
+      text: this.lastOverviewText,
+      serpResults: this.serpResults,
+      contextSummary: this.lastContextSummary,
+      turns: [...this.completedTurns],
+    });
   }
 
   private startSearchLogging(): void {
@@ -107,8 +156,16 @@ export class GoogleLocalAiController {
 
     const view = new LocalAiOverviewView(this.doc, {
       onGenerate: () => this.startOverview(true),
-      onRegenerate: () => this.startOverview(true),
-      onRetryWithoutHistory: () => this.startOverview(false),
+      onRegenerate: () => {
+        this.completedTurns = [];
+        this.opts?.onCacheUpdate?.(null);
+        this.startOverview(true);
+      },
+      onRetryWithoutHistory: () => {
+        this.completedTurns = [];
+        this.opts?.onCacheUpdate?.(null);
+        this.startOverview(false);
+      },
       onFollowUp: (msg) => this.sendFollowUp(msg),
       onStop: () => this.abortActive(),
       onHide: () => {
@@ -269,6 +326,7 @@ export class GoogleLocalAiController {
         historyConnected: msg.historyConnected,
         usedHistory: msg.usedHistory,
       };
+      this.lastContextSummary = summary;
       if (this.view) {
         this.view.setContextSummary(
           summary.serpCount,
@@ -290,6 +348,7 @@ export class GoogleLocalAiController {
         historyConnected: msg.historyConnected,
         usedHistory: msg.usedHistory,
       };
+      this.lastContextSummary = summary;
       if (this.view) {
         this.view.setContextSummary(
           summary.serpCount,
@@ -310,6 +369,7 @@ export class GoogleLocalAiController {
         this.lastOverviewText = msg.fullText;
         this.revealViewForStream()?.updateOverviewText(msg.fullText, this.serpResults);
       } else if (this.activeKind === "followup") {
+        this.lastFollowUpText = msg.fullText;
         this.view?.updateFollowUpAnswer(msg.fullText, this.serpResults);
       }
       return;
@@ -322,8 +382,15 @@ export class GoogleLocalAiController {
           return;
         }
         this.view.finishOverviewStream();
+        this.emitCacheUpdate();
       } else if (this.activeKind === "followup") {
         this.view?.finishFollowUpStream();
+        if (this.activeFollowUpUser && this.lastFollowUpText.trim()) {
+          this.completedTurns.push({ user: this.activeFollowUpUser, assistant: this.lastFollowUpText });
+          this.emitCacheUpdate();
+        }
+        this.activeFollowUpUser = null;
+        this.lastFollowUpText = "";
       }
       this.activeRequestId = null;
       this.activeKind = null;
@@ -419,6 +486,7 @@ export class GoogleLocalAiController {
           }
         } else {
           this.view?.finishOverviewStream();
+          this.emitCacheUpdate();
           this.activeRequestId = null;
           this.activeKind = null;
         }
@@ -467,6 +535,7 @@ export class GoogleLocalAiController {
       for await (const { fullText } of session.promptStreaming(prompt, abort.signal)) {
         if (abort.signal.aborted || !this.mounted || this.activeRequestId !== requestId) return true;
         if (fullText.trim()) emitted = true;
+        this.lastFollowUpText = fullText;
         this.view?.updateFollowUpAnswer(fullText, this.serpResults);
       }
       return emitted;
@@ -496,7 +565,13 @@ export class GoogleLocalAiController {
           this.view?.renderError("On-device AI returned an empty reply. Please try rephrasing.");
         } else {
           this.view?.finishFollowUpStream();
+          if (this.activeFollowUpUser && this.lastFollowUpText.trim()) {
+            this.completedTurns.push({ user: this.activeFollowUpUser, assistant: this.lastFollowUpText });
+            this.emitCacheUpdate();
+          }
         }
+        this.activeFollowUpUser = null;
+        this.lastFollowUpText = "";
         this.activeRequestId = null;
         this.activeKind = null;
       }
@@ -585,6 +660,8 @@ export class GoogleLocalAiController {
     const requestId = `req-${++this.requestCounter}`;
     this.activeRequestId = requestId;
     this.activeKind = "followup";
+    this.activeFollowUpUser = trimmed;
+    this.lastFollowUpText = "";
     this.view.appendFollowUpUser(trimmed);
 
     if (this.useTabRunner) {
@@ -674,6 +751,10 @@ export class GoogleLocalAiController {
     this.activeKind = null;
     this.hasEmittedChunk = false;
     this.pendingContextSummary = null;
+    this.lastContextSummary = null;
+    this.completedTurns = [];
+    this.activeFollowUpUser = null;
+    this.lastFollowUpText = "";
     if (this.port) {
       try {
         this.port.disconnect();

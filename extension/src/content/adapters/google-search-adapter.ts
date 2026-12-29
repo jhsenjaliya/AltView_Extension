@@ -5,7 +5,7 @@ import { TransactionLedger, type RestoreOutcome } from "./transaction-ledger";
 import { GoogleEdgePanel, HOVER_CLOSE_DELAY_MS } from "./google-edge-panel";
 import { AiOverviewExpander, GOOGLE_AI_ANSWER_EXPANDER } from "./google-ai-expansion";
 import { AiOverviewPin, PINNED_ATTRIBUTE } from "./google-ai-pin";
-import { GoogleLocalAiController } from "./google-local-ai";
+import { GoogleLocalAiController, type CachedLocalAiOverview } from "./google-local-ai";
 import { OnDeviceModelPreparer } from "./local-ai-preparer";
 import { LocalAiStatusIndicator } from "./local-ai-status-indicator";
 import { extractSearchQuery } from "../local-ai-query";
@@ -96,7 +96,7 @@ const GOOGLE_HEADER_LOGO = "#logo";
 const MIN_EDGE_MARGIN_PX = 24;
 
 // Fraction of available left whitespace to reclaim when Maximize space is enabled.
-const MAXIMIZE_LEFT_SHIFT_RATIO = 0.5;
+const MAXIMIZE_LEFT_SHIFT_RATIO = 0.35;
 
 // Scale applied to the left results column width (~15% narrower) when Maximize space is enabled.
 const MAXIMIZE_RESULTS_WIDTH_SCALE = 0.85;
@@ -224,6 +224,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
   private preparingIndicator: LocalAiStatusIndicator | null = null;
   private localAiSettleMs: number | undefined;
   private localAiDismissedHref: string | null = null;
+  private localAiCache: { href: string; entry: CachedLocalAiOverview } | null = null;
   private detachNativeClickTracker: (() => void) | null = null;
   private detachTimeFilterListener: (() => void) | null = null;
   private detachAuxiliaryLayout: (() => void) | null = null;
@@ -1152,6 +1153,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
       this.doc = doc;
       this.lastHref = href;
       this.localAiDismissedHref = null;
+      this.localAiCache = null;
       this.roleElements = {};
       this.expander.reset();
       if (!this.transformed && !this.ledger.isActive()) {
@@ -1161,6 +1163,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
     } else if (href !== this.lastHref) {
       this.lastHref = href;
       this.localAiDismissedHref = null;
+      this.localAiCache = null;
       this.stopModelPreparation();
       this.lastDecline = null;
       this.expander.reset();
@@ -1511,6 +1514,12 @@ export class GoogleSearchAdapter implements SiteAdapter {
       prepend: true,
       recordCreated: (el) => this.ledger.recordCreatedElement(el),
       settleMs: this.localAiSettleMs,
+      cached: this.localAiCache?.href === mountHref ? this.localAiCache.entry : null,
+      onCacheUpdate: (entry) => {
+        if (this.doc === doc && (doc.location?.href ?? "") === mountHref) {
+          this.localAiCache = entry ? { href: mountHref, entry } : null;
+        }
+      },
       onUnavailable: (reason) => {
         if (this.localAiController === controller) {
           this.localAiDismissedHref = mountHref;
@@ -1641,7 +1650,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
       this.ledger.setStyle(host, "align-self", "start", "important");
       this.ledger.setStyle(host, "min-width", "0", "important");
       this.ledger.setStyle(host, "width", "100%", "important");
-      this.ledger.setStyle(host, "max-width", `${maxWidthPx}px`, "important");
+      this.ledger.setStyle(host, "max-width", !placeLeft && this.maximizeContentSpace ? "none" : `${maxWidthPx}px`, "important");
       this.ledger.setStyle(host, "margin-left", "0", "important");
       if (placeLeft) {
         this.leftOverviewPane = host;
@@ -2161,23 +2170,28 @@ export class GoogleSearchAdapter implements SiteAdapter {
       const basePadding = sideColumn ? SIDE_COLUMN_INNER_PADDING_PX : Number.parseFloat(PANE_WHITESPACE_PADDING);
       const edgePadding = sideColumn ? SIDE_COLUMN_EDGE_PADDING_PX : Number.parseFloat(RIGHT_EDGE_WHITESPACE_PADDING);
       const reclaimedWidth = shift + resultsShrinkPx;
-      const maxRailWidth = sideColumn
-        ? (this.localAiController ? RAIL_MAX_TEXT_WIDTH_PX : SIDE_COLUMN_MAX_WIDTH_PX)
-        : Number.POSITIVE_INFINITY;
-      const width = Math.min(maxRailWidth, rawRailClientWidth + reclaimedWidth);
+      const width = rawRailClientWidth + reclaimedWidth;
+      const maxTextWidth = sideColumn && !this.localAiController
+        ? SIDE_COLUMN_MAX_WIDTH_PX - basePadding - edgePadding
+        : RAIL_MAX_TEXT_WIDTH_PX;
       const progress = (frameWidth - EXTRA_PANE_GAP_START_PX) / (EXTRA_PANE_GAP_END_PX - EXTRA_PANE_GAP_START_PX);
-      const gap = Math.max(0, Math.min(
+      const baseGap = Math.max(0, Math.min(
         MAX_EXTRA_PANE_GAP_PX,
         Math.round(progress * MAX_EXTRA_PANE_GAP_PX),
         width - basePadding - edgePadding - RAIL_MIN_TEXT_WIDTH_PX,
       ));
-      const leftPadding = basePadding + gap;
+      const excess = Math.max(0, width - basePadding - edgePadding - maxTextWidth);
+      const betweenGap = Math.max(
+        baseGap,
+        Math.min(excess, reclaimedWidth + MAX_EXTRA_PANE_GAP_PX),
+      );
+      const leftPadding = basePadding + betweenGap;
       const rightPadding = Math.max(
         sideColumn ? edgePadding : MIN_EDGE_MARGIN_PX,
-        edgePadding - gap,
-        width - leftPadding - RAIL_MAX_TEXT_WIDTH_PX,
+        edgePadding - baseGap,
+        width - leftPadding - maxTextWidth,
       );
-      const dividerInset = (sideColumn ? SIDE_COLUMN_DIVIDER_INSET_PX : 0) + Math.floor(gap / 2);
+      const dividerInset = (sideColumn ? SIDE_COLUMN_DIVIDER_INSET_PX : 0) + Math.floor(betweenGap / 2);
       this.ledger.setStyle(rail, "padding-left", `${leftPadding}px`, "important");
       this.ledger.setStyle(rail, "padding-right", `${rightPadding}px`, "important");
       this.ledger.setStyle(rail, "background-position", `${dividerInset}px 16px`, "important");
