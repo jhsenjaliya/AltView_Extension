@@ -1,4 +1,5 @@
 import { STORAGE_KEYS } from "./storage";
+import { createWriteQueue } from "./write-queue";
 import type { ClickedResult, SearchLogEntry } from "./local-ai-protocol";
 
 export const LOCAL_SEARCH_LOG_MAX_ENTRIES = 500;
@@ -14,16 +15,7 @@ const STOPWORDS = new Set([
 ]);
 
 /** Serializes read-modify-write storage updates in-process to prevent concurrent lost writes. */
-let writeQueue: Promise<void> = Promise.resolve();
-
-function enqueueWrite<T>(task: () => Promise<T>): Promise<T> {
-  const run = writeQueue.then(task, task);
-  writeQueue = run.then(
-    () => undefined,
-    () => undefined,
-  );
-  return run;
-}
+const enqueueWrite = createWriteQueue();
 
 function isIncognito(explicit?: boolean): boolean {
   if (typeof explicit === "boolean") return explicit;

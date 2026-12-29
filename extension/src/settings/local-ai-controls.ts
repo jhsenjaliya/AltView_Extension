@@ -169,8 +169,12 @@ export class LocalAiSettingsController {
   }
 
   async handleClearHistory(): Promise<void> {
-    await clearSearchLog();
-    this.onStatus("Cleared local search history");
+    try {
+      await clearSearchLog();
+      this.onStatus("Cleared local search history");
+    } catch {
+      this.onStatus("Could not clear local search history");
+    }
   }
 
   async handleDownloadModel(): Promise<void> {

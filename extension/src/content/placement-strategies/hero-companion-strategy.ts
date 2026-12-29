@@ -2,20 +2,16 @@ import {
   FLEX_MIN_PANEL_WIDTH,
   MIN_CONTENT_CLEARANCE_PX,
   SAFE_VIEWPORT_MARGIN,
-  SURFACE_UNIFORMITY_MIN,
 } from "../../shared/constants";
 import type {
   PlacementDecision,
-  PlacementFit,
   Rect,
 } from "../../shared/types";
-import { getContentMap } from "../content-map";
-import { measureContentGap, panelRectIsClear } from "../detector";
-import { analyzeSurface } from "../page-style";
 import type {
   PlacementStrategy,
   PlacementStrategyContext,
 } from "./strategy-types";
+import { buildVerifiedStrategyDecision } from "./strategy-utils";
 
 export interface HeroObstacle {
   rect: Rect;
@@ -152,54 +148,50 @@ export class HeroCompanionStrategy implements PlacementStrategy {
 
     // ABSOLUTE ZERO-OVERLAP GUARANTEE:
     const clearancePx = GUTTER;
-    if (
-      !this.verifyZeroOverlap(
-        candidateRect,
-        hero.rect,
-        obstacles,
+    const allObstacles = [hero.rect, ...obstacles.map((obs) => obs.rect)];
+    const primary = buildVerifiedStrategyDecision({
+      strategyId: this.id,
+      rect: candidateRect,
+      obstacles: allObstacles,
+      clearancePx,
+      viewportWidth,
+      viewportHeight,
+      doc,
+    });
+    if (primary) {
+      return primary;
+    }
+
+    // If preferred side failed clearance (e.g. hidden dynamic overlay), try opposite side if available
+    const altSide = selectedSide === "right" ? "left" : "right";
+    const altAvail = altSide === "right" ? rightAvailableWidth : leftAvailableWidth;
+
+    if (altAvail >= minWidth) {
+      const altWidth = Math.max(minWidth, Math.min(idealProportionalWidth, altAvail, 420));
+      const altX =
+        altSide === "right"
+          ? rightObstacleX + GUTTER
+          : hero.rect.x - GUTTER - altWidth;
+
+      const altRect: Rect = {
+        x: Math.round(altX),
+        y: Math.round(targetY),
+        width: Math.round(altWidth),
+        height: Math.round(targetHeight),
+      };
+
+      return buildVerifiedStrategyDecision({
+        strategyId: this.id,
+        rect: altRect,
+        obstacles: allObstacles,
         clearancePx,
         viewportWidth,
         viewportHeight,
         doc,
-      )
-    ) {
-      // If preferred side failed clearance (e.g. hidden dynamic overlay), try opposite side if available
-      const altSide = selectedSide === "right" ? "left" : "right";
-      const altAvail = altSide === "right" ? rightAvailableWidth : leftAvailableWidth;
-
-      if (altAvail >= minWidth) {
-        const altWidth = Math.max(minWidth, Math.min(idealProportionalWidth, altAvail, 420));
-        const altX =
-          altSide === "right"
-            ? rightObstacleX + GUTTER
-            : hero.rect.x - GUTTER - altWidth;
-
-        const altRect: Rect = {
-          x: Math.round(altX),
-          y: Math.round(targetY),
-          width: Math.round(altWidth),
-          height: Math.round(targetHeight),
-        };
-
-        if (
-          this.verifyZeroOverlap(
-            altRect,
-            hero.rect,
-            obstacles,
-            clearancePx,
-            viewportWidth,
-            viewportHeight,
-            doc,
-          )
-        ) {
-          return this.buildDecision(altRect, clearancePx, snapshot.pageStyle);
-        }
-      }
-
-      return null;
+      });
     }
 
-    return this.buildDecision(candidateRect, clearancePx, snapshot.pageStyle);
+    return null;
   }
 
   private detectObstacles(doc: Document | null, heroRect: Rect): HeroObstacle[] {
@@ -268,108 +260,5 @@ export class HeroCompanionStrategy implements PlacementStrategy {
     }
 
     return obstacles;
-  }
-
-  /**
-   * Rigorous zero-overlap validation checking boundaries, obstacle clearance,
-   * ContentMap boxes, multi-point sample hit testing, and surface uniformity.
-   */
-  private verifyZeroOverlap(
-    rect: Rect,
-    heroRect: Rect,
-    obstacles: HeroObstacle[],
-    clearancePx: number,
-    viewportWidth: number,
-    viewportHeight: number,
-    doc: Document | null,
-  ): boolean {
-    // 1. Safe Viewport Boundary Check
-    if (
-      rect.x < SAFE_VIEWPORT_MARGIN ||
-      rect.y < SAFE_VIEWPORT_MARGIN ||
-      rect.x + rect.width > viewportWidth - SAFE_VIEWPORT_MARGIN ||
-      rect.y + rect.height > viewportHeight - SAFE_VIEWPORT_MARGIN
-    ) {
-      return false;
-    }
-
-    // 2. Strict Hero & Obstacle Clearance
-    if (this.rectanglesOverlap(rect, heroRect, clearancePx)) {
-      return false;
-    }
-    for (const obs of obstacles) {
-      if (this.rectanglesOverlap(rect, obs.rect, clearancePx)) {
-        return false;
-      }
-    }
-
-    // 3. AABB Collision Check against ContentMap boxes
-    const contentMap = getContentMap();
-    if (contentMap && contentMap.boxes && contentMap.boxes.length > 0) {
-      for (const box of contentMap.boxes) {
-        if (this.rectanglesOverlap(rect, box, MIN_CONTENT_CLEARANCE_PX)) {
-          return false;
-        }
-      }
-    }
-
-    // 4. Content Gap Verification from detector
-    const gapReading = measureContentGap(rect, clearancePx);
-    if (!gapReading.verified || gapReading.gapPx < 0 || gapReading.gapPx < clearancePx) {
-      return false;
-    }
-
-    // 5. Multi-point hit-testing validation
-    if (!panelRectIsClear(rect, clearancePx)) {
-      return false;
-    }
-
-    // 6. Surface Uniformity Check
-    const surface = analyzeSurface(rect);
-    if (surface.uniformity < SURFACE_UNIFORMITY_MIN) {
-      return false;
-    }
-
-    return true;
-  }
-
-  private rectanglesOverlap(a: Rect, b: Rect, margin = 0): boolean {
-    return (
-      a.x < b.x + b.width + margin &&
-      a.x + a.width + margin > b.x &&
-      a.y < b.y + b.height + margin &&
-      a.y + a.height + margin > b.y
-    );
-  }
-
-  private buildDecision(
-    rect: Rect,
-    clearancePx: number,
-    pageStyle?: PlacementStrategyContext["snapshot"]["pageStyle"],
-  ): PlacementDecision {
-    const surface = analyzeSurface(rect);
-    const fit: PlacementFit = {
-      ok: true,
-      confidence: Math.min(1, surface.uniformity),
-      clearancePx,
-      requiredClearancePx: clearancePx,
-      surfaceUniformity: surface.uniformity,
-      surfaceColor: surface.color,
-      styleMatch: 1,
-      reason: "ok",
-    };
-
-    return {
-      mode: "panel",
-      selectedCandidateId: null,
-      panelX: rect.x,
-      panelY: rect.y,
-      panelWidth: rect.width,
-      panelHeight: rect.height,
-      reasonCode: "SUCCESS",
-      strategyId: this.id,
-      shapeMatched: true,
-      fit,
-    };
   }
 }

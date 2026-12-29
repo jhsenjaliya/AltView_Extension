@@ -665,7 +665,6 @@ export class GoogleSearchAdapter implements SiteAdapter {
   }
 
   private applyOverview(doc: Document, target: HTMLElement): boolean {
-    const customAnswers = null as HTMLElement[] | null;
     // 1. Find main container (#rcnt) and center column (#center_col)
     const centerCol = this.roleElement(doc, "centerColumn") ?? target.closest("#center_col");
     const rcnt =
@@ -718,15 +717,13 @@ export class GoogleSearchAdapter implements SiteAdapter {
     }
 
     const isDirectRcntChild =
-      !customAnswers &&
       this.layoutParent(aiUnit) === rcnt &&
       aiUnit !== centerCol &&
       aiUnit.id !== "rhs";
 
-    // Hide conflicting right-side divs (Knowledge Panels, ads) in #rhs. Custom answers share the
-    // rail with them instead: a knowledge panel is itself a custom answer.
+    // Hide conflicting right-side divs (Knowledge Panels, ads) in #rhs.
     const existingRhs = this.roleElement(doc, "rightRail");
-    if (existingRhs && !customAnswers) {
+    if (existingRhs) {
       const children = Array.from(existingRhs.children) as HTMLElement[];
       for (const child of children) {
         const imageModule = Array.from(child.querySelectorAll('h2, [role="heading"]')).some((heading) => /^images$/i.test((heading.textContent || "").trim()));
@@ -880,18 +877,6 @@ export class GoogleSearchAdapter implements SiteAdapter {
         }
       }
 
-      // Custom answer blocks move to the top of #rhs, keeping page order. The AI Overview never
-      // moves: it is pinned over a slot in #rhs once the rail is laid out (below).
-      const railAnchor = rhs.firstChild;
-      for (const node of customAnswers ?? []) {
-        if (customAnswers && this.isPeopleAlsoAsk(node)) {
-          continue;
-        }
-        this.ledger.setAttribute(node, "data-myspace-managed", "true");
-        this.ledger.setStyle(node, "width", "100%", "important");
-        this.ledger.setStyle(node, "box-sizing", "border-box", "important");
-        this.ledger.relocate(node, rhs, railAnchor);
-      }
       const paneRow = String(this.paneRow(rcnt, centerCol, rhs));
 
       // Left Column: #center_col (organic search results)
@@ -1001,11 +986,11 @@ export class GoogleSearchAdapter implements SiteAdapter {
       }
     }
     this.leftOverviewPane = null;
-    this.paneFrame = centerCol && !customAnswers
+    this.paneFrame = centerCol
       ? { rcnt, isGrid, isFlex, unsided: captureSideStyles([centerCol, railHost]) }
       : null;
     if (this.paneFrame && centerCol) this.placePaneSides(this.paneFrame, centerCol, railHost, leftFrameWidth);
-    if (!customAnswers && !isDirectRcntChild && railHost !== target) {
+    if (!isDirectRcntChild && railHost !== target) {
       this.pin = AiOverviewPin.create(this.ledger, doc, target, railHost);
     }
     for (const root of this.overviewRoots(railHost)) {
@@ -1013,21 +998,15 @@ export class GoogleSearchAdapter implements SiteAdapter {
       this.formatFollowUpBars(root);
     }
 
-    this.mode = customAnswers ? "custom-answers" : "ai-overview";
+    this.mode = "ai-overview";
 
     // Recompute the extra spacing as the available width changes.
     if (this.maximizeContentSpace && centerCol && this.layoutParent(centerCol) === rcnt && this.layoutParent(railHost) === rcnt && win) {
-      this.stopCentering();
-      // Reads the side when it runs: a side change re-places the panes without a new listener.
-      const recenter = () => {
+      this.startCentering(win, () => {
         const left = this.leftOverviewPane === railHost;
         this.centerLayout(doc, rcnt, left ? railHost : centerCol, left ? centerCol : railHost);
         this.applyOverviewWidth(doc);
-      };
-      recenter();
-      win.addEventListener("resize", recenter, { passive: true });
-      this.detachRecenterListener = () => win.removeEventListener("resize", recenter);
-      this.recenterLayout = recenter;
+      });
     }
 
     // Never leave an empty column while reporting a successful AI layout.
@@ -1590,6 +1569,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
     this.stopModelPreparation();
     this.localAiController?.unmount();
     const controller = new GoogleLocalAiController();
+    this.localAiController = controller;
     const mountHref = doc.location?.href ?? "";
     controller.mount(doc, container, {
       prepend: true,
@@ -1619,7 +1599,6 @@ export class GoogleSearchAdapter implements SiteAdapter {
         }
       },
     });
-    this.localAiController = controller;
   }
 
   private applyFallback(doc: Document, modules: HTMLElement[]): boolean {
@@ -1647,15 +1626,10 @@ export class GoogleSearchAdapter implements SiteAdapter {
       ) {
         this.columnPlan = this.resolveColumnPlan(rcnt, centerCol);
         this.panes = { results: centerCol, overview: nativePanel };
-        this.stopCentering();
-        const recenter = () => {
+        this.startCentering(win, () => {
           this.centerLayout(doc, rcnt, centerCol, nativePanel);
           this.applyOverviewWidth(doc);
-        };
-        recenter();
-        win.addEventListener("resize", recenter, { passive: true });
-        this.detachRecenterListener = () => win.removeEventListener("resize", recenter);
-        this.recenterLayout = recenter;
+        });
       }
       this.mountLocalAi(doc, nativePanel);
     } else if ((this.sectionsPlacement === "side" || wantLocalAi) && this.canUseSideColumn(doc)) {
@@ -1761,14 +1735,10 @@ export class GoogleSearchAdapter implements SiteAdapter {
       }
       this.stopCentering();
       if (this.maximizeContentSpace) {
-        const recenter = () => {
+        this.startCentering(win, () => {
           this.centerLayout(doc, rcnt, placeLeft ? host : centerCol, placeLeft ? centerCol : host);
           this.applyOverviewWidth(doc);
-        };
-        recenter();
-        win.addEventListener("resize", recenter, { passive: true });
-        this.detachRecenterListener = () => win.removeEventListener("resize", recenter);
-        this.recenterLayout = recenter;
+        });
       }
     }
     return host;
@@ -2603,7 +2573,13 @@ export class GoogleSearchAdapter implements SiteAdapter {
   }
 
   private shouldExtractVideos(doc: Document): boolean {
-    const query = new URL(doc.location.href).searchParams.get("q") || "";
+    if (!doc.location?.href) return false;
+    let query = "";
+    try {
+      query = new URL(doc.location.href).searchParams.get("q") || "";
+    } catch {
+      return false;
+    }
     return this.edgeAllowed(doc) && canPlaceGoogleToolbar(doc) &&
       !/\b(?:video tutorial|show me (?:a |some )?videos?|videos? of|watch (?:a |the )?video)\b/i.test(query);
   }
@@ -3097,7 +3073,13 @@ export class GoogleSearchAdapter implements SiteAdapter {
   }
 
   private getTimeFilterUrl(doc: Document, option: TimeFilterOption): string {
-    const url = new URL(doc.location.href);
+    if (!doc.location?.href) return "";
+    let url: URL;
+    try {
+      url = new URL(doc.location.href);
+    } catch {
+      return doc.location.href;
+    }
     const filters = (url.searchParams.get("tbs") ?? "").split(",")
       .filter((part) => part && !/^(qdr|cdr|cd_min|cd_max):/.test(part));
     if (option.param) filters.push(option.param === "custom" ? "cdr:1" : option.param);
@@ -3105,6 +3087,14 @@ export class GoogleSearchAdapter implements SiteAdapter {
     else url.searchParams.delete("tbs");
     url.searchParams.delete("start");
     return url.toString();
+  }
+
+  private startCentering(win: Window, recenter: () => void): void {
+    this.stopCentering();
+    recenter();
+    win.addEventListener("resize", recenter, { passive: true });
+    this.detachRecenterListener = () => win.removeEventListener("resize", recenter);
+    this.recenterLayout = recenter;
   }
 
   private stopCentering(): void {

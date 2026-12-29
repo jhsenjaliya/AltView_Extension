@@ -4,11 +4,7 @@ import {
 } from "../shared/advanced-code";
 import { domainOriginPatterns, ensureSiteAccess } from "../shared/site-permissions";
 
-function element<T extends HTMLElement>(id: string): T {
-  const value = document.getElementById(id);
-  if (!value) throw new Error(`Missing site code element: ${id}`);
-  return value as T;
-}
+import { byId as element } from "./dom";
 
 const STATE_COPY: Record<Exclude<UserScriptsState, "ready">, string> = {
   "needs-permission": "User scripts need an extra permission that AltView has not been given yet.",
@@ -86,7 +82,7 @@ export class SiteCodeController {
         note.textContent = "";
         this.count(kind);
       }
-    });
+    }).catch(() => {});
     void this.refreshScriptState();
   }
 

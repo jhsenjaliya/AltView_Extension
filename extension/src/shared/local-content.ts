@@ -19,7 +19,6 @@ export function buildLocalAssistCard(input: LocalContentInput): AssistContentCar
   const type = input.fallbackMode === "none" ? "calendar" : input.fallbackMode;
   let title: string;
   let body: string;
-  let sourceLabel: string | undefined;
 
   switch (input.fallbackMode) {
     case "calendar":
@@ -66,7 +65,6 @@ export function buildLocalAssistCard(input: LocalContentInput): AssistContentCar
     source: "local",
     title,
     body,
-    sourceLabel,
     generatedAt: new Date().toISOString(),
   };
 }

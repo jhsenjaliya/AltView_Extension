@@ -300,7 +300,11 @@ export class TelemetryReporter {
     this.environment = options.environment ?? detectEnvironment;
     this.isEnabled = options.isEnabled ?? (async () => {
       if (this.environment() === "test") return false;
-      return (await getUserPreferences()).telemetryEnabled;
+      try {
+        return (await getUserPreferences()).telemetryEnabled;
+      } catch {
+        return false;
+      }
     });
     this.getPreferencesSummary = options.getPreferencesSummary ?? (async () => {
       try {

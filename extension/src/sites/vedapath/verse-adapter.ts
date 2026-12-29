@@ -113,16 +113,23 @@ export class VedapathVerseAdapter implements SiteAdapter {
     // VedaPath renders these sections on the server. Give its client scripts a
     // chance to hydrate the original nodes before inserting or reordering them.
     let idle: number | undefined;
+    let fallbackTimer: number | undefined;
+    const finishReady = () => {
+      this.readyDocument = doc;
+      this.cancelReadinessWait = null;
+      this.invalidate?.();
+    };
     const afterLoad = () => {
-      idle = win.requestIdleCallback(() => {
-        this.readyDocument = doc;
-        this.cancelReadinessWait = null;
-        this.invalidate?.();
-      }, { timeout: 1000 });
+      if (typeof win.requestIdleCallback === "function") {
+        idle = win.requestIdleCallback(finishReady, { timeout: 1000 });
+      } else {
+        fallbackTimer = win.setTimeout(finishReady, 0);
+      }
     };
     this.cancelReadinessWait = () => {
       win.removeEventListener("load", afterLoad);
-      if (idle !== undefined) win.cancelIdleCallback(idle);
+      if (idle !== undefined && typeof win.cancelIdleCallback === "function") win.cancelIdleCallback(idle);
+      if (fallbackTimer !== undefined) win.clearTimeout(fallbackTimer);
     };
     if (doc.readyState === "complete") afterLoad();
     else win.addEventListener("load", afterLoad, { once: true });

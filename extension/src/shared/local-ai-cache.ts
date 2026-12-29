@@ -1,8 +1,11 @@
 import type { ContextSummaryItem, SerpResult } from "./local-ai-protocol";
+import { createWriteQueue } from "./write-queue";
 
 export const LOCAL_AI_QUERY_CACHE_KEY = "altview_local_ai_query_cache";
 export const LOCAL_AI_QUERY_CACHE_MAX_ENTRIES = 25;
 export const LOCAL_AI_CACHE_MESSAGE_TYPE = "ALTVIEW_LOCAL_AI_CACHE";
+
+const enqueueCacheWrite = createWriteQueue();
 
 export interface StoredLocalAiCacheEntry {
   text: string;
@@ -117,26 +120,28 @@ export async function readCachedOverview(
   if (isIncognitoContext() || ttlMinutes <= 0) return null;
   const key = buildQueryCacheKey(query, useHistory);
   if (key.startsWith("|")) return null;
-  const map = await readCacheMap();
-  if (!map) {
-    const res = await sendCacheMessage<{ entry?: StoredLocalAiCacheEntry | null }>({
-      action: "get",
-      query,
-      useHistory,
-      ttlMinutes,
-      now,
-    });
-    return res?.entry ?? null;
-  }
-  const entry = map[key];
-  if (!entry || typeof entry.text !== "string" || !entry.text.trim()) return null;
-  const ttlMs = ttlMinutes * 60_000;
-  if (typeof entry.cachedAt !== "number" || now - entry.cachedAt > ttlMs) {
-    delete map[key];
-    await writeCacheMap(map);
-    return null;
-  }
-  return entry;
+  return enqueueCacheWrite(async () => {
+    const map = await readCacheMap();
+    if (!map) {
+      const res = await sendCacheMessage<{ entry?: StoredLocalAiCacheEntry | null }>({
+        action: "get",
+        query,
+        useHistory,
+        ttlMinutes,
+        now,
+      });
+      return res?.entry ?? null;
+    }
+    const entry = map[key];
+    if (!entry || typeof entry.text !== "string" || !entry.text.trim()) return null;
+    const ttlMs = ttlMinutes * 60_000;
+    if (typeof entry.cachedAt !== "number" || now - entry.cachedAt > ttlMs) {
+      delete map[key];
+      await writeCacheMap(map);
+      return null;
+    }
+    return entry;
+  });
 }
 
 export async function writeCachedOverview(
@@ -149,45 +154,51 @@ export async function writeCachedOverview(
   if (isIncognitoContext() || ttlMinutes <= 0 || !entry.text.trim()) return;
   const key = buildQueryCacheKey(query, useHistory);
   if (key.startsWith("|")) return;
-  const map = await readCacheMap();
-  if (!map) {
-    await sendCacheMessage({
-      action: "set",
-      query,
-      useHistory,
-      entry,
-      ttlMinutes,
-      now,
-    });
-    return;
-  }
-  map[key] = { ...entry, cachedAt: now };
-  await writeCacheMap(pruneMap(map));
+  await enqueueCacheWrite(async () => {
+    const map = await readCacheMap();
+    if (!map) {
+      await sendCacheMessage({
+        action: "set",
+        query,
+        useHistory,
+        entry,
+        ttlMinutes,
+        now,
+      });
+      return;
+    }
+    map[key] = { ...entry, cachedAt: now };
+    await writeCacheMap(pruneMap(map));
+  });
 }
 
 export async function deleteCachedOverview(query: string, useHistory: boolean): Promise<void> {
   if (isIncognitoContext()) return;
   const key = buildQueryCacheKey(query, useHistory);
   if (key.startsWith("|")) return;
-  const map = await readCacheMap();
-  if (!map) {
-    await sendCacheMessage({ action: "delete", query, useHistory });
-    return;
-  }
-  if (!(key in map)) return;
-  delete map[key];
-  await writeCacheMap(map);
+  await enqueueCacheWrite(async () => {
+    const map = await readCacheMap();
+    if (!map) {
+      await sendCacheMessage({ action: "delete", query, useHistory });
+      return;
+    }
+    if (!(key in map)) return;
+    delete map[key];
+    await writeCacheMap(map);
+  });
 }
 
 export async function clearLocalAiQueryCache(): Promise<void> {
-  const area = sessionStorageArea();
-  if (!area) {
-    await sendCacheMessage({ action: "clear" });
-    return;
-  }
-  try {
-    await area.remove(LOCAL_AI_QUERY_CACHE_KEY);
-  } catch {
-    // Ignore
-  }
+  await enqueueCacheWrite(async () => {
+    const area = sessionStorageArea();
+    if (!area) {
+      await sendCacheMessage({ action: "clear" });
+      return;
+    }
+    try {
+      await area.remove(LOCAL_AI_QUERY_CACHE_KEY);
+    } catch {
+      // Ignore
+    }
+  });
 }

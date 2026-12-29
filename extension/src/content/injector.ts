@@ -757,6 +757,7 @@ export class PanelInjector {
   private debugHost: HTMLDivElement | null = null;
   private debugShadowRootNode: ShadowRoot | null = null;
   private activeDragCleanup: (() => void) | null = null;
+  private activeDragPanelId: string | null = null;
 
   constructor(
     private readonly onManualResize?: (payload: ManualResizePayload) => void,
@@ -781,6 +782,7 @@ export class PanelInjector {
       }
       event.preventDefault();
       event.stopPropagation();
+      this.activeDragCleanup?.();
 
       const startX = event.clientX;
       const startY = event.clientY;
@@ -869,6 +871,7 @@ export class PanelInjector {
         window.removeEventListener("pointerup", onPointerUp);
         window.removeEventListener("pointercancel", onPointerUp);
         this.activeDragCleanup = null;
+        this.activeDragPanelId = null;
       };
 
       const onPointerUp = () => {
@@ -888,6 +891,7 @@ export class PanelInjector {
       };
 
       this.activeDragCleanup = cleanup;
+      this.activeDragPanelId = entry.panelId;
       window.addEventListener("pointermove", onPointerMove);
       window.addEventListener("pointerup", onPointerUp, { once: true });
       window.addEventListener("pointercancel", onPointerUp, { once: true });
@@ -1068,6 +1072,7 @@ export class PanelInjector {
 
       event.preventDefault();
       event.stopPropagation();
+      this.activeDragCleanup?.();
 
       const startX = event.clientX;
       const startY = event.clientY;
@@ -1180,6 +1185,7 @@ export class PanelInjector {
         section.classList.remove("is-dragging");
         section.style.cursor = "";
         this.activeDragCleanup = null;
+        this.activeDragPanelId = null;
       };
 
       const onPointerUp = () => {
@@ -1201,6 +1207,7 @@ export class PanelInjector {
       };
 
       this.activeDragCleanup = cleanup;
+      this.activeDragPanelId = entry.panelId;
       window.addEventListener("pointermove", onPointerMove);
       window.addEventListener("pointerup", onPointerUp, { once: true });
       window.addEventListener("pointercancel", onPointerUp, { once: true });
@@ -1425,6 +1432,9 @@ export class PanelInjector {
   }
 
   private removePanelHost(panelId: string): void {
+    if (this.activeDragPanelId === panelId) {
+      this.activeDragCleanup?.();
+    }
     const entry = this.panelHosts.get(panelId);
     if (!entry) {
       return;

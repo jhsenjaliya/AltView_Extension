@@ -2,20 +2,16 @@ import {
   FLEX_MIN_PANEL_HEIGHT,
   MIN_CONTENT_CLEARANCE_PX,
   SAFE_VIEWPORT_MARGIN,
-  SURFACE_UNIFORMITY_MIN,
 } from "../../shared/constants";
 import type {
   PlacementDecision,
-  PlacementFit,
   Rect,
 } from "../../shared/types";
-import { getContentMap } from "../content-map";
-import { measureContentGap, panelRectIsClear } from "../detector";
-import { analyzeSurface } from "../page-style";
 import type {
   PlacementStrategy,
   PlacementStrategyContext,
 } from "./strategy-types";
+import { buildVerifiedStrategyDecision } from "./strategy-utils";
 
 export interface ColumnCardGroup {
   x: number;
@@ -106,44 +102,15 @@ export class ColumnContinuationStrategy implements PlacementStrategy {
     };
 
     // Absolute zero-overlap verification
-    const clearancePx = MIN_CONTENT_CLEARANCE_PX;
-    if (
-      !this.verifyZeroOverlap(
-        candidateRect,
-        group.cards,
-        clearancePx,
-        viewportWidth,
-        viewportHeight,
-        doc,
-      )
-    ) {
-      return null;
-    }
-
-    const surface = analyzeSurface(candidateRect, doc);
-    const fit: PlacementFit = {
-      ok: true,
-      confidence: Math.min(1, surface.uniformity),
-      clearancePx,
-      requiredClearancePx: clearancePx,
-      surfaceUniformity: surface.uniformity,
-      surfaceColor: surface.color,
-      styleMatch: 1,
-      reason: "ok",
-    };
-
-    return {
-      mode: "panel",
-      selectedCandidateId: null,
-      panelX: candidateRect.x,
-      panelY: candidateRect.y,
-      panelWidth: candidateRect.width,
-      panelHeight: candidateRect.height,
-      reasonCode: "SUCCESS",
+    return buildVerifiedStrategyDecision({
       strategyId: this.id,
-      shapeMatched: true,
-      fit,
-    };
+      rect: candidateRect,
+      obstacles: group.cards,
+      clearancePx: MIN_CONTENT_CLEARANCE_PX,
+      viewportWidth,
+      viewportHeight,
+      doc,
+    });
   }
 
   /**
@@ -286,70 +253,5 @@ export class ColumnContinuationStrategy implements PlacementStrategy {
       borderRadius: avgRadius,
       cards: dominantCluster.cards,
     };
-  }
-
-  private verifyZeroOverlap(
-    rect: Rect,
-    columnCards: Rect[],
-    clearancePx: number,
-    viewportWidth: number,
-    viewportHeight: number,
-    doc: Document,
-  ): boolean {
-    // 1. Safe Viewport Boundary
-    if (
-      rect.x < SAFE_VIEWPORT_MARGIN ||
-      rect.y < SAFE_VIEWPORT_MARGIN ||
-      rect.x + rect.width > viewportWidth - SAFE_VIEWPORT_MARGIN ||
-      rect.y + rect.height > viewportHeight - SAFE_VIEWPORT_MARGIN
-    ) {
-      return false;
-    }
-
-    // 2. Do not overlap existing column cards in current viewport
-    for (const card of columnCards) {
-      if (
-        rect.x < card.x + card.width + clearancePx &&
-        rect.x + rect.width + clearancePx > card.x &&
-        rect.y < card.y + card.height + clearancePx &&
-        rect.y + rect.height + clearancePx > card.y
-      ) {
-        return false;
-      }
-    }
-
-    // 3. AABB Collision against ContentMap
-    const contentMap = getContentMap();
-    if (contentMap && contentMap.boxes && contentMap.boxes.length > 0) {
-      for (const box of contentMap.boxes) {
-        if (
-          rect.x < box.x + box.width + MIN_CONTENT_CLEARANCE_PX &&
-          rect.x + rect.width + MIN_CONTENT_CLEARANCE_PX > box.x &&
-          rect.y < box.y + box.height + MIN_CONTENT_CLEARANCE_PX &&
-          rect.y + rect.height + MIN_CONTENT_CLEARANCE_PX > box.y
-        ) {
-          return false;
-        }
-      }
-    }
-
-    // 4. Content Gap Verification
-    const gapReading = measureContentGap(rect, clearancePx);
-    if (!gapReading.verified || gapReading.gapPx < 0 || gapReading.gapPx < clearancePx) {
-      return false;
-    }
-
-    // 5. Multi-point hit-testing
-    if (!panelRectIsClear(rect, clearancePx)) {
-      return false;
-    }
-
-    // 6. Surface Uniformity
-    const surface = analyzeSurface(rect, doc);
-    if (surface.uniformity < SURFACE_UNIFORMITY_MIN) {
-      return false;
-    }
-
-    return true;
   }
 }

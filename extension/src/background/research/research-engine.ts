@@ -75,6 +75,10 @@ export class WarmSessionPool {
     }
 
     const session = await this.runner.createSession(systemPrompt, signal);
+    if (signal.aborted) {
+      session.destroy();
+      throw new Error("Aborted");
+    }
     if (this.config.mode === "off") {
       return { session, shared: false };
     }
@@ -213,6 +217,38 @@ export function createResearchPortHandler(
 
     void sendAvailability();
 
+    const streamToPort = async (
+      session: ModelRunSession,
+      prompt: string,
+      requestId: string,
+      signal: AbortSignal,
+      emptyMessage: string,
+    ): Promise<void> => {
+      let emitted = false;
+      for await (const { delta, fullText } of session.promptStreaming(prompt, signal)) {
+        if (signal.aborted || disconnected) return;
+        if (fullText.trim()) emitted = true;
+        safePost(port, {
+          type: "CHUNK",
+          requestId,
+          delta,
+          fullText,
+        });
+      }
+      if (!signal.aborted && !disconnected) {
+        if (!emitted) {
+          safePost(port, {
+            type: "ERROR",
+            requestId,
+            code: "MODEL_ERROR",
+            message: emptyMessage,
+          });
+        } else {
+          safePost(port, { type: "DONE", requestId });
+        }
+      }
+    };
+
     const handleStart = async (msg: Extract<LocalAiClientMessage, { type: "START" }>) => {
       cleanupSession();
       const abort = new AbortController();
@@ -290,29 +326,13 @@ export function createResearchPortHandler(
           message: "On-device model ready · Synthesizing results…",
         });
 
-        let emitted = false;
-        for await (const { delta, fullText } of session.promptStreaming(userPrompt, abort.signal)) {
-          if (abort.signal.aborted || disconnected) return;
-          if (fullText.trim()) emitted = true;
-          safePost(port, {
-            type: "CHUNK",
-            requestId: msg.requestId,
-            delta,
-            fullText,
-          });
-        }
-        if (!abort.signal.aborted && !disconnected) {
-          if (!emitted) {
-            safePost(port, {
-              type: "ERROR",
-              requestId: msg.requestId,
-              code: "MODEL_ERROR",
-              message: "On-device AI returned an empty response. Try clicking ↻ to regenerate.",
-            });
-          } else {
-            safePost(port, { type: "DONE", requestId: msg.requestId });
-          }
-        }
+        await streamToPort(
+          session,
+          userPrompt,
+          msg.requestId,
+          abort.signal,
+          "On-device AI returned an empty response. Try clicking ↻ to regenerate.",
+        );
       } catch (error) {
         if (abort.signal.aborted || disconnected) return;
         console.warn("[AltView LocalAI] overview generation failed:", error);
@@ -370,29 +390,13 @@ export function createResearchPortHandler(
         }
 
         const prompt = `${msg.message.trim().slice(0, 500)}\nAnswer concisely and cite search results [1], [2] when applicable.`;
-        let emitted = false;
-        for await (const { delta, fullText } of activeSession.promptStreaming(prompt, abort.signal)) {
-          if (abort.signal.aborted || disconnected) return;
-          if (fullText.trim()) emitted = true;
-          safePost(port, {
-            type: "CHUNK",
-            requestId: msg.requestId,
-            delta,
-            fullText,
-          });
-        }
-        if (!abort.signal.aborted && !disconnected) {
-          if (!emitted) {
-            safePost(port, {
-              type: "ERROR",
-              requestId: msg.requestId,
-              code: "MODEL_ERROR",
-              message: "On-device AI returned an empty reply. Please try rephrasing.",
-            });
-          } else {
-            safePost(port, { type: "DONE", requestId: msg.requestId });
-          }
-        }
+        await streamToPort(
+          activeSession,
+          prompt,
+          msg.requestId,
+          abort.signal,
+          "On-device AI returned an empty reply. Please try rephrasing.",
+        );
       } catch (error) {
         if (abort.signal.aborted || disconnected) return;
         console.warn("[AltView LocalAI] follow-up failed:", error);

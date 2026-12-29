@@ -170,11 +170,17 @@ export class GoogleAiResizeHandles {
         this.options.onPreview(latestWidth, edge);
       };
 
-      const finishDrag = () => {
+      const removeDragListeners = () => {
         win?.removeEventListener("pointermove", onPointerMove);
         win?.removeEventListener("pointerup", finishDrag);
         win?.removeEventListener("pointercancel", finishDrag);
         handle.removeEventListener("lostpointercapture", finishDrag);
+      };
+
+      const finishDrag = () => {
+        removeDragListeners();
+        const idx = this.cleanups.indexOf(removeDragListeners);
+        if (idx >= 0) this.cleanups.splice(idx, 1);
         handle.classList.remove("altview-ai-resize-handle--dragging");
         badge.hidden = true;
         try {
@@ -194,11 +200,7 @@ export class GoogleAiResizeHandles {
       win?.addEventListener("pointerup", finishDrag);
       win?.addEventListener("pointercancel", finishDrag);
       handle.addEventListener("lostpointercapture", finishDrag);
-      this.cleanups.push(() => {
-        win?.removeEventListener("pointermove", onPointerMove);
-        win?.removeEventListener("pointerup", finishDrag);
-        win?.removeEventListener("pointercancel", finishDrag);
-      });
+      this.cleanups.push(removeDragListeners);
     };
 
     const onDblClick = (event: MouseEvent) => {

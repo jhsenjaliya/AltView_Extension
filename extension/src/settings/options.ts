@@ -1,6 +1,7 @@
 import { findTargetTab } from "./active-tab";
 import { ACTION_CLICKED_MESSAGE, adapterSafetyKey, DEFAULT_PREFERENCES } from "../shared/constants";
 import { CONTRIBUTION_REPOSITORY } from "../shared/layout-contribution";
+import { byId } from "./dom";
 import { LayoutLibrary } from "./layout-library";
 import { initializeLayoutAuthoring } from "./layout-authoring";
 import { SiteCodeController } from "./site-code";
@@ -123,18 +124,13 @@ const activeTabContext: ActiveTabContext = {
 let sitePreferences: SitePreferencesController;
 let lastOptionsSnapshot: UserPreferences = DEFAULT_PREFERENCES;
 
-function byId<T extends HTMLElement>(id: string): T {
-  const element = document.getElementById(id);
-  if (!element) {
-    throw new Error(`Missing options element: ${id}`);
-  }
-  return element as T;
-}
+let statusTimer = 0;
 
 function setStatus(message: string, durationMs = 1800): void {
   const status = byId<HTMLDivElement>("status");
+  window.clearTimeout(statusTimer);
   status.textContent = message;
-  window.setTimeout(() => {
+  statusTimer = window.setTimeout(() => {
     if (status.textContent === message) {
       status.textContent = "";
     }

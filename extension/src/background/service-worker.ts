@@ -46,12 +46,12 @@ async function configureSidePanel(): Promise<void> {
 chrome.runtime.onInstalled.addListener(() => {
   console.info("[myspace-assistant] Extension installed.");
   void configureSidePanel();
-  void syncActionStateFromPreferences();
+  void syncActionStateFromPreferences().catch(() => {});
 });
 
 chrome.runtime.onStartup.addListener(() => {
   void configureSidePanel();
-  void syncActionStateFromPreferences();
+  void syncActionStateFromPreferences().catch(() => {});
 });
 
 // Configure side panel behavior immediately at top-level
@@ -113,7 +113,7 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
   const next = changes[STORAGE_KEYS.USER_PREFERENCES]
     ?.newValue as { enabled?: unknown } | undefined;
   const enabled = Boolean(next?.enabled);
-  void updateActionState(enabled);
+  void updateActionState(enabled).catch(() => {});
 });
 
 
@@ -135,7 +135,9 @@ function hydrateSafetyTabs(): Promise<void> {
       const tabId = Number(key.slice(SAFETY_KEY_PREFIX.length));
       if (Number.isInteger(tabId)) safetyBadgedTabs.add(tabId);
     }
-  }).catch(() => {});
+  }).catch(() => {
+    safetyTabsHydrated = null;
+  });
   return safetyTabsHydrated;
 }
 
@@ -143,6 +145,7 @@ async function showAdapterSafety(tabId: number, state: string, reason: string | 
   safetyBadgedTabs.add(tabId);
   // State name and reason code only: nothing about the page is stored.
   await chrome.storage.session?.set({ [adapterSafetyKey(tabId)]: { state, reason } });
+  if (!safetyBadgedTabs.has(tabId)) return;
   await chrome.action.setBadgeText({ tabId, text: "!" });
   await chrome.action.setBadgeBackgroundColor({ tabId, color: SAFETY_BADGE_COLOR });
   await chrome.action.setTitle({

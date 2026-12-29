@@ -18,6 +18,14 @@ function element<T extends HTMLElement = HTMLElement>(id: string): T {
   return document.getElementById(id) as T;
 }
 
+function safeUrl(raw: string): URL | null {
+  try {
+    return new URL(raw);
+  } catch {
+    return null;
+  }
+}
+
 function tag(label: string, style = ""): HTMLSpanElement {
   const span = document.createElement("span");
   span.className = "site-view-tag " + style;
@@ -377,8 +385,8 @@ export class LayoutLibrary {
     if (entry.descriptionAuto) description.title = "Written by on-device AI. Use Edit description to change it.";
     const address = document.createElement("span");
     address.className = "site-description";
-    const url = new URL(entry.url);
-    address.textContent = url.hostname + url.pathname;
+    const url = safeUrl(entry.url);
+    address.textContent = url ? url.hostname + url.pathname : entry.url;
     const heal = this.healLine(entry, isCurrent);
     main.append(head, description, ...(heal ? [heal] : []), address);
 
@@ -520,12 +528,12 @@ export class LayoutLibrary {
   }
 
   private async modelDescription(entry: LayoutEntry, allowDownload: boolean): Promise<string | null> {
-    const url = new URL(entry.url);
+    const url = safeUrl(entry.url);
     const abort = new AbortController();
     const timer = setTimeout(() => abort.abort(), 30000);
     try {
       return readDescription(await describeLayoutWithModel({
-        site: entry.domain, path: url.pathname, scope: appliesToLabel(entry.appliesTo, entry.domain, entry.match),
+        site: entry.domain, path: url?.pathname ?? "/", scope: appliesToLabel(entry.appliesTo, entry.domain, entry.match),
         summary: summarizeLayout(entry.layout.edits), name: entry.layout.name,
       }, abort.signal, allowDownload));
     } catch {

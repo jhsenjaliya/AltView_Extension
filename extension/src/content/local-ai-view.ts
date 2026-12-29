@@ -602,12 +602,24 @@ export class LocalAiOverviewView {
     this.chatInput.disabled = active;
   }
 
-  renderManualPrompt(): void {
+  private resetPromptState(): void {
+    if (this.renderTimer !== null) {
+      clearTimeout(this.renderTimer);
+      this.renderTimer = null;
+    }
+    this.pendingRender = null;
+    this.setStreaming(false);
+    this.activeFollowUpAnswerEl = null;
     this.bodyEl.textContent = "";
     this.contextEl.hidden = true;
+    this.contextToggleBtn.hidden = true;
     this.threadEl.hidden = true;
     this.chatForm.hidden = true;
     this.regenBtn.hidden = true;
+  }
+
+  renderManualPrompt(): void {
+    this.resetPromptState();
 
     const row = this.doc.createElement("div");
     row.className = "altview-local-ai-prompt-row";
@@ -627,11 +639,7 @@ export class LocalAiOverviewView {
   }
 
   renderDownloadablePrompt(): void {
-    this.bodyEl.textContent = "";
-    this.contextEl.hidden = true;
-    this.threadEl.hidden = true;
-    this.chatForm.hidden = true;
-    this.regenBtn.hidden = true;
+    this.resetPromptState();
 
     const row = this.doc.createElement("div");
     row.className = "altview-local-ai-prompt-row";
@@ -651,11 +659,7 @@ export class LocalAiOverviewView {
   }
 
   renderDownloading(progress?: number): void {
-    this.bodyEl.textContent = "";
-    this.contextEl.hidden = true;
-    this.threadEl.hidden = true;
-    this.chatForm.hidden = true;
-    this.regenBtn.hidden = true;
+    this.resetPromptState();
 
     const p = this.doc.createElement("p");
     p.className = "altview-local-ai-status";
@@ -697,6 +701,8 @@ export class LocalAiOverviewView {
     this.flushPendingRender();
     this.lastRenderAt = 0;
     this.hasStreamedChunk = false;
+    this.contextEl.hidden = true;
+    this.contextToggleBtn.hidden = true;
     this.regenBtn.hidden = false;
     this.threadEl.textContent = "";
     this.threadEl.hidden = true;

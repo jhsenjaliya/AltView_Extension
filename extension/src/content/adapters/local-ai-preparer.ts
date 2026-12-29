@@ -161,7 +161,11 @@ export class OnDeviceModelPreparer {
   }
 
   private schedulePoll(): void {
-    if (!this.active || this.pollTimer !== null || this.pollsRemaining <= 0) return;
+    if (!this.active || this.pollTimer !== null) return;
+    if (this.pollsRemaining <= 0) {
+      this.stop();
+      return;
+    }
     this.pollsRemaining--;
     this.pollTimer = setTimeout(() => {
       this.pollTimer = null;

@@ -12,11 +12,7 @@ import { listedSiteDomains, pruneDomainSettings } from "./site-list";
 import { LocalAiSettingsController } from "./local-ai-controls";
 import type { DomainSettings, UserPreferences } from "../shared/types";
 
-function element<T extends HTMLElement>(id: string): T {
-  const value = document.getElementById(id);
-  if (!value) throw new Error(`Missing site preferences element: ${id}`);
-  return value as T;
-}
+import { byId as element } from "./dom";
 
 export class SitePreferencesController {
   private prefs = DEFAULT_PREFERENCES;
@@ -29,6 +25,7 @@ export class SitePreferencesController {
   private loaded = false;
   private lastActiveHostname = "";
   private patternSaveTimer: ReturnType<typeof setTimeout> | undefined;
+  private patternDirtyDomain: string | null = null;
   private aiOverviewSide: UserPreferences["googleSearchAiOverviewSide"] = "right";
   private readonly localAiControls: LocalAiSettingsController;
   /** Repair state of the selected site; it only matters for the built-in Google layout. */
@@ -181,6 +178,7 @@ export class SitePreferencesController {
     });
     this.patterns.addEventListener("input", () => {
       if (!this.selected) return;
+      this.patternDirtyDomain = this.selected;
       this.update({ contentBoxesEnabled: true, contentBoxUrlPatterns: this.readPatterns() });
       const error = this.patternError() ?? "";
       this.patterns.setCustomValidity(error);
@@ -292,9 +290,18 @@ export class SitePreferencesController {
 
   syncExternalPreferences(prefs: UserPreferences): void {
     if (!this.loaded) return;
+    const dirtyDomain = this.patternDirtyDomain;
+    const dirtySettings = dirtyDomain ? this.draft[dirtyDomain] : undefined;
     this.prefs = prefs;
     this.aiOverviewSide = prefs.googleSearchAiOverviewSide;
     this.draft = structuredClone(prefs.domainSettings);
+    if (dirtyDomain && dirtySettings) {
+      this.draft[dirtyDomain] = {
+        ...(this.draft[dirtyDomain] ?? dirtySettings),
+        contentBoxesEnabled: dirtySettings.contentBoxesEnabled,
+        contentBoxUrlPatterns: [...(dirtySettings.contentBoxUrlPatterns ?? [])],
+      };
+    }
     const editingInvalid = Boolean(this.patternError()) || (typeof document !== "undefined" && document.activeElement === this.patterns);
     this.render(!editingInvalid);
   }
@@ -332,6 +339,7 @@ export class SitePreferencesController {
   }
 
   private async persistDomainSettings(statusMessage = "Saved"): Promise<void> {
+    this.patternDirtyDomain = null;
     this.prefs = { ...this.prefs, domainSettings: structuredClone(this.draft) };
     await this.save({ domainSettings: this.draft }, statusMessage);
   }

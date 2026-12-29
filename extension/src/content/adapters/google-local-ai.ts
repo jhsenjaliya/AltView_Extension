@@ -19,7 +19,6 @@ import {
 import { extractSearchQuery } from "../local-ai-query";
 import { attachResultClickTracker, extractSerpEvidence, findSerpElementByIndex } from "../local-ai-serp";
 import { LocalAiOverviewView } from "../local-ai-view";
-import { LocalAiStatusIndicator } from "./local-ai-status-indicator";
 
 export type LocalAiUnavailableReason = "not-ready" | "unavailable" | "failed";
 
@@ -66,10 +65,10 @@ export class GoogleLocalAiController {
   private container: HTMLElement | null = null;
   private opts: MountLocalAiOptions | null = null;
   private view: LocalAiOverviewView | null = null;
-  private statusIndicator: LocalAiStatusIndicator | null = null;
   private port: chrome.runtime.Port | null = null;
   private settleTimer: ReturnType<typeof setTimeout> | null = null;
   private prepareTimer: ReturnType<typeof setTimeout> | null = null;
+  private highlightTimer: ReturnType<typeof setTimeout> | null = null;
   private detachClickTracker: (() => void) | null = null;
   private query = "";
   private serpResults: SerpResult[] = [];
@@ -241,7 +240,6 @@ export class GoogleLocalAiController {
   }
 
   private revealViewForStream(): LocalAiOverviewView | null {
-    this.clearStatusIndicator();
     const isNew = this.view === null;
     const view = this.ensureView();
     if (!view) return null;
@@ -261,18 +259,7 @@ export class GoogleLocalAiController {
     return view;
   }
 
-  private showWarmingIndicator(): void {
-    if (!this.doc || this.view || this.statusIndicator || !this.mounted) return;
-    this.statusIndicator = new LocalAiStatusIndicator(this.doc, { phase: "warming" });
-  }
-
-  private clearStatusIndicator(): void {
-    this.statusIndicator?.destroy();
-    this.statusIndicator = null;
-  }
-
   private dismissSilently(reason: LocalAiUnavailableReason): void {
-    this.clearStatusIndicator();
     this.pendingContextSummary = null;
     this.activeRequestId = null;
     this.activeKind = null;
@@ -642,6 +629,8 @@ export class GoogleLocalAiController {
       this.view?.renderError(
         error instanceof Error ? error.message : "Failed to answer follow-up.",
       );
+      this.activeFollowUpUser = null;
+      this.lastFollowUpText = "";
       this.activeRequestId = null;
       this.activeKind = null;
     } finally {
@@ -776,9 +765,14 @@ export class GoogleLocalAiController {
     if (!this.doc) return;
     const el = findSerpElementByIndex(this.doc, index);
     if (!el) return;
+    if (this.highlightTimer !== null) {
+      clearTimeout(this.highlightTimer);
+      this.highlightTimer = null;
+    }
     el.scrollIntoView?.({ behavior: "smooth", block: "center" });
     el.classList.add("altview-local-ai-highlight");
-    setTimeout(() => {
+    this.highlightTimer = setTimeout(() => {
+      this.highlightTimer = null;
       el.classList.remove("altview-local-ai-highlight");
     }, 2000);
   }
@@ -789,8 +783,11 @@ export class GoogleLocalAiController {
       clearTimeout(this.settleTimer);
       this.settleTimer = null;
     }
+    if (this.highlightTimer !== null) {
+      clearTimeout(this.highlightTimer);
+      this.highlightTimer = null;
+    }
     this.clearPrepareTimer();
-    this.clearStatusIndicator();
     this.detachClickTracker?.();
     this.detachClickTracker = null;
     this.tabAbort?.abort();
@@ -812,6 +809,10 @@ export class GoogleLocalAiController {
     this.activeRequestId = null;
     this.activeKind = null;
     this.hasEmittedChunk = false;
+    this.lastOverviewText = "";
+    this.serpResults = [];
+    this.paaQuestions = [];
+    this.useTabRunner = false;
     this.pendingContextSummary = null;
     this.lastContextSummary = null;
     this.completedTurns = [];

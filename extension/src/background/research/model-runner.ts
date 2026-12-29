@@ -83,33 +83,16 @@ export function wrapModelSession(
             | ReadableStream<string>
             | AsyncIterable<string>;
 
-          if (stream && typeof (stream as ReadableStream<string>).getReader === "function") {
-            const reader = (stream as ReadableStream<string>).getReader();
-            try {
-              while (!streamAbort.signal.aborted) {
-                const { value, done } = await Promise.race([reader.read(), aborted]);
-                if (done) break;
-                if (!receivedAny) {
-                  receivedAny = true;
-                  clearTimeout(firstTokenTimer);
-                  console.info(`[AltView LocalAI] first streamed chunk in ${Date.now() - started}ms`);
-                }
-                const next = normalizeStreamChunk(accumulated, String(value ?? ""));
-                accumulated = next.fullText;
-                if (next.delta) yield next;
-              }
-            } finally {
-              void reader.cancel().catch(() => {});
-              try {
-                reader.releaseLock();
-              } catch {
-                // Ignore if already released
-              }
-            }
-          } else {
-            const iterator = (stream as AsyncIterable<string>)[Symbol.asyncIterator]();
+          const isReadable = Boolean(stream && typeof (stream as ReadableStream<string>).getReader === "function");
+          const reader = isReadable ? (stream as ReadableStream<string>).getReader() : null;
+          const iterator = reader ? null : (stream as AsyncIterable<string>)[Symbol.asyncIterator]();
+
+          try {
             while (!streamAbort.signal.aborted) {
-              const { value, done } = await Promise.race([iterator.next(), aborted]);
+              const { value, done } = await Promise.race([
+                reader ? reader.read() : iterator!.next(),
+                aborted,
+              ]);
               if (done) break;
               if (!receivedAny) {
                 receivedAny = true;
@@ -119,6 +102,17 @@ export function wrapModelSession(
               const next = normalizeStreamChunk(accumulated, String(value ?? ""));
               accumulated = next.fullText;
               if (next.delta) yield next;
+            }
+          } finally {
+            if (reader) {
+              void reader.cancel().catch(() => {});
+              try {
+                reader.releaseLock();
+              } catch {
+                // Ignore if already released
+              }
+            } else if (iterator && typeof iterator.return === "function") {
+              void Promise.resolve(iterator.return()).catch(() => {});
             }
           }
 

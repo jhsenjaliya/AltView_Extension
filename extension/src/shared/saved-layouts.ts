@@ -40,12 +40,6 @@ export function readPageView(value: unknown): PageView | null {
   return view;
 }
 
-export function pageLayoutStorageKeys(key: string, legacy: string | null): string[] {
-  const keys = [key, key + ":original", key + PAGE_VIEW_SUFFIX, key + ":site"];
-  if (legacy) keys.push(legacy, legacy + ":original");
-  return keys;
-}
-
 export function resolveSavedPage(values: Record<string, unknown>, key: string, legacy: string | null) {
   const savedKey = !Object.hasOwn(values, key) && legacy ? legacy : key;
   const layout = readLayout(values[savedKey]);

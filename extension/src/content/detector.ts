@@ -129,7 +129,7 @@ function isVisuallyOccupied(element: Element | null): boolean {
   if (
     computed.display === "none" ||
     computed.visibility === "hidden" ||
-    Number(computed.opacity) === 0
+    Number.parseFloat(computed.opacity || "1") === 0
   ) {
     return false;
   }
@@ -183,7 +183,7 @@ function isContentObstruction(element: Element | null): boolean {
   if (
     computed.display === "none" ||
     computed.visibility === "hidden" ||
-    Number(computed.opacity) === 0
+    Number.parseFloat(computed.opacity || "1") === 0
   ) {
     return false;
   }

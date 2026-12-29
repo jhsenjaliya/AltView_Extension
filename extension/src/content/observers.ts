@@ -9,7 +9,9 @@ export class DetectionObservers {
   private lastUrl = typeof window !== "undefined" ? window.location.href : "";
   private lastSectionScrollY = typeof window !== "undefined" ? window.scrollY : 0;
   private originalPushState: typeof history.pushState | null = null;
+  private wrappedPushState: typeof history.pushState | null = null;
   private originalReplaceState: typeof history.replaceState | null = null;
+  private wrappedReplaceState: typeof history.replaceState | null = null;
   private running = false;
   private urlWatched = false;
 
@@ -109,7 +111,7 @@ export class DetectionObservers {
     const target = node && node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
     if (this.matchesNodeOrAncestor(target, "[data-altview-local-ai]")) return true;
     return this.matchesNodeOrAncestor(
-      node,
+      target,
       "[data-myspace-assistant], [data-myspace-assistant-debug], [data-myspace-managed], .myspace-ai-rail",
     );
   }
@@ -118,7 +120,7 @@ export class DetectionObservers {
     const target = node && node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
     if (this.matchesNodeOrAncestor(target, "[data-altview-local-ai]")) return true;
     return this.matchesNodeOrAncestor(
-      node,
+      target,
       "[data-myspace-assistant], [data-myspace-assistant-debug], #myspace-google-search-options, #myspace-google-side, .myspace-ai-rail",
     );
   }
@@ -320,18 +322,22 @@ export class DetectionObservers {
 
     try {
       if (typeof history !== "undefined") {
-        this.originalPushState = history.pushState;
-        history.pushState = (...args) => {
-          const res = this.originalPushState!.apply(history, args);
+        const originalPushState = history.pushState;
+        this.originalPushState = originalPushState;
+        this.wrappedPushState = (...args) => {
+          const res = originalPushState.apply(history, args);
           this.onUrlEvent();
           return res;
         };
-        this.originalReplaceState = history.replaceState;
-        history.replaceState = (...args) => {
-          const res = this.originalReplaceState!.apply(history, args);
+        history.pushState = this.wrappedPushState;
+        const originalReplaceState = history.replaceState;
+        this.originalReplaceState = originalReplaceState;
+        this.wrappedReplaceState = (...args) => {
+          const res = originalReplaceState.apply(history, args);
           this.onUrlEvent();
           return res;
         };
+        history.replaceState = this.wrappedReplaceState;
       }
     } catch {
       // Ignore if history cannot be wrapped
@@ -349,12 +355,18 @@ export class DetectionObservers {
 
     try {
       if (this.originalPushState && typeof history !== "undefined") {
-        history.pushState = this.originalPushState;
+        if (history.pushState === this.wrappedPushState) {
+          history.pushState = this.originalPushState;
+        }
         this.originalPushState = null;
+        this.wrappedPushState = null;
       }
       if (this.originalReplaceState && typeof history !== "undefined") {
-        history.replaceState = this.originalReplaceState;
+        if (history.replaceState === this.wrappedReplaceState) {
+          history.replaceState = this.originalReplaceState;
+        }
         this.originalReplaceState = null;
+        this.wrappedReplaceState = null;
       }
     } catch {
       // Ignore

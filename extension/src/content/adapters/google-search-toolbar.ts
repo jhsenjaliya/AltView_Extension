@@ -107,6 +107,7 @@ export function googleToolbarBoxes(doc: Document): { control: DOMRect | null; na
 }
 
 export function canPlaceGoogleToolbar(doc: Document): boolean {
+  if (!doc.body) return false;
   const layout = toolbarLayout(doc);
   // Unmeasured documents can be probed again as their navigation renders.
   return layout.middle === undefined ? doc.body.getBoundingClientRect().width === 0 : layout.available >= 88;
@@ -236,6 +237,7 @@ export function attachGoogleToolbarControl(doc: Document, host: HTMLElement, ord
     const updateFull = () => scheduleUpdate(true);
     const updateScroll = () => scheduleUpdate(false);
     const observer = typeof win?.ResizeObserver === "function" ? new win.ResizeObserver(updateFull) : null;
+    if (!doc.body) return () => {};
     doc.body.appendChild(element);
     win?.addEventListener("resize", updateImmediate, { passive: true });
     win?.addEventListener("scroll", updateScroll, { passive: true });

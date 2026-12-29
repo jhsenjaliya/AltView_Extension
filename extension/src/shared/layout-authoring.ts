@@ -145,9 +145,9 @@ export function readEnhancement(value: unknown): Enhancement | null {
   if (keys.length === 1 && (entry.kind === "headings" || entry.kind === "emphasis")) {
     return { kind: entry.kind };
   }
-  if (keys.length === 2 && entry.kind === "note" && typeof entry.text === "string" &&
-      entry.text.trim() && entry.text.length <= 320) {
-    return { kind: "note", text: entry.text.trim() };
+  if (keys.length === 2 && entry.kind === "note") {
+    const text = readReplacementText(entry.text);
+    return text ? { kind: "note", text } : null;
   }
   return null;
 }

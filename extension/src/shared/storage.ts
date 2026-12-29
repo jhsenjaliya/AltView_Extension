@@ -1,4 +1,12 @@
-import { AI_OVERVIEW_RESIZE_MAX_PX, DEFAULT_PREFERENCES } from "./constants";
+import {
+  AI_OVERVIEW_RESIZE_MAX_PX,
+  DEFAULT_PREFERENCES,
+  PANEL_PADDING_MAX_PERCENT,
+  PANEL_PADDING_MIN_PERCENT,
+  PANEL_USAGE_MAX_PERCENT,
+  PANEL_USAGE_MIN_PERCENT,
+} from "./constants";
+import { createWriteQueue } from "./write-queue";
 import { validateUrlPatterns } from "./domain-rules";
 import { normalizeSiteDomain } from "./domain-settings";
 import { normalizeDomainPlacementPreset } from "./domain-placement-presets";
@@ -54,10 +62,6 @@ const PANEL_HEIGHT_MAX = 560;
 const WHITESPACE_WIDTH_MAX = 820;
 const WHITESPACE_HEIGHT_MAX = 980;
 const WHITESPACE_PADDING_MIN = 12;
-const PANEL_USAGE_MIN_PERCENT = 40;
-const PANEL_USAGE_MAX_PERCENT = 88;
-const PANEL_PADDING_MIN_PERCENT = 0;
-const PANEL_PADDING_MAX_PERCENT = 20;
 
 type StoredUserPreferences = Partial<UserPreferences> & {
   panelUsageWidthPercent?: unknown;
@@ -484,22 +488,20 @@ export function preferencesFromStoredValue(raw: unknown): UserPreferences {
 
 // Saves are read-modify-write of one object, so they run one at a time in this context;
 // otherwise two quick saves both read the old object and the later write drops the earlier change.
-let saveQueue: Promise<unknown> = Promise.resolve();
+const enqueueStorageWrite = createWriteQueue();
 
 export function saveUserPreferences(prefs: Partial<UserPreferences>): Promise<void> {
   if (!hasChromeStorage()) {
     return Promise.resolve();
   }
 
-  const run = saveQueue.then(async () => {
+  return enqueueStorageWrite(async () => {
     const current = sanitizePreferences((await readStoredPreferences()) ?? {});
     const merged = sanitizePreferences({ ...current, ...prefs });
     await storageSet(chrome.storage.sync, {
       [STORAGE_KEY]: { ...merged, preferencesVersion: PREFERENCES_VERSION },
     });
   });
-  saveQueue = run.catch(() => undefined);
-  return run;
 }
 
 export async function getPagePanelOverride(url: string): Promise<PagePanelOverride | null> {
@@ -521,49 +523,51 @@ export async function getPagePanelOverride(url: string): Promise<PagePanelOverri
   return sanitizePagePanelOverride(pageKey, raw?.[pageKey] ?? null);
 }
 
-export async function savePagePanelOverride(
+export function savePagePanelOverride(
   url: string,
   override: Pick<PagePanelOverride, "width" | "height">,
 ): Promise<void> {
   if (!hasChromeLocalStorage()) {
-    return;
+    return Promise.resolve();
   }
 
   const pageKey = normalizePageKey(url);
   if (!pageKey) {
-    return;
+    return Promise.resolve();
   }
 
-  const result = await storageGet(chrome.storage.local, LOCAL_PAGE_PANEL_OVERRIDES_KEY);
-  const raw =
-    result[LOCAL_PAGE_PANEL_OVERRIDES_KEY] as
-      | Record<string, Partial<PagePanelOverride>>
-      | undefined;
-  const existing = raw ?? {};
-  const nextOverride = sanitizePagePanelOverride(pageKey, {
-    ...existing[pageKey],
-    ...override,
-    updatedAt: new Date().toISOString(),
-  });
+  return enqueueStorageWrite(async () => {
+    const result = await storageGet(chrome.storage.local, LOCAL_PAGE_PANEL_OVERRIDES_KEY);
+    const raw =
+      result[LOCAL_PAGE_PANEL_OVERRIDES_KEY] as
+        | Record<string, Partial<PagePanelOverride>>
+        | undefined;
+    const existing = raw ?? {};
+    const nextOverride = sanitizePagePanelOverride(pageKey, {
+      ...existing[pageKey],
+      ...override,
+      updatedAt: new Date().toISOString(),
+    });
 
-  if (!nextOverride) {
-    return;
-  }
+    if (!nextOverride) {
+      return;
+    }
 
-  const nextEntries = {
-    ...existing,
-    [pageKey]: nextOverride,
-  };
-  const entries = Object.entries(nextEntries)
-    .sort((a, b) => {
-      const aUpdated = new Date(a[1]?.updatedAt ?? 0).getTime();
-      const bUpdated = new Date(b[1]?.updatedAt ?? 0).getTime();
-      return bUpdated - aUpdated;
-    })
-    .slice(0, 120);
+    const nextEntries = {
+      ...existing,
+      [pageKey]: nextOverride,
+    };
+    const entries = Object.entries(nextEntries)
+      .sort((a, b) => {
+        const aUpdated = new Date(a[1]?.updatedAt ?? 0).getTime();
+        const bUpdated = new Date(b[1]?.updatedAt ?? 0).getTime();
+        return bUpdated - aUpdated;
+      })
+      .slice(0, 120);
 
-  await storageSet(chrome.storage.local, {
-    [LOCAL_PAGE_PANEL_OVERRIDES_KEY]: Object.fromEntries(entries),
+    await storageSet(chrome.storage.local, {
+      [LOCAL_PAGE_PANEL_OVERRIDES_KEY]: Object.fromEntries(entries),
+    });
   });
 }
 

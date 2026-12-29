@@ -639,12 +639,12 @@ class LayoutEditor {
       this.endDrag(false);
       this.endGeometryDrag(false);
     }, { signal });
-    window.addEventListener("pagehide", () => {
+    window.addEventListener("pagehide", (event) => {
       window.clearTimeout(this.replayTimer);
       window.clearTimeout(this.resizeTimer);
       this.clearPendingSpa();
       this.heal.abort();
-      this.cancel();
+      if (!event.persisted) this.cancel();
     }, { signal });
     window.addEventListener("pageshow", (event) => {
       // Only re-load on bfcache restore; on document_end loads pageshow fires after startup already ran.
@@ -1529,7 +1529,9 @@ class LayoutEditor {
 
   private drawSelection(): void {
     if (!this.active && !this.selectionUiVisible && this.changed.size === 0) return;
-    const node = this.active && !this.comparing && !this.drag && this.selected?.isConnected ? this.selected : null;
+    if (this.selected && !this.selected.isConnected) this.selected = null;
+    if (this.hover && !this.hover.isConnected) this.hover = null;
+    const node = this.active && !this.comparing && !this.drag && this.selected ? this.selected : null;
     this.selectionUiVisible = this.active;
     const measured = node && inspectGeometry(node);
     const rect = measured?.visible ?? node?.getBoundingClientRect();

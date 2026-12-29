@@ -1527,8 +1527,8 @@ export class ContentRuntime {
         decision = {
           mode: "panel",
           selectedCandidateId: activePlacement.id,
-          panelX: activePlacement.panelX,
-          panelY: activePlacement.panelY,
+          panelX: activePlacement.panelX - window.scrollX,
+          panelY: activePlacement.panelY - window.scrollY,
           panelWidth: activePlacement.panelWidth,
           panelHeight: activePlacement.panelHeight,
           reasonCode: "SUCCESS",
@@ -1667,10 +1667,11 @@ export class ContentRuntime {
           continue;
         }
 
+        const existingViewportX = existing.panelX - window.scrollX;
         const existingSide =
-          existing.panelX > window.innerWidth * 0.5
+          existingViewportX > window.innerWidth * 0.5
             ? "right"
-            : existing.panelX + existing.panelWidth < window.innerWidth * 0.5
+            : existingViewportX + existing.panelWidth < window.innerWidth * 0.5
               ? "left"
               : "center";
 
