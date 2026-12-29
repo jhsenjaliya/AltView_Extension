@@ -1018,7 +1018,7 @@ test.describe("extra sections in the side column", () => {
     await expect(page.locator("html")).toHaveAttribute("data-myspace-adapter-state", "transformed");
     const side = page.locator("#myspace-google-side");
     await expect(side).toBeVisible();
-    await expect(side.locator("> *")).toHaveCount(5);
+    await expect(side.locator("> :not([data-altview-ai-resize])")).toHaveCount(5);
 
     const logoDefault = (await page.locator("#logo").boundingBox())!;
     const resultsDefault = (await page.locator("#center_col").boundingBox())!;

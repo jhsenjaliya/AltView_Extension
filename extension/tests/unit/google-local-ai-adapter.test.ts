@@ -184,6 +184,35 @@ describe("GoogleSearchAdapter Local AI Overview integration", () => {
     expect(sentToBg.filter((m) => m.type === "START")).toHaveLength(2);
   });
 
+  it("attaches dual-edge resize handles on Local AI Overview, remembers custom width, and updates without regenerating", async () => {
+    const { sentToBg, emitFromBg } = installMockChromePort();
+    renderGooglePage();
+    adapter.configure({ ...DEFAULT_PREFERENCES, googleSearchLocalAiOverview: true, googleSearchAiOverviewWidthPx: 520 });
+
+    expect(adapter.apply(document, adapter.probe(document))).toBe(true);
+    emitFromBg({ type: "AVAILABILITY", state: "available", historyConnected: false });
+    await new Promise((r) => setTimeout(r, 20));
+
+    const firstStart = sentToBg.find((m) => m.type === "START") as Extract<LocalAiClientMessage, { type: "START" }>;
+    emitFromBg({ type: "CHUNK", requestId: firstStart.requestId, delta: "Resizable summary.", fullText: "Resizable summary." });
+    emitFromBg({ type: "DONE", requestId: firstStart.requestId });
+    await new Promise((r) => setTimeout(r, 20));
+
+    const side = document.getElementById("myspace-google-side")!;
+    expect(side.style.width).toBe("520px");
+    expect(side.style.maxWidth).toBe("520px");
+    expect(side.querySelector('[data-altview-ai-resize="true"][data-edge="left"]')).not.toBeNull();
+    expect(side.querySelector('[data-altview-ai-resize="true"][data-edge="right"]')).not.toBeNull();
+
+    // Updating googleSearchAiOverviewWidthPx applies in place without re-running Local AI
+    adapter.configure({ ...DEFAULT_PREFERENCES, googleSearchLocalAiOverview: true, googleSearchAiOverviewWidthPx: 640 });
+    expect(side.style.width).toBe("640px");
+    expect(sentToBg.filter((m) => m.type === "START")).toHaveLength(1);
+
+    adapter.restore();
+    expect(document.querySelector("[data-altview-ai-resize]")).toBeNull();
+  });
+
   it("hides Local AI Overview completely and restores page when model is downloadable, unavailable, or errors before output", async () => {
     const { sentToBg, emitFromBg } = installMockChromePort();
     renderGooglePage();

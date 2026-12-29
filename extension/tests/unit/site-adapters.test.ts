@@ -883,6 +883,28 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
       expect((document.querySelector("#searchform .tsf") as HTMLElement).style.marginLeft).toBe("226.5px");
       expect(document.getElementById("visible-navigation")!.style.marginLeft).toBe("226.5px");
     });
+
+    it("attaches dual-edge resize handles to Google's AI Overview and applies remembered width", () => {
+      Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 1700 });
+      try {
+        adapter.configure({ ...EDGE_PREFERENCES, googleSearchAiOverviewWidthPx: 580 });
+        expect(adapter.apply(document, adapter.probe(document))).toBe(true);
+
+        const rail = document.querySelector<HTMLElement>(".bzXtMb")!;
+        expect(rail.style.width).toBe("580px");
+        expect(rail.style.maxWidth).toBe("580px");
+        expect(rail.querySelector('[data-altview-ai-resize="true"][data-edge="left"]')).not.toBeNull();
+        expect(rail.querySelector('[data-altview-ai-resize="true"][data-edge="right"]')).not.toBeNull();
+
+        adapter.configure({ ...EDGE_PREFERENCES, googleSearchAiOverviewWidthPx: 680 });
+        expect(rail.style.width).toBe("680px");
+
+        adapter.restore();
+        expect(rail.querySelector("[data-altview-ai-resize]")).toBeNull();
+      } finally {
+        Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 1440 });
+      }
+    });
   });
 
   it("does not click button if already expanded (aria-expanded=true)", () => {

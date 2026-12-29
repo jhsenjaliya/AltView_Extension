@@ -1,10 +1,13 @@
 import type { AdapterProbeResult, AdapterSafetyStatus, SiteAdapter, UserPreferences } from "../../shared/types";
+import { AI_OVERVIEW_RESIZE_MAX_PX, AI_OVERVIEW_RESIZE_MIN_PX } from "../../shared/constants";
+import { saveUserPreferences } from "../../shared/storage";
 
 declare const __ALTVIEW_TEST_BUILD__: boolean;
 import { TransactionLedger, type RestoreOutcome } from "./transaction-ledger";
 import { GoogleEdgePanel, HOVER_CLOSE_DELAY_MS } from "./google-edge-panel";
 import { AiOverviewExpander, GOOGLE_AI_ANSWER_EXPANDER } from "./google-ai-expansion";
 import { AiOverviewPin, PINNED_ATTRIBUTE } from "./google-ai-pin";
+import { GoogleAiResizeHandles } from "./google-ai-resize";
 import { GoogleLocalAiController, type CachedLocalAiOverview } from "./google-local-ai";
 import { OnDeviceModelPreparer } from "./local-ai-preparer";
 import { LocalAiStatusIndicator } from "./local-ai-status-indicator";
@@ -225,6 +228,8 @@ export class GoogleSearchAdapter implements SiteAdapter {
   private localAiSettleMs: number | undefined;
   private localAiDismissedHref: string | null = null;
   private localAiCache: { href: string; entry: CachedLocalAiOverview } | null = null;
+  private aiOverviewWidthPx: number | null = null;
+  private resizeHandles: GoogleAiResizeHandles | null = null;
   private detachNativeClickTracker: (() => void) | null = null;
   private detachTimeFilterListener: (() => void) | null = null;
   private detachAuxiliaryLayout: (() => void) | null = null;
@@ -311,6 +316,10 @@ export class GoogleSearchAdapter implements SiteAdapter {
     const maximizeContentSpace = prefs.googleSearchMaximizeContentSpace === true;
     const localAiOverview = prefs.googleSearchLocalAiOverview !== false;
     const knowledgePanelMode = prefs.googleSearchKnowledgePanelMode === "keep-only" ? "keep-only" : "above";
+    const overviewWidthPx =
+      typeof prefs.googleSearchAiOverviewWidthPx === "number" && Number.isFinite(prefs.googleSearchAiOverviewWidthPx)
+        ? prefs.googleSearchAiOverviewWidthPx
+        : null;
     const othersUnchanged = sections === this.sectionsPlacement &&
       relatedPopup === this.relatedSearchesPopup &&
       timeFilter === this.timeFilterEnabled &&
@@ -318,7 +327,19 @@ export class GoogleSearchAdapter implements SiteAdapter {
       density === this.resultDensity && maximizeContentSpace === this.maximizeContentSpace &&
       localAiOverview === this.localAiOverviewEnabled &&
       knowledgePanelMode === this.knowledgePanelMode;
-    if (side !== this.aiOverviewSide && othersUnchanged && this.switchSideInPlace(side)) {
+    if (overviewWidthPx !== this.aiOverviewWidthPx && side === this.aiOverviewSide && othersUnchanged) {
+      this.aiOverviewWidthPx = overviewWidthPx;
+      if (this.transformed && this.doc && this.panes?.overview?.isConnected) {
+        if (overviewWidthPx !== null) {
+          this.applyCustomOverviewWidth(this.doc, overviewWidthPx);
+        } else {
+          this.restore();
+          this.invalidate?.();
+        }
+      }
+      return;
+    }
+    if (side !== this.aiOverviewSide && othersUnchanged && overviewWidthPx === this.aiOverviewWidthPx && this.switchSideInPlace(side)) {
       return;
     }
     if (side !== this.aiOverviewSide || sections !== this.sectionsPlacement ||
@@ -326,7 +347,8 @@ export class GoogleSearchAdapter implements SiteAdapter {
       autoExpand !== this.autoExpandAiOverview || density !== this.resultDensity ||
       maximizeContentSpace !== this.maximizeContentSpace ||
       localAiOverview !== this.localAiOverviewEnabled ||
-      knowledgePanelMode !== this.knowledgePanelMode) {
+      knowledgePanelMode !== this.knowledgePanelMode ||
+      overviewWidthPx !== this.aiOverviewWidthPx) {
       this.restore();
       this.aiOverviewSide = side;
       this.sectionsPlacement = sections;
@@ -337,6 +359,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
       this.maximizeContentSpace = maximizeContentSpace;
       this.localAiOverviewEnabled = localAiOverview;
       this.knowledgePanelMode = knowledgePanelMode;
+      this.aiOverviewWidthPx = overviewWidthPx;
       this.localAiDismissedHref = null;
       if (!localAiOverview) this.stopModelPreparation();
     }
@@ -977,6 +1000,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
     this.transformed = true;
     this.currentTarget = target;
     this.panes = centerCol ? { results: centerCol as HTMLElement, overview: railHost } : null;
+    this.attachOverviewResizeHandles(doc, railHost);
     // The rail is laid out now: land the pin on its slot before the layout is verified.
     this.pin?.sync();
     if (keepNativeResults && this.aiOverviewSide === "right" && nativeResultsBox && centerCol && win) {
@@ -1080,6 +1104,8 @@ export class GoogleSearchAdapter implements SiteAdapter {
 
   /** Stops all scheduled work and runs every inverse operation whose ownership is established. */
   private teardown(): RestoreOutcome {
+    this.resizeHandles?.destroy();
+    this.resizeHandles = null;
     this.stopModelPreparation();
     this.localAiController?.unmount();
     this.localAiController = null;
@@ -1547,6 +1573,9 @@ export class GoogleSearchAdapter implements SiteAdapter {
       const centerCol = this.roleElement(doc, "centerColumn");
       const rcnt = this.roleElement(doc, "resultsGrid") ?? centerCol?.parentElement ?? null;
       const win = doc.defaultView;
+      if (centerCol) {
+        this.panes = { results: centerCol, overview: nativePanel };
+      }
       if (
         this.maximizeContentSpace &&
         rcnt &&
@@ -1565,6 +1594,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
         this.detachRecenterListener = () => win.removeEventListener("resize", recenter);
         this.recenterLayout = recenter;
       }
+      this.attachOverviewResizeHandles(doc, nativePanel);
     } else if ((this.sectionsPlacement === "side" || wantLocalAi) && this.canUseSideColumn(doc)) {
       this.sectionTarget = this.sectionsPlacement === "side" ? "side" : null;
       // Related searches take their Tools row dropdown; the other sections fill the free right side.
@@ -1579,6 +1609,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
         }
         if (wantLocalAi) {
           this.mountLocalAi(doc, host);
+          this.attachOverviewResizeHandles(doc, host);
         }
         if (hasSideSections) {
           this.placeSideSections(doc);
@@ -1920,10 +1951,96 @@ export class GoogleSearchAdapter implements SiteAdapter {
     for (const root of this.overviewRoots(panes.overview)) this.clampInternalGrids(root);
     if (this.recenterLayout) this.recenterLayout();
     else this.pin?.sync();
+    if (this.aiOverviewWidthPx !== null) {
+      this.applyCustomOverviewWidth(doc, this.aiOverviewWidthPx);
+    } else {
+      this.resizeHandles?.sync();
+    }
     const violation = this.geometryViolation(doc);
     if (violation) this.fail(violation);
     else this.requestVerification?.();
     return true;
+  }
+
+  private maxOverviewWidthPx(doc: Document, overview: HTMLElement): number {
+    const win = doc.defaultView;
+    let limit = AI_OVERVIEW_RESIZE_MAX_PX;
+    if (win && win.innerWidth > 0) {
+      const oBox = overview.getBoundingClientRect();
+      const rBox = this.panes?.results?.isConnected && this.panes.results !== overview
+        ? this.panes.results.getBoundingClientRect()
+        : null;
+      if (oBox.width > 0) {
+        const available = this.leftOverviewPane === overview && rBox && rBox.width > 0
+          ? rBox.left - Math.max(0, oBox.left) - 16
+          : win.innerWidth - Math.max(0, oBox.left) - 16;
+        if (available >= AI_OVERVIEW_RESIZE_MIN_PX) {
+          limit = Math.min(limit, available);
+        }
+      }
+    }
+    return Math.max(AI_OVERVIEW_RESIZE_MIN_PX, Math.floor(limit));
+  }
+
+  private applyCustomOverviewWidth(doc: Document, widthPx: number): void {
+    const overview = this.panes?.overview;
+    if (!overview?.isConnected) return;
+    const clamped = Math.max(
+      AI_OVERVIEW_RESIZE_MIN_PX,
+      Math.min(this.maxOverviewWidthPx(doc, overview), Math.round(widthPx)),
+    );
+    this.ledger.setStyle(overview, "min-width", "0", "important");
+    this.ledger.setStyle(overview, "width", `${clamped}px`, "important");
+    this.ledger.setStyle(overview, "max-width", `${clamped}px`, "important");
+    if (this.paneFrame?.isFlex) {
+      this.ledger.setStyle(overview, "flex", `0 0 ${clamped}px`, "important");
+    }
+    if (this.leftOverviewPane !== overview) {
+      const edgePadding = overview.id === "myspace-google-side"
+        ? `${SIDE_COLUMN_EDGE_PADDING_PX}px`
+        : RIGHT_EDGE_WHITESPACE_PADDING;
+      this.ledger.setStyle(overview, "padding-right", edgePadding, "important");
+    }
+    this.pin?.sync();
+    this.resizeHandles?.sync();
+  }
+
+  private attachOverviewResizeHandles(doc: Document, overview: HTMLElement): void {
+    this.resizeHandles?.destroy();
+    const win = doc.defaultView;
+    if (win && win.getComputedStyle(overview).position === "static") {
+      this.ledger.setStyle(overview, "position", "relative", "important");
+    }
+    this.resizeHandles = new GoogleAiResizeHandles(doc, overview, {
+      minWidthPx: AI_OVERVIEW_RESIZE_MIN_PX,
+      maxWidthPx: () => this.maxOverviewWidthPx(doc, overview),
+      getCurrentWidthPx: () => {
+        const inlineMax = Number.parseFloat(overview.style.maxWidth);
+        const measured = overview.getBoundingClientRect().width;
+        if (measured > 0) return Math.round(measured);
+        if (this.aiOverviewWidthPx !== null) return this.aiOverviewWidthPx;
+        if (Number.isFinite(inlineMax) && inlineMax >= AI_OVERVIEW_RESIZE_MIN_PX) return Math.round(inlineMax);
+        return overview.id === "myspace-google-side" ? SIDE_COLUMN_MAX_WIDTH_PX : 652;
+      },
+      onPreview: (widthPx) => {
+        this.aiOverviewWidthPx = widthPx;
+        this.applyCustomOverviewWidth(doc, widthPx);
+      },
+      onCommit: (widthPx) => {
+        this.aiOverviewWidthPx = widthPx;
+        if (widthPx !== null) {
+          this.applyCustomOverviewWidth(doc, widthPx);
+          this.requestVerification?.();
+        } else {
+          this.restore();
+          this.invalidate?.();
+        }
+        void saveUserPreferences({ googleSearchAiOverviewWidthPx: widthPx });
+      },
+    });
+    if (this.aiOverviewWidthPx !== null) {
+      this.applyCustomOverviewWidth(doc, this.aiOverviewWidthPx);
+    }
   }
 
   private placeOverviewOnLeft(

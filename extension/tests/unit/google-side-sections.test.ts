@@ -17,7 +17,9 @@ const page = (rso: string, bres = "", rcntStyle = "") =>
 const overview = '<div id="Odp5De"><h2>AI Overview</h2><p>A usable generated answer about the query.</p></div>';
 
 function ids(element: Element | null): string[] {
-  return Array.from(element?.children ?? []).map((child) => child.id);
+  return Array.from(element?.children ?? [])
+    .filter((child) => !child.hasAttribute("data-altview-ai-resize"))
+    .map((child) => child.id);
 }
 
 describe("Google side column for extra sections", () => {

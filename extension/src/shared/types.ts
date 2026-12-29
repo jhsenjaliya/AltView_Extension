@@ -255,6 +255,8 @@ export interface UserPreferences {
   googleSearchLocalAiOverview: boolean;
   /** How Local AI Overview behaves when a Google Knowledge Panel occupies #rhs. */
   googleSearchKnowledgePanelMode: "above" | "keep-only";
+  /** User-adjusted width in pixels for the Google / Local AI Overview pane, or null for auto. */
+  googleSearchAiOverviewWidthPx: number | null;
   siteViewsExcludedDomains: string[];
   disabledSiteAdapters: string[];
   heroCompanionPlacementEnabled: boolean;

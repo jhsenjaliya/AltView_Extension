@@ -74,6 +74,7 @@ describe("preference storage migration", () => {
       googleSearchAutoExpandAiOverview: false,
       googleSearchResultDensity: "native",
       googleSearchMaximizeContentSpace: true,
+      googleSearchAiOverviewWidthPx: 540.4,
     });
     expect(await getUserPreferences()).toMatchObject({
       googleSearchRelatedSearchesPopup: false,
@@ -81,7 +82,15 @@ describe("preference storage migration", () => {
       googleSearchAutoExpandAiOverview: false,
       googleSearchResultDensity: "native",
       googleSearchMaximizeContentSpace: true,
+      googleSearchAiOverviewWidthPx: 540,
     });
+
+    installStorage({ googleSearchAiOverviewWidthPx: 150 });
+    expect((await getUserPreferences()).googleSearchAiOverviewWidthPx).toBe(320);
+    installStorage({ googleSearchAiOverviewWidthPx: 2000 });
+    expect((await getUserPreferences()).googleSearchAiOverviewWidthPx).toBe(1100);
+    installStorage({ googleSearchAiOverviewWidthPx: "wide" });
+    expect((await getUserPreferences()).googleSearchAiOverviewWidthPx).toBeNull();
   });
 
   it.each([undefined, "left", "right", "invalid", null])("validates the Google AI side setting %s", async (side) => {

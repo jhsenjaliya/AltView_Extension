@@ -51,6 +51,9 @@ export const CONTENT_MAP_NODE_BUDGET = 8000;
 export const DETECTION_DEBOUNCE_MS = 100;
 export const SCROLL_REDETECT_STEP_PX = 64;
 
+export const AI_OVERVIEW_RESIZE_MIN_PX = 320;
+export const AI_OVERVIEW_RESIZE_MAX_PX = 1100;
+
 export const DEFAULT_PREFERENCES: UserPreferences = {
   enabled: true,
   domainSettings: {},
@@ -81,6 +84,7 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   googleSearchMaximizeContentSpace: false,
   googleSearchLocalAiOverview: true,
   googleSearchKnowledgePanelMode: "above",
+  googleSearchAiOverviewWidthPx: null,
   siteViewsExcludedDomains: [],
   disabledSiteAdapters: [],
   heroCompanionPlacementEnabled: true,

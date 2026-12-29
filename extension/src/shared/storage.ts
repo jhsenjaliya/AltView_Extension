@@ -1,4 +1,4 @@
-import { DEFAULT_PREFERENCES } from "./constants";
+import { AI_OVERVIEW_RESIZE_MAX_PX, AI_OVERVIEW_RESIZE_MIN_PX, DEFAULT_PREFERENCES } from "./constants";
 import { validateUrlPatterns } from "./domain-rules";
 import { normalizeSiteDomain } from "./domain-settings";
 import { normalizeDomainPlacementPreset } from "./domain-placement-presets";
@@ -386,6 +386,14 @@ function sanitizePreferences(input: StoredUserPreferences): UserPreferences {
         : DEFAULT_PREFERENCES.googleSearchLocalAiOverview,
     googleSearchKnowledgePanelMode:
       input.googleSearchKnowledgePanelMode === "keep-only" ? "keep-only" : "above",
+    googleSearchAiOverviewWidthPx:
+      typeof input.googleSearchAiOverviewWidthPx === "number" &&
+      Number.isFinite(input.googleSearchAiOverviewWidthPx)
+        ? Math.max(
+            AI_OVERVIEW_RESIZE_MIN_PX,
+            Math.min(AI_OVERVIEW_RESIZE_MAX_PX, Math.round(input.googleSearchAiOverviewWidthPx)),
+          )
+        : DEFAULT_PREFERENCES.googleSearchAiOverviewWidthPx,
     disabledSiteAdapters: Array.isArray(input.disabledSiteAdapters)
       ? input.disabledSiteAdapters.filter(
           (value): value is string => typeof value === "string" && Boolean(value.trim()),
