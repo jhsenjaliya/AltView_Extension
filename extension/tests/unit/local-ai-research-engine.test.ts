@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { normalizeStreamChunk } from "../../src/background/research/model-runner";
+import { normalizeStreamChunk, wrapModelSession } from "../../src/background/research/model-runner";
 import { createResearchPortHandler } from "../../src/background/research/research-engine";
 import {
   LOCAL_AI_PORT_NAME,
@@ -152,5 +152,29 @@ describe("model-runner and research-engine", () => {
     await new Promise((r) => setTimeout(r, 20));
     expect(createSession).toHaveBeenCalledTimes(1);
     expect(sent.some((m) => m.type === "CHUNK" && m.fullText === "Seeded reply")).toBe(true);
+  });
+
+  it("breaks out of a hung ReadableStream.read() on first-token timeout and falls back to prompt()", async () => {
+    const hungStream = new ReadableStream<string>({
+      start() {
+        // Never enqueues or closes
+      },
+    });
+    const fakeSession = {
+      promptStreaming: vi.fn(() => hungStream as unknown as AsyncIterable<string>),
+      prompt: vi.fn(async () => "Fallback answer [1]."),
+      destroy: vi.fn(),
+    };
+
+    const wrapped = wrapModelSession(fakeSession, "System rules", {
+      firstTokenTimeoutMs: 40,
+      fallbackTimeoutMs: 1000,
+    });
+    const chunks: string[] = [];
+    for await (const c of wrapped.promptStreaming("User query", new AbortController().signal)) {
+      chunks.push(c.fullText);
+    }
+    expect(fakeSession.prompt).toHaveBeenCalledTimes(1);
+    expect(chunks).toEqual(["Fallback answer [1]."]);
   });
 });
