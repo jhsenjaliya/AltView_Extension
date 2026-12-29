@@ -230,6 +230,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
   private localAiDismissedHref: string | null = null;
   private localAiCache: { href: string; entry: CachedLocalAiOverview } | null = null;
   private aiOverviewWidthPx: number | null = null;
+  private initialAutoOverviewWidthPx: number | null = null;
   private resizeHandles: GoogleAiResizeHandles | null = null;
   private lastAppliedViewportWidth = 0;
   private detachNativeClickTracker: (() => void) | null = null;
@@ -1121,6 +1122,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
     this.resizeHandles?.destroy();
     this.resizeHandles = null;
     this.lastAppliedViewportWidth = 0;
+    this.initialAutoOverviewWidthPx = null;
     this.stopModelPreparation();
     this.localAiController?.unmount();
     this.localAiController = null;
@@ -1740,6 +1742,9 @@ export class GoogleSearchAdapter implements SiteAdapter {
           if (this.aiOverviewWidthPx !== null) {
             this.applyCustomOverviewWidth(doc, this.aiOverviewWidthPx);
           } else {
+            if (this.initialAutoOverviewWidthPx !== null) {
+              this.ledger.setStyle(host, "max-width", `${this.initialAutoOverviewWidthPx}px`, "important");
+            }
             this.resizeHandles?.sync();
           }
         };
@@ -1747,6 +1752,13 @@ export class GoogleSearchAdapter implements SiteAdapter {
         win.addEventListener("resize", recenter, { passive: true });
         this.detachRecenterListener = () => win.removeEventListener("resize", recenter);
         this.recenterLayout = recenter;
+      }
+      if (this.aiOverviewWidthPx === null && this.initialAutoOverviewWidthPx === null) {
+        const measuredWidth = Math.round(host.getBoundingClientRect().width);
+        if (measuredWidth >= AI_OVERVIEW_RESIZE_MIN_PX) {
+          this.initialAutoOverviewWidthPx = measuredWidth;
+          this.ledger.setStyle(host, "max-width", `${measuredWidth}px`, "important");
+        }
       }
     }
     return host;
