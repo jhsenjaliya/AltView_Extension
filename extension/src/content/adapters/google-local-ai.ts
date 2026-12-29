@@ -6,6 +6,7 @@ import {
   type ModelRunSession,
   type SerpResult,
 } from "../../shared/local-ai-protocol";
+import { buildResearchPrompts, SYSTEM_PROMPT } from "../../background/research/context-ranker";
 import { createDirectLanguageModelRunner } from "../../background/research/model-runner";
 import { recordResultClick, recordSearchQuery } from "../../shared/local-search-log";
 import { extractSearchQuery } from "../local-ai-query";
@@ -20,6 +21,7 @@ export interface MountLocalAiOptions {
 }
 
 const DEFAULT_SETTLE_MS = 350;
+const PREPARE_CONTEXT_TIMEOUT_MS = 3_000;
 
 function isIncognitoContext(): boolean {
   try {
@@ -36,12 +38,15 @@ export class GoogleLocalAiController {
   private view: LocalAiOverviewView | null = null;
   private port: chrome.runtime.Port | null = null;
   private settleTimer: ReturnType<typeof setTimeout> | null = null;
+  private prepareTimer: ReturnType<typeof setTimeout> | null = null;
   private detachClickTracker: (() => void) | null = null;
   private query = "";
   private serpResults: SerpResult[] = [];
+  private paaQuestions: string[] = [];
   private lastOverviewText = "";
   private activeRequestId: string | null = null;
   private activeKind: "overview" | "followup" | null = null;
+  private waitingForPrepareRequestId: string | null = null;
   private requestCounter = 0;
   private mounted = false;
   private hiddenByUser = false;
@@ -50,6 +55,7 @@ export class GoogleLocalAiController {
   private readonly tabRunner = createDirectLanguageModelRunner();
   private useTabRunner = false;
   private tabSession: ModelRunSession | null = null;
+  private tabSessionPromise: Promise<ModelRunSession> | null = null;
   private tabAbort: AbortController | null = null;
 
   mount(doc: Document, container: HTMLElement, opts: MountLocalAiOptions): void {
@@ -113,6 +119,14 @@ export class GoogleLocalAiController {
     return view;
   }
 
+  private clearPrepareTimer(): void {
+    if (this.prepareTimer !== null) {
+      clearTimeout(this.prepareTimer);
+      this.prepareTimer = null;
+    }
+    this.waitingForPrepareRequestId = null;
+  }
+
   private connectPort(): chrome.runtime.Port | null {
     if (this.port) return this.port;
     if (typeof chrome === "undefined" || typeof chrome.runtime?.connect !== "function") return null;
@@ -124,6 +138,13 @@ export class GoogleLocalAiController {
       port.onDisconnect.addListener(() => {
         if (this.port === port) {
           this.port = null;
+          if (this.useTabRunner && this.waitingForPrepareRequestId && this.waitingForPrepareRequestId === this.activeRequestId) {
+            // Graceful degradation: run on-device overview with current page SERP results even if worker disconnected
+            const reqId = this.waitingForPrepareRequestId;
+            this.clearPrepareTimer();
+            this.fallbackRunTabWithoutBackground(reqId);
+            return;
+          }
           if (!this.useTabRunner && this.activeRequestId) {
             this.activeRequestId = null;
             this.activeKind = null;
@@ -187,7 +208,6 @@ export class GoogleLocalAiController {
     if (!this.mounted || this.hiddenByUser || !msg || typeof msg.type !== "string") return;
 
     if (msg.type === "AVAILABILITY") {
-      // When running LanguageModel directly in the active tab, ignore the background worker's availability
       if (this.useTabRunner) return;
       this.handleAvailability(msg.state, msg.downloadProgress);
       return;
@@ -196,6 +216,7 @@ export class GoogleLocalAiController {
     if (msg.requestId !== this.activeRequestId) return;
 
     if (msg.type === "PREPARED_PROMPT") {
+      this.clearPrepareTimer();
       this.view?.setContextSummary(
         msg.serpCount,
         msg.historyItems,
@@ -238,22 +259,58 @@ export class GoogleLocalAiController {
     }
 
     if (msg.type === "ERROR") {
+      this.clearPrepareTimer();
       this.view?.renderError(msg.message);
       this.activeRequestId = null;
       this.activeKind = null;
     }
   }
 
-  private async runTabOverview(requestId: string, systemPrompt: string, userPrompt: string): Promise<void> {
+  private fallbackRunTabWithoutBackground(requestId: string): void {
+    if (!this.mounted || this.activeRequestId !== requestId) return;
+    const { systemPrompt, userPrompt } = buildResearchPrompts(
+      {
+        requestId,
+        query: this.query,
+        serpResults: this.serpResults,
+        paaQuestions: this.paaQuestions,
+        useHistory: false,
+        incognito: isIncognitoContext(),
+      },
+      [
+        ...this.serpResults.map((result) => ({ kind: "serp" as const, result })),
+        ...this.paaQuestions.map((question) => ({ kind: "paa" as const, question })),
+      ],
+    );
+    this.view?.setContextSummary(this.serpResults.length, [], false, false);
+    void this.runTabOverview(requestId, systemPrompt, userPrompt);
+  }
+
+  private prewarmTabSession(): AbortController {
     this.tabAbort?.abort();
     this.tabSession?.destroy();
     this.tabSession = null;
+    this.tabSessionPromise = null;
 
     const abort = new AbortController();
     this.tabAbort = abort;
+    this.tabSessionPromise = this.tabRunner.createSession(SYSTEM_PROMPT, abort.signal);
+    // Prevent unhandled rejection if aborted before runTabOverview awaits it
+    this.tabSessionPromise.catch(() => {});
+    return abort;
+  }
+
+  private async runTabOverview(requestId: string, systemPrompt: string, userPrompt: string): Promise<void> {
+    const abort = this.tabAbort ?? new AbortController();
+    this.tabAbort = abort;
+    const pendingSession = this.tabSessionPromise;
+    this.tabSessionPromise = null;
 
     try {
-      const session = await this.tabRunner.createSession(systemPrompt, abort.signal);
+      const session = pendingSession
+        ? await pendingSession
+        : await this.tabRunner.createSession(systemPrompt, abort.signal);
+
       if (abort.signal.aborted || !this.mounted || this.activeRequestId !== requestId) {
         session.destroy();
         return;
@@ -289,25 +346,58 @@ export class GoogleLocalAiController {
     }
   }
 
+  private async createReseededTabSession(signal: AbortSignal): Promise<ModelRunSession> {
+    const serpBrief = this.serpResults
+      .slice(0, 4)
+      .map((r) => `[${r.index}] ${r.title} (${r.domain}): ${r.snippet.slice(0, 110)}`)
+      .join("\n");
+    const seededSystem = [
+      SYSTEM_PROMPT,
+      `Original query: ${this.query}`,
+      serpBrief ? `Search results:\n${serpBrief}` : "",
+      this.lastOverviewText ? `Previous overview:\n${this.lastOverviewText.slice(0, 800)}` : "",
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+    return this.tabRunner.createSession(seededSystem, signal);
+  }
+
   private async runTabFollowUp(requestId: string, message: string): Promise<void> {
-    if (!this.tabSession) {
-      this.view?.renderError("No active overview session. Click ↻ to regenerate.");
-      this.activeRequestId = null;
-      this.activeKind = null;
-      return;
-    }
     this.tabAbort?.abort();
     const abort = new AbortController();
     this.tabAbort = abort;
 
-    try {
-      const prompt = `${message}\nAnswer concisely and cite search results [1], [2] when applicable.`;
+    const prompt = `${message}\nAnswer concisely and cite search results [1], [2] when applicable.`;
+
+    const runOnce = async (session: ModelRunSession): Promise<boolean> => {
       let emitted = false;
-      for await (const { fullText } of this.tabSession.promptStreaming(prompt, abort.signal)) {
-        if (abort.signal.aborted || !this.mounted || this.activeRequestId !== requestId) return;
+      for await (const { fullText } of session.promptStreaming(prompt, abort.signal)) {
+        if (abort.signal.aborted || !this.mounted || this.activeRequestId !== requestId) return true;
         if (fullText.trim()) emitted = true;
         this.view?.updateFollowUpAnswer(fullText, this.serpResults);
       }
+      return emitted;
+    };
+
+    try {
+      if (!this.tabSession) {
+        this.tabSession = await this.createReseededTabSession(abort.signal);
+      }
+      if (abort.signal.aborted || !this.mounted || this.activeRequestId !== requestId) return;
+
+      let emitted: boolean;
+      try {
+        emitted = await runOnce(this.tabSession);
+      } catch (err) {
+        if (abort.signal.aborted) throw err;
+        // Recover once by re-seeding a fresh session (handles context-window overflow on long chats)
+        console.warn("[AltView LocalAI] follow-up session error, re-seeding fresh session:", err);
+        this.tabSession.destroy();
+        this.tabSession = await this.createReseededTabSession(abort.signal);
+        if (abort.signal.aborted || !this.mounted || this.activeRequestId !== requestId) return;
+        emitted = await runOnce(this.tabSession);
+      }
+
       if (!abort.signal.aborted && this.mounted && this.activeRequestId === requestId) {
         if (!emitted) {
           this.view?.renderError("On-device AI returned an empty reply. Please try rephrasing.");
@@ -338,6 +428,7 @@ export class GoogleLocalAiController {
     this.abortActive();
     const { serpResults, paaQuestions } = extractSerpEvidence(this.doc);
     this.serpResults = serpResults;
+    this.paaQuestions = paaQuestions;
     this.lastOverviewText = "";
 
     const requestId = `req-${++this.requestCounter}`;
@@ -345,8 +436,35 @@ export class GoogleLocalAiController {
     this.activeKind = "overview";
     view.beginOverviewStream();
 
+    if (this.useTabRunner) {
+      // Pre-warm Chrome's LanguageModel session in parallel with background history gathering
+      this.prewarmTabSession();
+      this.waitingForPrepareRequestId = requestId;
+      this.prepareTimer = setTimeout(() => {
+        if (this.waitingForPrepareRequestId === requestId && this.activeRequestId === requestId) {
+          this.clearPrepareTimer();
+          this.fallbackRunTabWithoutBackground(requestId);
+        }
+      }, PREPARE_CONTEXT_TIMEOUT_MS);
+
+      const posted = this.postMessage({
+        type: "PREPARE_CONTEXT",
+        requestId,
+        query: this.query,
+        serpResults,
+        paaQuestions,
+        useHistory,
+        incognito: isIncognitoContext(),
+      });
+      if (!posted) {
+        this.clearPrepareTimer();
+        this.fallbackRunTabWithoutBackground(requestId);
+      }
+      return;
+    }
+
     const posted = this.postMessage({
-      type: this.useTabRunner ? "PREPARE_CONTEXT" : "START",
+      type: "START",
       requestId,
       query: this.query,
       serpResults,
@@ -397,8 +515,14 @@ export class GoogleLocalAiController {
   }
 
   private abortActive(): void {
+    this.clearPrepareTimer();
     this.tabAbort?.abort();
     this.tabAbort = null;
+    if (this.tabSessionPromise) {
+      const stale = this.tabSessionPromise;
+      this.tabSessionPromise = null;
+      void stale.then((s) => s.destroy()).catch(() => {});
+    }
     if (this.activeRequestId) {
       const id = this.activeRequestId;
       this.activeRequestId = null;
@@ -428,10 +552,16 @@ export class GoogleLocalAiController {
       clearTimeout(this.settleTimer);
       this.settleTimer = null;
     }
+    this.clearPrepareTimer();
     this.detachClickTracker?.();
     this.detachClickTracker = null;
     this.tabAbort?.abort();
     this.tabAbort = null;
+    if (this.tabSessionPromise) {
+      const stale = this.tabSessionPromise;
+      this.tabSessionPromise = null;
+      void stale.then((s) => s.destroy()).catch(() => {});
+    }
     this.tabSession?.destroy();
     this.tabSession = null;
     if (this.activeRequestId && this.port && !this.useTabRunner) {

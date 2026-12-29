@@ -145,4 +145,22 @@ describe("local-search-log", () => {
     expect(normalLog[0]?.query).toBe("normal query");
     expect(normalLog[0]?.clickedResults).toEqual([]);
   });
+
+  it("serializes concurrent writes and upserts fast clicks even if query wasn't written yet", async () => {
+    const t0 = 1_700_000_000_000;
+    await Promise.all([
+      recordResultClick(
+        "fast click query",
+        { title: "Fast Doc", domain: "example.com", url: "https://example.com/fast" },
+        { now: t0 },
+      ),
+      recordSearchQuery("second concurrent query", { now: t0 + 100 }),
+    ]);
+
+    const log = await getSearchLog({ now: t0 + 1000 });
+    expect(log).toHaveLength(2);
+    const fast = log.find((e) => e.query === "fast click query");
+    expect(fast?.clickedResults).toHaveLength(1);
+    expect(fast?.clickedResults[0]?.title).toBe("Fast Doc");
+  });
 });

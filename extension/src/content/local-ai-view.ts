@@ -360,6 +360,9 @@ export class LocalAiOverviewView {
   private readonly regenBtn: HTMLButtonElement;
   private activeFollowUpAnswerEl: HTMLElement | null = null;
   private streaming = false;
+  private lastRenderAt = 0;
+  private pendingRender: { target: HTMLElement; text: string; serpResults: SerpResult[] } | null = null;
+  private renderTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(doc: Document, callbacks: LocalAiViewCallbacks) {
     this.doc = doc;
@@ -545,7 +548,36 @@ export class LocalAiOverviewView {
     this.bodyEl.appendChild(p);
   }
 
+  private flushPendingRender(): void {
+    if (this.renderTimer !== null) {
+      clearTimeout(this.renderTimer);
+      this.renderTimer = null;
+    }
+    if (!this.pendingRender) return;
+    const { target, text, serpResults } = this.pendingRender;
+    this.pendingRender = null;
+    this.lastRenderAt = Date.now();
+    renderMarkdownLite(this.doc, target, text, serpResults, this.callbacks.onCitationClick);
+  }
+
+  private scheduleStreamRender(target: HTMLElement, text: string, serpResults: SerpResult[]): void {
+    this.pendingRender = { target, text, serpResults };
+    const elapsed = Date.now() - this.lastRenderAt;
+    if (elapsed >= 32) {
+      this.flushPendingRender();
+      return;
+    }
+    if (this.renderTimer === null) {
+      this.renderTimer = setTimeout(() => {
+        this.renderTimer = null;
+        this.flushPendingRender();
+      }, 32 - elapsed);
+    }
+  }
+
   beginOverviewStream(): void {
+    this.flushPendingRender();
+    this.lastRenderAt = 0;
     this.regenBtn.hidden = false;
     this.threadEl.textContent = "";
     this.threadEl.hidden = true;
@@ -561,10 +593,11 @@ export class LocalAiOverviewView {
   }
 
   updateOverviewText(fullText: string, serpResults: SerpResult[]): void {
-    renderMarkdownLite(this.doc, this.bodyEl, fullText, serpResults, this.callbacks.onCitationClick);
+    this.scheduleStreamRender(this.bodyEl, fullText, serpResults);
   }
 
   finishOverviewStream(): void {
+    this.flushPendingRender();
     this.setStreaming(false);
   }
 
@@ -630,6 +663,8 @@ export class LocalAiOverviewView {
   }
 
   appendFollowUpUser(message: string): void {
+    this.flushPendingRender();
+    this.lastRenderAt = 0;
     this.threadEl.hidden = false;
     const userBubble = this.doc.createElement("div");
     userBubble.className = "altview-local-ai-turn-user";
@@ -649,21 +684,21 @@ export class LocalAiOverviewView {
 
   updateFollowUpAnswer(fullText: string, serpResults: SerpResult[]): void {
     if (!this.activeFollowUpAnswerEl) return;
-    renderMarkdownLite(
-      this.doc,
-      this.activeFollowUpAnswerEl,
-      fullText,
-      serpResults,
-      this.callbacks.onCitationClick,
-    );
+    this.scheduleStreamRender(this.activeFollowUpAnswerEl, fullText, serpResults);
   }
 
   finishFollowUpStream(): void {
+    this.flushPendingRender();
     this.setStreaming(false);
     this.activeFollowUpAnswerEl = null;
   }
 
   renderError(message: string): void {
+    this.pendingRender = null;
+    if (this.renderTimer !== null) {
+      clearTimeout(this.renderTimer);
+      this.renderTimer = null;
+    }
     this.setStreaming(false);
     const isInitialFailure = !this.activeFollowUpAnswerEl;
     if (isInitialFailure) {
@@ -679,6 +714,11 @@ export class LocalAiOverviewView {
   }
 
   destroy(): void {
+    this.pendingRender = null;
+    if (this.renderTimer !== null) {
+      clearTimeout(this.renderTimer);
+      this.renderTimer = null;
+    }
     this.root.remove();
     if (!this.doc.querySelector("[data-altview-local-ai]")) {
       this.doc.getElementById(STYLE_ID)?.remove();

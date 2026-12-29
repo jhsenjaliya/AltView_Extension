@@ -13,6 +13,18 @@ const STOPWORDS = new Set([
   "which", "who", "why", "with", "you", "your",
 ]);
 
+/** Serializes read-modify-write storage updates in-process to prevent concurrent lost writes. */
+let writeQueue: Promise<void> = Promise.resolve();
+
+function enqueueWrite<T>(task: () => Promise<T>): Promise<T> {
+  const run = writeQueue.then(task, task);
+  writeQueue = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  return run;
+}
+
 function isIncognito(explicit?: boolean): boolean {
   if (typeof explicit === "boolean") return explicit;
   try {
@@ -63,81 +75,99 @@ export async function getSearchLog(opts?: { now?: number; incognito?: boolean })
   return pruneEntries(await readRawLog(), now);
 }
 
-export async function recordSearchQuery(
+export function recordSearchQuery(
   query: string,
   opts?: { now?: number; incognito?: boolean },
 ): Promise<SearchLogEntry | null> {
-  if (isIncognito(opts?.incognito)) return null;
+  if (isIncognito(opts?.incognito)) return Promise.resolve(null);
   const trimmed = query.trim();
-  if (!trimmed) return null;
-  const now = opts?.now ?? Date.now();
-  const normalizedKey = trimmed.toLowerCase().replace(/\s+/g, " ");
-  const existing = pruneEntries(await readRawLog(), now);
+  if (!trimmed) return Promise.resolve(null);
 
-  const recentMatch = existing.find(
-    (entry) =>
-      entry.query.toLowerCase().replace(/\s+/g, " ") === normalizedKey &&
-      now - entry.timestamp <= DEDUPE_WINDOW_MS,
-  );
+  return enqueueWrite(async () => {
+    const now = opts?.now ?? Date.now();
+    const normalizedKey = trimmed.toLowerCase().replace(/\s+/g, " ");
+    const existing = pruneEntries(await readRawLog(), now);
 
-  let updatedEntry: SearchLogEntry;
-  let nextEntries: SearchLogEntry[];
-  if (recentMatch) {
-    updatedEntry = { ...recentMatch, timestamp: now };
-    nextEntries = [updatedEntry, ...existing.filter((e) => e.id !== recentMatch.id)];
-  } else {
-    updatedEntry = {
-      id: `${now}-${Math.random().toString(36).slice(2, 8)}`,
-      query: trimmed,
-      normalizedTokens: tokenizeQuery(trimmed),
-      timestamp: now,
-      clickedResults: [],
-    };
-    nextEntries = [updatedEntry, ...existing];
-  }
+    const recentMatch = existing.find(
+      (entry) =>
+        entry.query.toLowerCase().replace(/\s+/g, " ") === normalizedKey &&
+        now - entry.timestamp <= DEDUPE_WINDOW_MS,
+    );
 
-  await writeRawLog(pruneEntries(nextEntries, now));
-  return updatedEntry;
+    let updatedEntry: SearchLogEntry;
+    let nextEntries: SearchLogEntry[];
+    if (recentMatch) {
+      updatedEntry = { ...recentMatch, timestamp: now };
+      nextEntries = [updatedEntry, ...existing.filter((e) => e.id !== recentMatch.id)];
+    } else {
+      updatedEntry = {
+        id: `${now}-${Math.random().toString(36).slice(2, 8)}`,
+        query: trimmed,
+        normalizedTokens: tokenizeQuery(trimmed),
+        timestamp: now,
+        clickedResults: [],
+      };
+      nextEntries = [updatedEntry, ...existing];
+    }
+
+    await writeRawLog(pruneEntries(nextEntries, now));
+    return updatedEntry;
+  });
 }
 
-export async function recordResultClick(
+export function recordResultClick(
   query: string,
   click: ClickedResult,
   opts?: { now?: number; incognito?: boolean },
 ): Promise<void> {
-  if (isIncognito(opts?.incognito)) return;
+  if (isIncognito(opts?.incognito)) return Promise.resolve();
   const trimmed = query.trim();
-  if (!trimmed || !click.url) return;
-  const now = opts?.now ?? Date.now();
-  const normalizedKey = trimmed.toLowerCase().replace(/\s+/g, " ");
-  const existing = pruneEntries(await readRawLog(), now);
+  if (!trimmed || !click.url) return Promise.resolve();
 
-  const idx = existing.findIndex(
-    (entry) => entry.query.toLowerCase().replace(/\s+/g, " ") === normalizedKey,
-  );
-  if (idx === -1) return;
+  return enqueueWrite(async () => {
+    const now = opts?.now ?? Date.now();
+    const normalizedKey = trimmed.toLowerCase().replace(/\s+/g, " ");
+    const existing = pruneEntries(await readRawLog(), now);
+    const sanitizedClick: ClickedResult = {
+      title: click.title.trim().slice(0, 140),
+      domain: click.domain.trim().slice(0, 80),
+      url: click.url.trim().slice(0, 300),
+    };
 
-  const target = existing[idx]!;
-  if (target.clickedResults.some((c) => c.url === click.url)) return;
-  if (target.clickedResults.length >= MAX_CLICKS_PER_ENTRY) return;
+    const idx = existing.findIndex(
+      (entry) => entry.query.toLowerCase().replace(/\s+/g, " ") === normalizedKey,
+    );
 
-  const updated: SearchLogEntry = {
-    ...target,
-    clickedResults: [
-      ...target.clickedResults,
-      {
-        title: click.title.trim().slice(0, 140),
-        domain: click.domain.trim().slice(0, 80),
-        url: click.url.trim().slice(0, 300),
-      },
-    ],
-  };
-  const next = [...existing];
-  next[idx] = updated;
-  await writeRawLog(pruneEntries(next, now));
+    if (idx === -1) {
+      // Upsert entry so fast clicks before the initial search write still persist
+      const created: SearchLogEntry = {
+        id: `${now}-${Math.random().toString(36).slice(2, 8)}`,
+        query: trimmed,
+        normalizedTokens: tokenizeQuery(trimmed),
+        timestamp: now,
+        clickedResults: [sanitizedClick],
+      };
+      await writeRawLog(pruneEntries([created, ...existing], now));
+      return;
+    }
+
+    const target = existing[idx]!;
+    if (target.clickedResults.some((c) => c.url === sanitizedClick.url)) return;
+    if (target.clickedResults.length >= MAX_CLICKS_PER_ENTRY) return;
+
+    const updated: SearchLogEntry = {
+      ...target,
+      clickedResults: [...target.clickedResults, sanitizedClick],
+    };
+    const next = [...existing];
+    next[idx] = updated;
+    await writeRawLog(pruneEntries(next, now));
+  });
 }
 
-export async function clearSearchLog(): Promise<void> {
-  if (typeof chrome === "undefined" || !chrome.storage?.local) return;
-  await chrome.storage.local.remove(STORAGE_KEYS.LOCAL_SEARCH_LOG);
+export function clearSearchLog(): Promise<void> {
+  return enqueueWrite(async () => {
+    if (typeof chrome === "undefined" || !chrome.storage?.local) return;
+    await chrome.storage.local.remove(STORAGE_KEYS.LOCAL_SEARCH_LOG);
+  });
 }

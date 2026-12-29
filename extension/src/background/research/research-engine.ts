@@ -33,12 +33,15 @@ export function createResearchPortHandler(deps: ResearchPortDeps): (port: chrome
     let activeSession: ModelRunSession | null = null;
     let activeAbort: AbortController | null = null;
     let activeRequestId: string | null = null;
+    let activePrepareAbort: AbortController | null = null;
     let disconnected = false;
 
     const cleanupSession = () => {
       activeAbort?.abort();
       activeAbort = null;
       activeRequestId = null;
+      activePrepareAbort?.abort();
+      activePrepareAbort = null;
       activeSession?.destroy();
       activeSession = null;
     };
@@ -232,7 +235,9 @@ export function createResearchPortHandler(deps: ResearchPortDeps): (port: chrome
     };
 
     const handlePrepareContext = async (msg: Extract<LocalAiClientMessage, { type: "PREPARE_CONTEXT" }>) => {
+      activePrepareAbort?.abort();
       const abort = new AbortController();
+      activePrepareAbort = abort;
       const incognito = Boolean(msg.incognito || port.sender?.tab?.incognito);
       const safeRequest = { ...msg, incognito };
       try {
@@ -240,7 +245,7 @@ export function createResearchPortHandler(deps: ResearchPortDeps): (port: chrome
           Promise.all(deps.sources.map((source) => source.gather(safeRequest, abort.signal).catch(() => []))),
           deps.hasHistoryPermission().catch(() => false),
         ]);
-        if (disconnected) return;
+        if (abort.signal.aborted || disconnected) return;
         const gathered: EvidenceItem[] = [];
         for (const batch of results) gathered.push(...batch);
         const { systemPrompt, userPrompt, usedHistory } = buildResearchPrompts(safeRequest, gathered);
@@ -259,13 +264,17 @@ export function createResearchPortHandler(deps: ResearchPortDeps): (port: chrome
           usedHistory: safeRequest.useHistory && !safeRequest.incognito,
         });
       } catch (error) {
-        if (disconnected) return;
+        if (abort.signal.aborted || disconnected) return;
         safePost(port, {
           type: "ERROR",
           requestId: msg.requestId,
           code: "MODEL_ERROR",
           message: error instanceof Error ? error.message : "Failed to gather local context.",
         });
+      } finally {
+        if (activePrepareAbort === abort) {
+          activePrepareAbort = null;
+        }
       }
     };
 
