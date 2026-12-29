@@ -20,13 +20,42 @@ export function normalizeStreamChunk(
   return { delta: chunk, fullText: accumulated + chunk };
 }
 
-function wrapModelSession(session: ModelSession): ModelRunSession {
+function wrapModelSession(session: ModelSession, fallbackSystemPrompt?: string): ModelRunSession {
+  let pendingSystemPrefix = fallbackSystemPrompt ? `${fallbackSystemPrompt}\n\n` : "";
+
   return {
     async *promptStreaming(input: string, signal: AbortSignal) {
+      const fullInput = pendingSystemPrefix ? `${pendingSystemPrefix}${input}` : input;
+      pendingSystemPrefix = "";
       let accumulated = "";
+
       if (typeof session.promptStreaming === "function") {
-        const stream = session.promptStreaming(input, { signal });
-        for await (const rawChunk of stream) {
+        const stream = session.promptStreaming(fullInput, { signal }) as
+          | ReadableStream<string>
+          | AsyncIterable<string>;
+
+        if (stream && typeof (stream as ReadableStream<string>).getReader === "function") {
+          const reader = (stream as ReadableStream<string>).getReader();
+          try {
+            while (!signal.aborted) {
+              const { value, done } = await reader.read();
+              if (done) break;
+              const next = normalizeStreamChunk(accumulated, String(value ?? ""));
+              accumulated = next.fullText;
+              if (next.delta) yield next;
+            }
+          } finally {
+            try {
+              await reader.cancel();
+            } catch {
+              // Ignore cancel errors on finished stream
+            }
+            reader.releaseLock();
+          }
+          return;
+        }
+
+        for await (const rawChunk of stream as AsyncIterable<string>) {
           if (signal.aborted) break;
           const next = normalizeStreamChunk(accumulated, String(rawChunk ?? ""));
           accumulated = next.fullText;
@@ -34,7 +63,8 @@ function wrapModelSession(session: ModelSession): ModelRunSession {
         }
         return;
       }
-      const full = await session.prompt(input, { signal });
+
+      const full = await session.prompt(fullInput, { signal });
       if (!signal.aborted && full) {
         yield { delta: full, fullText: full };
       }
@@ -70,13 +100,24 @@ export function createDirectLanguageModelRunner(): ModelRunner {
       if (availability !== "available") {
         throw new Error(`On-device model is not ready (status: ${availability}).`);
       }
-      const session = await api.create({
-        ...MODEL_OPTIONS,
-        signal,
-        monitor() {},
-        initialPrompts: [{ role: "system", content: systemPrompt }],
-      });
-      return wrapModelSession(session);
+      try {
+        const session = await api.create({
+          ...MODEL_OPTIONS,
+          signal,
+          monitor() {},
+          initialPrompts: [{ role: "system", content: systemPrompt }],
+        });
+        return wrapModelSession(session);
+      } catch (err) {
+        if (signal.aborted) throw err;
+        console.warn("[AltView LocalAI] LanguageModel.create with initialPrompts failed, retrying plain create:", err);
+        const session = await api.create({
+          ...MODEL_OPTIONS,
+          signal,
+          monitor() {},
+        });
+        return wrapModelSession(session, systemPrompt);
+      }
     },
   };
 }
@@ -172,7 +213,18 @@ function createOffscreenRunner(): ModelRunner {
       const port = await getPort();
       const id = `create-${++offscreenMsgCounter}`;
       const sessionId = await new Promise<string>((resolve, reject) => {
+        const timer = setTimeout(() => {
+          signal.removeEventListener("abort", onAbort);
+          listeners.delete(id);
+          try {
+            port.postMessage({ type: "ABORT", id });
+          } catch {
+            // Ignore
+          }
+          reject(new Error("Timed out starting Chrome's on-device AI session."));
+        }, 30_000);
         const onAbort = () => {
+          clearTimeout(timer);
           listeners.delete(id);
           try {
             port.postMessage({ type: "ABORT", id });
@@ -187,6 +239,7 @@ function createOffscreenRunner(): ModelRunner {
         }
         signal.addEventListener("abort", onAbort, { once: true });
         listeners.set(id, (msg) => {
+          clearTimeout(timer);
           signal.removeEventListener("abort", onAbort);
           listeners.delete(id);
           if (msg.type === "SESSION_CREATED") resolve(msg.sessionId);

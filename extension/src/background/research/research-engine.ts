@@ -107,8 +107,10 @@ export function createResearchPortHandler(deps: ResearchPortDeps): (port: chrome
         }
         activeSession = session;
 
+        let emitted = false;
         for await (const { delta, fullText } of session.promptStreaming(userPrompt, abort.signal)) {
           if (abort.signal.aborted || disconnected) return;
+          if (fullText.trim()) emitted = true;
           safePost(port, {
             type: "CHUNK",
             requestId: msg.requestId,
@@ -117,10 +119,20 @@ export function createResearchPortHandler(deps: ResearchPortDeps): (port: chrome
           });
         }
         if (!abort.signal.aborted && !disconnected) {
-          safePost(port, { type: "DONE", requestId: msg.requestId });
+          if (!emitted) {
+            safePost(port, {
+              type: "ERROR",
+              requestId: msg.requestId,
+              code: "MODEL_ERROR",
+              message: "On-device AI returned an empty response. Try clicking ↻ to regenerate.",
+            });
+          } else {
+            safePost(port, { type: "DONE", requestId: msg.requestId });
+          }
         }
       } catch (error) {
         if (abort.signal.aborted || disconnected) return;
+        console.warn("[AltView LocalAI] overview generation failed:", error);
         safePost(port, {
           type: "ERROR",
           requestId: msg.requestId,
@@ -175,8 +187,10 @@ export function createResearchPortHandler(deps: ResearchPortDeps): (port: chrome
         }
 
         const prompt = `${msg.message.trim().slice(0, 500)}\nAnswer concisely and cite search results [1], [2] when applicable.`;
+        let emitted = false;
         for await (const { delta, fullText } of activeSession.promptStreaming(prompt, abort.signal)) {
           if (abort.signal.aborted || disconnected) return;
+          if (fullText.trim()) emitted = true;
           safePost(port, {
             type: "CHUNK",
             requestId: msg.requestId,
@@ -185,10 +199,20 @@ export function createResearchPortHandler(deps: ResearchPortDeps): (port: chrome
           });
         }
         if (!abort.signal.aborted && !disconnected) {
-          safePost(port, { type: "DONE", requestId: msg.requestId });
+          if (!emitted) {
+            safePost(port, {
+              type: "ERROR",
+              requestId: msg.requestId,
+              code: "MODEL_ERROR",
+              message: "On-device AI returned an empty reply. Please try rephrasing.",
+            });
+          } else {
+            safePost(port, { type: "DONE", requestId: msg.requestId });
+          }
         }
       } catch (error) {
         if (abort.signal.aborted || disconnected) return;
+        console.warn("[AltView LocalAI] follow-up failed:", error);
         safePost(port, {
           type: "ERROR",
           requestId: msg.requestId,

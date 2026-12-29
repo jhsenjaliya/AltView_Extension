@@ -7,11 +7,11 @@ import type {
 } from "../../shared/local-ai-protocol";
 
 const SESSION_TRAIL_WINDOW_MS = 30 * 60 * 1000;
-const MAX_SESSION_TRAIL = 4;
-const MAX_RELEVANT_MATCHES = 4;
-const MAX_SERP_CHARS = 3500;
-const MAX_HISTORY_CHARS = 2000;
-const MAX_TOTAL_PROMPT_CHARS = 9000;
+const MAX_SESSION_TRAIL = 3;
+const MAX_RELEVANT_MATCHES = 3;
+const MAX_SERP_CHARS = 1800;
+const MAX_HISTORY_CHARS = 700;
+const MAX_TOTAL_PROMPT_CHARS = 3600;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 export function rankHistoryItems(
@@ -68,8 +68,8 @@ function truncateToBudget(lines: string[], maxChars: number): string {
 }
 
 function formatSerpLines(results: SerpResult[]): string[] {
-  return results.map((r) => {
-    const snippet = r.snippet ? `: ${r.snippet.slice(0, 260)}` : "";
+  return results.slice(0, 6).map((r) => {
+    const snippet = r.snippet ? `: ${r.snippet.slice(0, 160)}` : "";
     return `[${r.index}] ${r.title} (${r.domain})${snippet}`;
   });
 }
