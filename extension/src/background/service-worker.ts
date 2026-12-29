@@ -2,7 +2,7 @@ import { installAdvancedCode } from "./advanced-code";
 import { installLayoutAuthoring } from "./layout-authoring";
 import { installLocalAiOverview } from "./research/research-engine";
 import { installTelemetry } from "./telemetry";
-import { adapterSafetyKey } from "../shared/constants";
+import { ACTION_CLICKED_MESSAGE, adapterSafetyKey } from "../shared/constants";
 import { getUserPreferences, STORAGE_KEYS } from "../shared/storage";
 
 installLayoutAuthoring();
@@ -36,7 +36,7 @@ async function syncActionStateFromPreferences(): Promise<void> {
 async function configureSidePanel(): Promise<void> {
   if (typeof chrome !== "undefined" && chrome.sidePanel?.setPanelBehavior) {
     try {
-      await chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true });
+      await chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: false });
     } catch (error) {
       console.warn("[AltView] setPanelBehavior failed:", error);
     }
@@ -57,16 +57,17 @@ chrome.runtime.onStartup.addListener(() => {
 // Configure side panel behavior immediately at top-level
 void configureSidePanel();
 
-// Fallback action click listener if setPanelBehavior has not yet taken effect
+// The panel is opened from the click itself: Chrome grants activeTab only that way, not when it toggles
+// the panel for the extension, and without the grant the panel cannot tell which site it is looking at.
 if (typeof chrome !== "undefined" && chrome.action?.onClicked) {
-  chrome.action.onClicked.addListener(async (tab) => {
-    if (typeof tab?.windowId === "number" && chrome.sidePanel?.open) {
-      try {
-        await chrome.sidePanel.open({ windowId: tab.windowId });
-      } catch (error) {
-        console.warn("[AltView] sidePanel.open failed:", error);
-      }
-    }
+  chrome.action.onClicked.addListener((tab) => {
+    if (typeof tab?.windowId !== "number" || !chrome.sidePanel?.open) return;
+    // No await before open(): it is only allowed while the click is still being handled.
+    chrome.sidePanel.open({ windowId: tab.windowId }).catch((error) => {
+      console.warn("[AltView] sidePanel.open failed:", error);
+    });
+    // A panel that is already open re-reads the tab it now has access to. Nobody listens otherwise.
+    chrome.runtime.sendMessage?.({ type: ACTION_CLICKED_MESSAGE })?.catch(() => {});
   });
 }
 

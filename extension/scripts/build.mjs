@@ -17,11 +17,13 @@ const SHIPPED_ASSETS = ["assets/icons/altview"];
 const ACCEPTANCE_BUILD = process.env.MYSPACE_ACCEPTANCE === "1";
 const TEST_BUILD = ACCEPTANCE_BUILD || process.env.ALTVIEW_TEST_BUILD === "1";
 const TEST_HOST_PATTERNS = ["http://127.0.0.1/*", "http://localhost/*"];
+// A browser test cannot accept a permission prompt, so test builds start with site access already granted.
+const TEST_SITE_ACCESS = ["http://*/*", "https://*/*"];
 
 async function writeManifest() {
   const manifest = JSON.parse(await readFile(path.join(root, "manifest.json"), "utf8"));
   if (TEST_BUILD) {
-    manifest.host_permissions = [...(manifest.host_permissions ?? []), ...TEST_HOST_PATTERNS];
+    manifest.host_permissions = [...(manifest.host_permissions ?? []), ...TEST_HOST_PATTERNS, ...TEST_SITE_ACCESS];
     for (const script of manifest.content_scripts) {
       script.matches.push(...(script.js.includes("authoring.js")
         ? ["http://127.0.0.1/tests/fixtures/reddit-community-feed.html"]

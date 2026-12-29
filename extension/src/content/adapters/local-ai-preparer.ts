@@ -92,8 +92,14 @@ export class OnDeviceModelPreparer {
           void this.checkAndPrepare();
         }
       })
-      .catch(() => {
-        // Download may continue asynchronously; polling will pick up when available
+      .catch((error: unknown) => {
+        // Not every click or key press counts as a user activation (Escape does not). Wait for another one.
+        if (this.active && (error as { name?: string } | null)?.name === "NotAllowedError") {
+          this.downloadTriggered = false;
+          this.onProgress?.({ phase: "downloadable" });
+          this.attachGestureTrigger();
+        }
+        // Otherwise the download may continue on its own; polling picks it up when available.
       });
   }
 

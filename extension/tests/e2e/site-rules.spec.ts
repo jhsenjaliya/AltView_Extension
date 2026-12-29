@@ -246,12 +246,14 @@ test("auto-selects google.com when active and toggles Google live without reload
   const settings = await context.newPage();
   await settings.goto(`chrome-extension://${extensionId}/config.html`);
   await expect(settings.locator("#siteDomain")).toHaveValue("google.com");
-  await expect(settings.getByRole("switch", { name: "AltView", exact: true })).toBeChecked();
+  // On the current Google page the view buttons are the control; there is no separate switch row.
+  const split = settings.getByRole("button", { name: "AI Split view" });
+  await expect(split).toHaveAttribute("aria-pressed", "true");
 
-  await settings.getByRole("switch", { name: "AltView", exact: true }).uncheck();
+  await settings.locator("#layoutUseOriginal").click();
   await expect(page.locator("#center_col #ai-overview-block")).toBeVisible();
   await expect(settings.locator("#siteContentBoxesEnabled")).not.toBeChecked();
-  await settings.getByRole("switch", { name: "AltView", exact: true }).check();
+  await split.click();
   await expect(page.locator("#ai-overview-block[data-myspace-ai-pinned]")).toBeVisible();
 });
 

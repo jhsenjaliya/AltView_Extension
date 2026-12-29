@@ -334,7 +334,7 @@ export class LayoutLibrary {
    */
   private renderCreate(onCurrentPage: boolean, siteOn: boolean, hasLayouts: boolean): void {
     const start = element<HTMLButtonElement>("createAltView");
-    const reason = !this.current ? "Open a regular website to create a layout." :
+    const reason = !this.current ? "To create a layout, open a website and click the AltView toolbar icon." :
       !onCurrentPage ? "Open a page on this site to create a layout." :
       !this.sites.enabled ? "Turn on AltView to create a layout." :
       !siteOn ? "AltView is off for this website. Turn it on in Site preferences to create a layout." : "";

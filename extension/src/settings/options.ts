@@ -1,4 +1,5 @@
-import { adapterSafetyKey, DEFAULT_PREFERENCES } from "../shared/constants";
+import { findTargetTab } from "./active-tab";
+import { ACTION_CLICKED_MESSAGE, adapterSafetyKey, DEFAULT_PREFERENCES } from "../shared/constants";
 import { CONTRIBUTION_REPOSITORY } from "../shared/layout-contribution";
 import { LayoutLibrary } from "./layout-library";
 import { initializeLayoutAuthoring } from "./layout-authoring";
@@ -201,12 +202,6 @@ async function renderAdapterSafetyStatus(): Promise<void> {
   }
 }
 
-function latestHttpTab(tabs: chrome.tabs.Tab[]): chrome.tabs.Tab | undefined {
-  return tabs
-    .filter((tab) => typeof tab.url === "string" && /^https?:\/\//i.test(tab.url))
-    .sort((a, b) => (b.lastAccessed ?? 0) - (a.lastAccessed ?? 0))[0];
-}
-
 let activeLayoutTab: { id: number; url: string } | null = null;
 let layoutLibrary: LayoutLibrary | undefined;
 let siteCode: SiteCodeController | undefined;
@@ -219,27 +214,8 @@ async function loadActiveTabContext(): Promise<void> {
   }
 
   try {
-    const queryTab = async (): Promise<chrome.tabs.Tab | undefined> => {
-      const focusedTabs = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
-      if (focusedTabs[0]?.url && /^https?:\/\//i.test(focusedTabs[0].url)) {
-        return focusedTabs[0];
-      }
-      if (focusedTabs[0] && focusedTabs[0].url === undefined) {
-        return focusedTabs[0];
-      }
-      const currentTabs = await chrome.tabs.query({ active: true, currentWindow: true });
-      if (currentTabs[0]?.url && /^https?:\/\//i.test(currentTabs[0].url)) {
-        return currentTabs[0];
-      }
-      if (currentTabs[0] && currentTabs[0].url === undefined) {
-        return currentTabs[0];
-      }
-      const windowTabs = await chrome.tabs.query({ lastFocusedWindow: true });
-      return latestHttpTab(windowTabs) ?? focusedTabs[0] ?? currentTabs[0];
-    };
-
     const timeout = new Promise<undefined>((resolve) => setTimeout(resolve, 400));
-    const activeTab = await Promise.race([queryTab(), timeout]);
+    const activeTab = await Promise.race([findTargetTab(), timeout]);
 
     if (generation !== activeTabGeneration) return;
     activeLayoutTab = typeof activeTab?.id === "number" && activeTab.url ? { id: activeTab.id, url: activeTab.url } : null;
@@ -247,7 +223,7 @@ async function loadActiveTabContext(): Promise<void> {
 
     const url = activeTab?.url;
     if (!url) {
-      activeTabContext.hostname = "";
+      activeTabContext.hostname = window.location.hash === "#local-ai-overview" ? "google.com" : "";
       return;
     }
 
@@ -783,22 +759,27 @@ function bootstrap(): void {
     });
   }
 
+  const followActiveTab = () => {
+    void loadActiveTabContext().then(() => {
+      void renderAdapterSafetyStatus();
+      sitePreferences.selectActiveDomain(activeTabContext.hostname);
+      void layoutLibrary?.refresh();
+    });
+  };
+
+  // A toolbar click grants access to the tab in front, which fires no tab event.
+  if (typeof chrome !== "undefined") {
+    chrome.runtime?.onMessage?.addListener((message) => {
+      if (message?.type === ACTION_CLICKED_MESSAGE) followActiveTab();
+    });
+  }
+
   if (typeof chrome !== "undefined" && chrome.tabs) {
     chrome.tabs.onActivated?.addListener(() => {
-      void loadActiveTabContext().then(() => {
-        void renderAdapterSafetyStatus();
-        sitePreferences.selectActiveDomain(activeTabContext.hostname);
-        void layoutLibrary?.refresh();
-      });
+      followActiveTab();
     });
     chrome.tabs.onUpdated?.addListener((tabId, changeInfo) => {
-      if (tabId === activeTabContext.tabId && (changeInfo.url || changeInfo.status === "complete")) {
-        void loadActiveTabContext().then(() => {
-          void renderAdapterSafetyStatus();
-          sitePreferences.selectActiveDomain(activeTabContext.hostname);
-          void layoutLibrary?.refresh();
-        });
-      }
+      if (tabId === activeTabContext.tabId && (changeInfo.url || changeInfo.status === "complete")) followActiveTab();
     });
   }
 
@@ -812,11 +793,7 @@ function bootstrap(): void {
   void loadOptions().catch(() => setStatus("Could not load settings. Please reopen configuration.", 5000));
 
   // 2. Query tab context asynchronously without blocking UI render
-  void loadActiveTabContext().then(() => {
-    void renderAdapterSafetyStatus();
-    sitePreferences.selectActiveDomain(activeTabContext.hostname);
-    void layoutLibrary?.refresh();
-  });
+  followActiveTab();
 }
 
 if (typeof document !== "undefined") {

@@ -96,3 +96,6 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   telemetryEnabled: true,
 };
 
+
+// Sent by the background worker to an open side panel when the toolbar icon is clicked.
+export const ACTION_CLICKED_MESSAGE = "ALTVIEW_ACTION_CLICKED";

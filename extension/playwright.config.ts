@@ -14,8 +14,9 @@ export default defineConfig({
   expect: {
     timeout: 8_000,
   },
+  // Each test launches its own browser with a fresh profile, so spec files can run side by side.
   fullyParallel: false,
-  workers: 1,
+  workers: 4,
   retries: 0,
   outputDir: "test-results/playwright",
   reporter: [

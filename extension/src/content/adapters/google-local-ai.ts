@@ -49,6 +49,9 @@ export interface MountLocalAiOptions {
 
 const DEFAULT_SETTLE_MS = 350;
 const PREPARE_CONTEXT_TIMEOUT_MS = 3_000;
+// The cache is keyed by (query, useHistory). The card keeps one overview per query, so a reload shows
+// the one last generated, including one regenerated without history.
+const CACHE_SLOT = true;
 
 function isIncognitoContext(): boolean {
   try {
@@ -84,7 +87,6 @@ export class GoogleLocalAiController {
   private mounted = false;
   private hiddenByUser = false;
   private hasEmittedChunk = false;
-  private lastUseHistory = true;
 
   // Direct active-tab LanguageModel runner (preferred over hidden offscreen/SW contexts)
   private readonly tabRunner = createDirectLanguageModelRunner({
@@ -121,7 +123,7 @@ export class GoogleLocalAiController {
     const startCheck = () => {
       if (!this.mounted || this.hiddenByUser) return;
       if (ttlMinutes > 0 && hasSessionQueryCache()) {
-        void readCachedOverview(query, true, ttlMinutes).then((stored) => {
+        void readCachedOverview(query, CACHE_SLOT, ttlMinutes).then((stored) => {
           if (!this.mounted || this.hiddenByUser) return;
           if (stored?.text.trim()) {
             this.opts?.onCacheUpdate?.({
@@ -185,7 +187,7 @@ export class GoogleLocalAiController {
     this.opts?.onCacheUpdate?.(entry);
     const ttlMinutes = this.opts?.cacheTtlMinutes ?? 60;
     if (ttlMinutes > 0 && !isIncognitoContext()) {
-      void writeCachedOverview(this.query, this.lastUseHistory, entry, ttlMinutes);
+      void writeCachedOverview(this.query, CACHE_SLOT, entry, ttlMinutes);
     }
   }
 
@@ -206,13 +208,13 @@ export class GoogleLocalAiController {
       onRegenerate: () => {
         this.completedTurns = [];
         this.opts?.onCacheUpdate?.(null);
-        void deleteCachedOverview(this.query, this.lastUseHistory);
+        void deleteCachedOverview(this.query, CACHE_SLOT);
         this.startOverview(true);
       },
       onRetryWithoutHistory: () => {
         this.completedTurns = [];
         this.opts?.onCacheUpdate?.(null);
-        void deleteCachedOverview(this.query, false);
+        void deleteCachedOverview(this.query, CACHE_SLOT);
         this.startOverview(false);
       },
       onFollowUp: (msg) => this.sendFollowUp(msg),
@@ -655,7 +657,6 @@ export class GoogleLocalAiController {
     this.serpResults = serpResults;
     this.paaQuestions = paaQuestions;
     this.lastOverviewText = "";
-    this.lastUseHistory = useHistory;
     this.pendingContextSummary = null;
 
     const requestId = `req-${++this.requestCounter}`;

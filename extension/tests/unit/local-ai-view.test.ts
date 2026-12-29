@@ -21,6 +21,15 @@ describe("LocalAiOverviewView", () => {
     { index: 2, title: "Jest Docs", url: "https://jestjs.io", domain: "jestjs.io", snippet: "Classic." },
   ];
 
+  it("says it stopped when stopped before any text arrived", () => {
+    const doc = document.implementation.createHTMLDocument("Google");
+    const view = new LocalAiOverviewView(doc, createCallbacks());
+    view.beginOverviewStream("Loading…");
+    view.finishOverviewStream();
+
+    expect(view.root.querySelector(".altview-local-ai-body")?.textContent).toContain("Stopped.");
+  });
+
   it("renders safe markdown-lite DOM with zero script or img injection from untrusted output", () => {
     const doc = document.implementation.createHTMLDocument("Google");
     const cbs = createCallbacks();

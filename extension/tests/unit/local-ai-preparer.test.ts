@@ -50,6 +50,28 @@ describe("OnDeviceModelPreparer", () => {
     expect(onAvailable).toHaveBeenCalledTimes(1);
   });
 
+  it("waits for another gesture when Chrome does not count the first as a user activation", async () => {
+    const create = vi.fn()
+      .mockRejectedValueOnce(new DOMException("needs a gesture", "NotAllowedError"))
+      .mockResolvedValue({ prompt: vi.fn(), destroy: vi.fn() });
+    (globalThis as unknown as { LanguageModel: unknown }).LanguageModel = {
+      availability: vi.fn(async () => "downloadable"),
+      create,
+    };
+
+    const doc = document.implementation.createHTMLDocument("Google");
+    const preparer = new OnDeviceModelPreparer();
+    preparer.start(doc, vi.fn(), { pollMs: 1000 });
+    await new Promise((r) => setTimeout(r, 10));
+    doc.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    await new Promise((r) => setTimeout(r, 10));
+    doc.dispatchEvent(new MouseEvent("click"));
+    await new Promise((r) => setTimeout(r, 10));
+
+    expect(create).toHaveBeenCalledTimes(2);
+    preparer.stop();
+  });
+
   it("stops immediately without polling when availability is unavailable", async () => {
     const availability = vi.fn(async () => "unavailable");
     (globalThis as unknown as { LanguageModel: unknown }).LanguageModel = {

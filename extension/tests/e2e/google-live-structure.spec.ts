@@ -36,11 +36,11 @@ for (const side of ["left", "right"] as const) {
     const leftGutter = () => page.locator("#rcnt").evaluate((node) => parseFloat(getComputedStyle(node).gridTemplateColumns));
     expect(await leftGutter()).toBe(278);
     await enable(true, true);
-    if (side === "left") {
-      await expect.poll(leftGutter).toBeLessThan(278);
-    } else {
-      await expect(pane).toHaveCSS("padding-left", "70px");
-      expect(await leftGutter()).toBe(278);
+    // Maximizing reclaims the left gutter; with the AI on the right, the freed width also widens the
+    // gap before its pane instead of lengthening its text lines.
+    await expect.poll(leftGutter).toBeLessThan(278);
+    if (side === "right") {
+      await expect.poll(() => pane.evaluate((node) => parseFloat(getComputedStyle(node).paddingLeft))).toBeGreaterThan(70);
     }
     await expect(page.locator("#myspace-google-paa")).toHaveCount(0);
     const tools = (await page.locator("#hdtb-tls").boundingBox())!;
@@ -200,7 +200,8 @@ test("preserves sticky follow-up wrapper in AI Overview and avoids clipping wide
   await expect(page.locator("#rhs > *")).toHaveCount(1);
   await expect(page.locator("#myspace-google-side")).toHaveCount(0);
   await expect(page.locator("[data-myspace-managed]")).toHaveCount(0);
-  expect(await page.locator("html").getAttribute("data-myspace-adapter-state")).toBeNull();
+  // The adapter may have looked and backed out ("restored"); it must not be holding the page.
+  expect(await page.locator("html").getAttribute("data-myspace-adapter-state")).not.toBe("transformed");
 
   // 3. Pressing Enter in "Ask anything" when #eKIzJc is nested inside #rso > .ULSxyf > .MjjYud (live q=pitch+vc,
   //    shown in the rail) hands off to in-place AI Mode (&csuir=1&udm=50&aioh=3#aof=1) and renders it visibly.

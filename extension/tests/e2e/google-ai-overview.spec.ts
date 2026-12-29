@@ -69,7 +69,7 @@ for (const side of ["left", "right"] as const) {
     const configure = async (enabled: boolean) => settings.evaluate(async ({ enabled, side }) => {
       await chrome.storage.sync.set({ myspace_user_preferences: {
         enabled, siteRestructuringEnabled: enabled, googleSearchAiOverviewSide: side, preferencesVersion: 2,
-        googleSearchExtraSections: "edge",
+        googleSearchExtraSections: "edge", googleSearchRelatedSearchesPopup: false,
       } });
     }, { enabled, side });
     await configure(false);
@@ -960,7 +960,7 @@ test.describe("extra sections in the side column", () => {
     });
     await expect(page.locator("#rso > #forums")).toBeVisible();
     await expect(page.locator("#rso > #talk")).toBeVisible();
-    await expect(page.locator("#rhs > :visible:not(.myspace-ai-slot)")).toHaveCount(0);
+    await expect(page.locator("#rhs > :visible:not(.myspace-ai-slot, [data-altview-ai-resize])")).toHaveCount(0);
     await expect(page.locator("[data-myspace-side-section]")).toHaveCount(0);
     await settings.evaluate(async () => {
       await chrome.storage.sync.set({ myspace_user_preferences: { enabled: false, siteRestructuringEnabled: false } });

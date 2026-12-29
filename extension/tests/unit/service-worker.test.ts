@@ -92,12 +92,12 @@ describe("service worker action state", () => {
     });
   });
 
-  it("configures the side panel to open on action click", async () => {
+  it("opens the side panel from the click itself, so Chrome grants access to the tab", async () => {
     const harness = installWorkerChrome(false);
     await import("../../src/background/service-worker");
 
     expect(harness.setPanelBehavior).toHaveBeenCalledWith({
-      openPanelOnActionClick: true,
+      openPanelOnActionClick: false,
     });
   });
 

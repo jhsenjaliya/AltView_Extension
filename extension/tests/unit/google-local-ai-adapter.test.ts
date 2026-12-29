@@ -193,6 +193,38 @@ describe("GoogleSearchAdapter Local AI Overview integration", () => {
     expect(sentToBg.filter((m) => m.type === "START")).toHaveLength(2);
   });
 
+  it("keeps the overview regenerated without history as the cached one for the query", async () => {
+    const { sentToBg, emitFromBg } = installMockChromePort();
+    const sendMessage = vi.fn(async (_message: Record<string, unknown>) => ({ entry: null }));
+    Object.assign((globalThis as unknown as { chrome: { runtime: object } }).chrome.runtime, { sendMessage });
+    renderGooglePage();
+    adapter.configure({ ...DEFAULT_PREFERENCES, googleSearchLocalAiOverview: true });
+    expect(adapter.apply(document, adapter.probe(document))).toBe(true);
+    await new Promise((r) => setTimeout(r, 20)); // the cache is asked first
+    emitFromBg({ type: "AVAILABILITY", state: "available", historyConnected: false });
+    await new Promise((r) => setTimeout(r, 20));
+
+    const finish = async (text: string, usedHistory: boolean) => {
+      const starts = sentToBg.filter((m) => m.type === "START") as Array<Extract<LocalAiClientMessage, { type: "START" }>>;
+      const requestId = starts[starts.length - 1]!.requestId;
+      const historyItems = usedHistory ? [{ label: "old search", source: "search-log" as const, timestamp: 1 }] : [];
+      emitFromBg({ type: "CONTEXT_SUMMARY", requestId, serpCount: 2, historyItems, historyConnected: false, usedHistory });
+      emitFromBg({ type: "CHUNK", requestId, delta: text, fullText: text });
+      emitFromBg({ type: "DONE", requestId });
+      await new Promise((r) => setTimeout(r, 40));
+    };
+    await finish("With history.", true);
+    const retry = Array.from(document.querySelectorAll("button")).find((b) => b.textContent === "Retry without history")!;
+    retry.click();
+    await new Promise((r) => setTimeout(r, 20));
+    await finish("Without history.", false);
+
+    const cacheCalls = sendMessage.mock.calls.map(([message]) => message).filter((m) => m.action !== undefined);
+    expect(new Set(cacheCalls.map((m) => m.useHistory))).toEqual(new Set([true]));
+    const saved = cacheCalls.filter((m) => m.action === "set").pop() as { entry: { text: string } };
+    expect(saved.entry.text).toBe("Without history.");
+  });
+
   it("attaches dual-edge resize handles on Local AI Overview, remembers custom width, and updates without regenerating", async () => {
     const { sentToBg, emitFromBg } = installMockChromePort();
     renderGooglePage();

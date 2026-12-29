@@ -728,6 +728,8 @@ export class LocalAiOverviewView {
 
   finishOverviewStream(): void {
     this.flushPendingRender();
+    // Stopped before any text arrived: don't leave a progress message that will never change.
+    if (!this.hasStreamedChunk) this.updateStatus("Stopped. Click ↻ to generate the overview.");
     this.setStreaming(false);
   }
 
