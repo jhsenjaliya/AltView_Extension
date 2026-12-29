@@ -1467,7 +1467,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
       const hasSideSections = this.sectionsPlacement === "side" && findSideSections(doc).length > 0;
       if (wantLocalAi || hasSideSections) {
         const placeLeft = wantLocalAi && this.aiOverviewSide === "left";
-        const host = this.attachSideHost(doc, placeLeft);
+        const host = this.attachSideHost(doc, placeLeft, wantLocalAi);
         if (!host) {
           this.abortReason = "INSUFFICIENT_LAYOUT_SPACE";
           return false;
@@ -1497,9 +1497,10 @@ export class GoogleSearchAdapter implements SiteAdapter {
   }
 
   /** Attaches our auxiliary side column for non-related sections when Google has no native side panel. */
-  private attachSideHost(doc: Document, placeLeft = false): HTMLElement | null {
+  private attachSideHost(doc: Document, placeLeft = false, wideForLocalAi = false): HTMLElement | null {
     if (this.sideHost?.isConnected) return this.sideHost;
     if (this.nativeSidePanel(doc)) return null;
+    const maxWidthPx = wideForLocalAi ? RAIL_MAX_TEXT_WIDTH_PX : SIDE_COLUMN_MAX_WIDTH_PX;
     // Resolved before the host exists or anything is written, from the page's untouched tracks.
     const gridRcnt = this.roleElement(doc, "resultsGrid");
     const gridCenter = this.roleElement(doc, "centerColumn");
@@ -1510,7 +1511,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
       if (!plan) return null; // No grid lines fit two columns: the caller declines.
       this.columnPlan = plan;
     }
-    const host = this.createSideColumn(doc);
+    const host = this.createSideColumn(doc, maxWidthPx);
     if (!host) return null;
     this.sideActive = true;
     this.sideHost = host;
@@ -1544,7 +1545,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
       this.ledger.setStyle(host, "align-self", "start", "important");
       this.ledger.setStyle(host, "min-width", "0", "important");
       this.ledger.setStyle(host, "width", "100%", "important");
-      this.ledger.setStyle(host, "max-width", `${SIDE_COLUMN_MAX_WIDTH_PX}px`, "important");
+      this.ledger.setStyle(host, "max-width", `${maxWidthPx}px`, "important");
       this.ledger.setStyle(host, "margin-left", "0", "important");
       if (placeLeft) {
         this.leftOverviewPane = host;
@@ -1565,7 +1566,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
    * Our right column beside the results. On Google's page grid it is an in-flow grid item in the
    * columns right of the results, so the page grows with it and nothing overlaps the footer.
    */
-  private createSideColumn(doc: Document): HTMLElement | null {
+  private createSideColumn(doc: Document, maxWidthPx = SIDE_COLUMN_MAX_WIDTH_PX): HTMLElement | null {
     const centerCol = this.roleElement(doc, "centerColumn");
     const rcnt = this.roleElement(doc, "resultsGrid");
     const win = doc.defaultView;
@@ -1604,7 +1605,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
       const left = bounds.width ? bounds.right + 36 : 712;
       column.style.left = `${left - x}px`;
       column.style.top = `${bounds.top - y}px`;
-      column.style.width = `${Math.max(0, Math.min(SIDE_COLUMN_MAX_WIDTH_PX, win.innerWidth - left - 24))}px`;
+      column.style.width = `${Math.max(0, Math.min(maxWidthPx, win.innerWidth - left - 24))}px`;
     };
     position();
     win.addEventListener("resize", position, { passive: true });

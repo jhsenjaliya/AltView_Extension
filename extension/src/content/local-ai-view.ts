@@ -17,19 +17,20 @@ const COMPONENT_CSS = `
 .altview-local-ai-card {
   box-sizing: border-box;
   width: 100%;
-  margin: 0 0 18px 0;
-  padding: 16px 18px 14px;
+  margin: 0 0 20px 0;
+  padding: 18px 20px 16px;
   border-radius: 16px;
-  border: 1px solid color-mix(in srgb, #4285f4 16%, transparent);
+  border: 1px solid color-mix(in srgb, currentColor 9%, transparent);
   background: linear-gradient(
     180deg,
-    color-mix(in srgb, #4285f4 9%, transparent) 0%,
-    color-mix(in srgb, #9b72cb 5%, transparent) 38%,
-    color-mix(in srgb, currentColor 2.5%, transparent) 100%
+    color-mix(in srgb, #4285f4 4.5%, transparent) 0%,
+    color-mix(in srgb, #9b72cb 2%, transparent) 42%,
+    transparent 100%
   );
-  font-family: "Google Sans", Roboto, Arial, -apple-system, BlinkMacSystemFont, sans-serif;
-  font-size: 14px;
-  line-height: 1.58;
+  font-family: "Google Sans", Arial, sans-serif;
+  font-size: 16px;
+  font-weight: 400;
+  line-height: 1.62;
   color: inherit;
 }
 .altview-local-ai-header {
@@ -37,7 +38,7 @@ const COMPONENT_CSS = `
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin-bottom: 10px;
+  margin-bottom: 12px;
 }
 .altview-local-ai-title-group {
   display: flex;
@@ -46,7 +47,7 @@ const COMPONENT_CSS = `
   min-width: 0;
 }
 .altview-local-ai-sparkle {
-  font-size: 17px;
+  font-size: 18px;
   line-height: 1;
   background: linear-gradient(135deg, #4285f4 0%, #9b72cb 55%, #d96570 100%);
   -webkit-background-clip: text;
@@ -54,19 +55,19 @@ const COMPONENT_CSS = `
   color: transparent;
 }
 .altview-local-ai-title {
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 500;
   margin: 0;
-  letter-spacing: -0.01em;
+  letter-spacing: 0;
 }
 .altview-local-ai-badge {
   font-size: 11px;
   font-weight: 500;
   padding: 2px 8px;
   border-radius: 999px;
-  border: 1px solid color-mix(in srgb, #4285f4 24%, transparent);
-  background: color-mix(in srgb, #4285f4 10%, transparent);
-  opacity: 0.9;
+  border: 1px solid color-mix(in srgb, currentColor 14%, transparent);
+  background: color-mix(in srgb, currentColor 3.5%, transparent);
+  opacity: 0.78;
   white-space: nowrap;
 }
 .altview-local-ai-actions {
@@ -79,29 +80,34 @@ const COMPONENT_CSS = `
   border: 1px solid transparent;
   background: transparent;
   color: inherit;
-  opacity: 0.78;
+  opacity: 0.72;
   cursor: pointer;
   padding: 4px 8px;
   border-radius: 999px;
-  font-size: 12px;
+  font-size: 13px;
   line-height: 1.2;
 }
 .altview-local-ai-icon-btn:hover {
   opacity: 1;
-  background: color-mix(in srgb, currentColor 8%, transparent);
+  background: color-mix(in srgb, currentColor 7%, transparent);
 }
 .altview-local-ai-body {
   word-wrap: break-word;
+  font-size: 16px;
+  line-height: 1.62;
 }
 .altview-local-ai-body p {
-  margin: 0 0 10px 0;
+  margin: 0 0 12px 0;
+}
+.altview-local-ai-body strong {
+  font-weight: 500;
 }
 .altview-local-ai-body ul {
-  margin: 0 0 10px 0;
-  padding-left: 18px;
+  margin: 0 0 12px 0;
+  padding-left: 20px;
 }
 .altview-local-ai-body li {
-  margin-bottom: 6px;
+  margin-bottom: 8px;
 }
 .altview-local-ai-cite {
   display: inline-flex;
