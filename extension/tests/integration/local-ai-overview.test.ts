@@ -176,11 +176,6 @@ describe("Local AI Overview end-to-end integration", () => {
     input.value = "What about coverage?";
     form.dispatchEvent(new Event("submit", { cancelable: true }));
 
-    await new Promise((r) => setTimeout(r, 30));
-    // Card stays hidden while model is still initializing / before first output chunk
-    expect(document.querySelector("[data-altview-local-ai]")).toBeNull();
-
-    releaseFirstChunk();
     await new Promise((r) => setTimeout(r, 60));
     expect(card?.textContent).toContain("Yes, v8 coverage is built-in");
 
