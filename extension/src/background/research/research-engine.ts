@@ -7,15 +7,139 @@ import {
   type ModelRunner,
   type ModelRunSession,
 } from "../../shared/local-ai-protocol";
+import { getUserPreferences, STORAGE_KEYS } from "../../shared/storage";
 import { buildResearchPrompts, SYSTEM_PROMPT } from "./context-ranker";
 import { createGoogleSerpSource, createLocalHistorySource } from "./evidence-sources";
 import { createChromeModelRunner } from "./model-runner";
+
+export interface KeepWarmConfig {
+  mode: "off" | "interval" | "always";
+  minutes: number;
+}
 
 export interface ResearchPortDeps {
   runner: ModelRunner;
   sources: EvidenceSource[];
   hasHistoryPermission: () => Promise<boolean>;
   openSettings: () => void;
+  getKeepWarmConfig?: () => Promise<KeepWarmConfig>;
+}
+
+const DEFAULT_KEEP_WARM_CONFIG: KeepWarmConfig = { mode: "always", minutes: 10 };
+
+export class WarmSessionPool {
+  private baseSession: ModelRunSession | null = null;
+  private idleTimer: ReturnType<typeof setTimeout> | null = null;
+  private config: KeepWarmConfig = DEFAULT_KEEP_WARM_CONFIG;
+
+  constructor(private readonly runner: ModelRunner) {}
+
+  setConfig(config: KeepWarmConfig): void {
+    this.config = config;
+    if (config.mode === "off") {
+      this.clearTimer();
+      this.destroyBase();
+    } else if (config.mode === "always") {
+      this.clearTimer();
+    } else if (this.baseSession) {
+      this.scheduleIdleDestroy();
+    }
+  }
+
+  async acquire(systemPrompt: string, signal: AbortSignal): Promise<{ session: ModelRunSession; shared: boolean }> {
+    this.clearTimer();
+
+    if (this.config.mode !== "off" && this.baseSession) {
+      if (typeof this.baseSession.clone === "function") {
+        try {
+          const cloned = await this.baseSession.clone(signal);
+          this.scheduleIdleDestroyIfNeeded();
+          return { session: cloned, shared: false };
+        } catch {
+          // Base session was evicted or invalid; fall through and recreate.
+          this.destroyBase();
+        }
+      } else {
+        const reused = this.baseSession;
+        this.scheduleIdleDestroyIfNeeded();
+        return { session: reused, shared: true };
+      }
+    }
+
+    const session = await this.runner.createSession(systemPrompt, signal);
+    if (this.config.mode === "off") {
+      return { session, shared: false };
+    }
+    this.baseSession = session;
+    if (typeof session.clone === "function") {
+      try {
+        const cloned = await session.clone(signal);
+        this.scheduleIdleDestroyIfNeeded();
+        return { session: cloned, shared: false };
+      } catch {
+        // Fall back to sharing the base session directly.
+      }
+    }
+    this.scheduleIdleDestroyIfNeeded();
+    return { session, shared: true };
+  }
+
+  release(session: ModelRunSession | null, isShared: boolean): void {
+    if (!session) return;
+    if (!isShared) {
+      session.destroy();
+      return;
+    }
+    if (this.config.mode === "off") {
+      if (this.baseSession === session) this.baseSession = null;
+      session.destroy();
+      return;
+    }
+    this.scheduleIdleDestroyIfNeeded();
+  }
+
+  invalidate(session: ModelRunSession | null): void {
+    if (session && this.baseSession === session) {
+      this.destroyBase();
+    } else {
+      session?.destroy();
+    }
+  }
+
+  private scheduleIdleDestroyIfNeeded(): void {
+    if (this.config.mode === "interval") {
+      this.scheduleIdleDestroy();
+    } else {
+      this.clearTimer();
+    }
+  }
+
+  private scheduleIdleDestroy(): void {
+    this.clearTimer();
+    const minutes = Math.max(1, Math.min(1440, Math.round(this.config.minutes || 10)));
+    this.idleTimer = setTimeout(() => {
+      this.idleTimer = null;
+      this.destroyBase();
+    }, minutes * 60_000);
+  }
+
+  private clearTimer(): void {
+    if (this.idleTimer !== null) {
+      clearTimeout(this.idleTimer);
+      this.idleTimer = null;
+    }
+  }
+
+  destroyBase(): void {
+    this.clearTimer();
+    const stale = this.baseSession;
+    this.baseSession = null;
+    try {
+      stale?.destroy();
+    } catch {
+      // Ignore already-destroyed session errors
+    }
+  }
 }
 
 function safePost(port: chrome.runtime.Port, msg: LocalAiServerMessage): void {
@@ -26,11 +150,16 @@ function safePost(port: chrome.runtime.Port, msg: LocalAiServerMessage): void {
   }
 }
 
-export function createResearchPortHandler(deps: ResearchPortDeps): (port: chrome.runtime.Port) => void {
+export function createResearchPortHandler(
+  deps: ResearchPortDeps,
+  externalPool?: WarmSessionPool,
+): (port: chrome.runtime.Port) => void {
+  const pool = externalPool ?? new WarmSessionPool(deps.runner);
   return (port: chrome.runtime.Port) => {
     if (port.name !== LOCAL_AI_PORT_NAME) return;
 
     let activeSession: ModelRunSession | null = null;
+    let activeSessionShared = false;
     let activeAbort: AbortController | null = null;
     let activeRequestId: string | null = null;
     let activePrepareAbort: AbortController | null = null;
@@ -42,8 +171,26 @@ export function createResearchPortHandler(deps: ResearchPortDeps): (port: chrome
       activeRequestId = null;
       activePrepareAbort?.abort();
       activePrepareAbort = null;
-      activeSession?.destroy();
+      const stale = activeSession;
+      const wasShared = activeSessionShared;
       activeSession = null;
+      activeSessionShared = false;
+      pool.release(stale, wasShared);
+    };
+
+    const syncKeepWarmConfig = async () => {
+      if (!deps.getKeepWarmConfig) {
+        // Default to "off" in unit tests that do not supply a keep-warm config provider
+        // so existing single-port lifecycle semantics stay explicit unless configured.
+        pool.setConfig({ mode: "off", minutes: 10 });
+        return;
+      }
+      try {
+        const cfg = await deps.getKeepWarmConfig();
+        pool.setConfig(cfg);
+      } catch {
+        // Keep current config on read error
+      }
     };
 
     const sendAvailability = async () => {
@@ -67,6 +214,13 @@ export function createResearchPortHandler(deps: ResearchPortDeps): (port: chrome
       const safeRequest = { ...msg, incognito };
 
       try {
+        await syncKeepWarmConfig();
+        safePost(port, {
+          type: "STATUS",
+          requestId: msg.requestId,
+          phase: "checking",
+          message: "Checking on-device AI readiness…",
+        });
         const state = await deps.runner.availability();
         if (abort.signal.aborted || disconnected) return;
         if (state !== "available") {
@@ -79,8 +233,14 @@ export function createResearchPortHandler(deps: ResearchPortDeps): (port: chrome
           return;
         }
 
+        safePost(port, {
+          type: "STATUS",
+          requestId: msg.requestId,
+          phase: "loading",
+          message: "Loading on-device AI model…",
+        });
         // Gather evidence and create/clone the model session in parallel for lower TTFT
-        const sessionPromise = deps.runner.createSession(SYSTEM_PROMPT, abort.signal);
+        const sessionPromise = pool.acquire(SYSTEM_PROMPT, abort.signal);
         const [results, historyConnected] = await Promise.all([
           Promise.all(deps.sources.map((source) => source.gather(safeRequest, abort.signal).catch(() => []))),
           deps.hasHistoryPermission().catch(() => false),
@@ -88,7 +248,7 @@ export function createResearchPortHandler(deps: ResearchPortDeps): (port: chrome
         const gathered: EvidenceItem[] = [];
         for (const batch of results) gathered.push(...batch);
         if (abort.signal.aborted || disconnected) {
-          void sessionPromise.then((s) => s.destroy()).catch(() => {});
+          void sessionPromise.then(({ session, shared }) => pool.release(session, shared)).catch(() => {});
           return;
         }
 
@@ -107,12 +267,20 @@ export function createResearchPortHandler(deps: ResearchPortDeps): (port: chrome
           usedHistory: safeRequest.useHistory && !safeRequest.incognito,
         });
 
-        const session = await sessionPromise;
+        const { session, shared } = await sessionPromise;
         if (abort.signal.aborted || disconnected) {
-          session.destroy();
+          pool.release(session, shared);
           return;
         }
         activeSession = session;
+        activeSessionShared = shared;
+
+        safePost(port, {
+          type: "STATUS",
+          requestId: msg.requestId,
+          phase: "synthesizing",
+          message: "Synthesizing results on-device…",
+        });
 
         let emitted = false;
         for await (const { delta, fullText } of session.promptStreaming(userPrompt, abort.signal)) {
@@ -314,21 +482,39 @@ export function installLocalAiOverview(): void {
       return false;
     }
   };
-  const handler = createResearchPortHandler({
-    runner: createChromeModelRunner(),
-    sources: [createGoogleSerpSource(), createLocalHistorySource({ hasHistoryPermission })],
-    hasHistoryPermission,
-    openSettings: () => {
-      try {
-        if (chrome.tabs?.create && chrome.runtime?.getURL) {
-          void chrome.tabs.create({ url: chrome.runtime.getURL("config.html#local-ai-overview") });
-        } else {
-          void chrome.runtime.openOptionsPage();
-        }
-      } catch {
-        // Ignore if options page cannot be opened
-      }
-    },
+  const runner = createChromeModelRunner();
+  const pool = new WarmSessionPool(runner);
+  const getKeepWarmConfig = async (): Promise<KeepWarmConfig> => {
+    const prefs = await getUserPreferences();
+    return {
+      mode: prefs.googleSearchLocalAiKeepWarmMode,
+      minutes: prefs.googleSearchLocalAiKeepWarmMinutes,
+    };
+  };
+  void getKeepWarmConfig().then((cfg) => pool.setConfig(cfg)).catch(() => {});
+  chrome.storage?.onChanged?.addListener((changes, areaName) => {
+    if (areaName !== "sync" || !changes[STORAGE_KEYS.USER_PREFERENCES]) return;
+    void getKeepWarmConfig().then((cfg) => pool.setConfig(cfg)).catch(() => {});
   });
+  const handler = createResearchPortHandler(
+    {
+      runner,
+      sources: [createGoogleSerpSource(), createLocalHistorySource({ hasHistoryPermission })],
+      hasHistoryPermission,
+      getKeepWarmConfig,
+      openSettings: () => {
+        try {
+          if (chrome.tabs?.create && chrome.runtime?.getURL) {
+            void chrome.tabs.create({ url: chrome.runtime.getURL("config.html#local-ai-overview") });
+          } else {
+            void chrome.runtime.openOptionsPage();
+          }
+        } catch {
+          // Ignore if options page cannot be opened
+        }
+      },
+    },
+    pool,
+  );
   chrome.runtime.onConnect.addListener(handler);
 }

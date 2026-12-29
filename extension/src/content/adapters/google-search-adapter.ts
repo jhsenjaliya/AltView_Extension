@@ -221,6 +221,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
   private resultDensity: "native" | "compact" = "compact";
   private maximizeContentSpace = false;
   private localAiOverviewEnabled = true;
+  private localAiCacheTtlMinutes = 60;
   private knowledgePanelMode: UserPreferences["googleSearchKnowledgePanelMode"] = "above";
   private localAiController: GoogleLocalAiController | null = null;
   private readonly modelPreparer = new OnDeviceModelPreparer();
@@ -316,6 +317,12 @@ export class GoogleSearchAdapter implements SiteAdapter {
     const density = prefs.googleSearchResultDensity === "native" ? "native" : "compact";
     const maximizeContentSpace = prefs.googleSearchMaximizeContentSpace === true;
     const localAiOverview = prefs.googleSearchLocalAiOverview !== false;
+    const localAiCacheTtlMinutes =
+      typeof prefs.googleSearchLocalAiCacheTtlMinutes === "number" &&
+      Number.isFinite(prefs.googleSearchLocalAiCacheTtlMinutes)
+        ? Math.max(0, Math.min(1440, Math.round(prefs.googleSearchLocalAiCacheTtlMinutes)))
+        : 60;
+    this.localAiCacheTtlMinutes = localAiCacheTtlMinutes;
     const knowledgePanelMode = prefs.googleSearchKnowledgePanelMode === "keep-only" ? "keep-only" : "above";
     const overviewWidthPx =
       typeof prefs.googleSearchAiOverviewWidthPx === "number" && Number.isFinite(prefs.googleSearchAiOverviewWidthPx)
@@ -1562,6 +1569,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
       prepend: true,
       recordCreated: (el) => this.ledger.recordCreatedElement(el),
       settleMs: this.localAiSettleMs,
+      cacheTtlMinutes: this.localAiCacheTtlMinutes,
       cached: this.localAiCache?.href === mountHref ? this.localAiCache.entry : null,
       onCacheUpdate: (entry) => {
         if (this.doc === doc && (doc.location?.href ?? "") === mountHref) {

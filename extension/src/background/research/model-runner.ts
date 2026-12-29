@@ -148,6 +148,13 @@ export function wrapModelSession(
         yield { delta: full, fullText: full };
       }
     },
+    async clone(signal?: AbortSignal) {
+      if (typeof session.clone !== "function") {
+        throw new Error("Session cloning is unavailable.");
+      }
+      const cloned = await session.clone(signal ? { signal } : undefined);
+      return wrapModelSession(cloned, fallbackSystemPrompt, opts);
+    },
     destroy() {
       try {
         session.destroy();

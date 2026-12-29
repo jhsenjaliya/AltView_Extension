@@ -156,10 +156,10 @@ describe("Local AI Overview end-to-end integration", () => {
     expect(adapter.apply(document, probe)).toBe(true);
 
     await new Promise((r) => setTimeout(r, 30));
-    // Card reserves space immediately once qualified while model is synthesizing
+    // Card reserves space immediately once qualified while model is loading/synthesizing
     const reservedCard = document.querySelector<HTMLElement>("[data-altview-local-ai]");
     expect(reservedCard).not.toBeNull();
-    expect(reservedCard?.textContent).toContain("Synthesizing results on-device");
+    expect(reservedCard?.textContent).toMatch(/Checking on-device AI readiness|Loading on-device AI model|Synthesizing results on-device/);
     expect(document.getElementById("altview-local-ai-overview-styles")?.textContent).toContain("min-height: 312px;");
 
     releaseFirstChunk();

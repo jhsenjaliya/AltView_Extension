@@ -117,12 +117,21 @@ describe("GoogleSearchAdapter Local AI Overview integration", () => {
     expect(startMsg).toBeDefined();
     const card = side?.querySelector("[data-altview-local-ai]");
     expect(card).not.toBeNull();
-    expect(card?.textContent).toContain("Synthesizing results on-device");
+    expect(card?.textContent).toContain("Checking on-device AI readiness");
     expect(document.getElementById("altview-local-ai-overview-styles")?.textContent).toContain("min-height: 312px;");
     expect(document.getElementById("altview-local-ai-status")).toBeNull();
 
-    // Streams content in place and strips any redundant "Local AI Overview:" prefix
+    // STATUS updates drive accurate loading/synthesizing progression before first chunk
     const reqId = (startMsg as Extract<LocalAiClientMessage, { type: "START" }>).requestId;
+    emitFromBg({
+      type: "STATUS",
+      requestId: reqId,
+      phase: "loading",
+      message: "Loading on-device AI model…",
+    });
+    expect(card?.textContent).toContain("Loading on-device AI model…");
+
+    // Streams content in place and strips any redundant "Local AI Overview:" prefix
     emitFromBg({
       type: "CONTEXT_SUMMARY",
       requestId: reqId,

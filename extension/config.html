@@ -857,6 +857,36 @@
                   <button class="segmented-btn" type="button" data-kp-mode="keep-only" aria-pressed="false" disabled>Keep only</button>
                 </div>
               </div>
+              <div class="setting-row" id="localAiKeepWarmRow">
+                <div class="setting-copy">
+                  <span class="label" id="googleSearchLocalAiKeepWarmModeLabel">Keep model warm</span>
+                  <div class="hint" id="googleSearchLocalAiKeepWarmHint">Keep the shared on-device session warm across searches. Chrome may still unload it under memory pressure.</div>
+                </div>
+                <div class="authoring-actions" style="flex-wrap:wrap;justify-content:flex-end;">
+                  <div class="segmented-switch" id="googleSearchLocalAiKeepWarmMode" role="group" aria-labelledby="googleSearchLocalAiKeepWarmModeLabel" data-value="always">
+                    <button class="segmented-btn active" type="button" data-warm-mode="always" aria-pressed="true" disabled>Always</button>
+                    <button class="segmented-btn" type="button" data-warm-mode="interval" aria-pressed="false" disabled>Timed</button>
+                    <button class="segmented-btn" type="button" data-warm-mode="off" aria-pressed="false" disabled>Off</button>
+                  </div>
+                  <label class="hint" id="localAiKeepWarmMinutesWrap" style="display:inline-flex;align-items:center;gap:4px;" hidden>
+                    <input class="control" id="googleSearchLocalAiKeepWarmMinutes" type="number" min="1" max="1440" step="1" value="10" style="width:68px;padding:3px 6px;" aria-label="Keep model warm duration in minutes" disabled />
+                    <span>min</span>
+                  </label>
+                </div>
+              </div>
+              <div class="setting-row" id="localAiCacheRow">
+                <div class="setting-copy">
+                  <label class="label" for="googleSearchLocalAiCacheTtlMinutes">Cache same query</label>
+                  <div class="hint" id="googleSearchLocalAiCacheTtlHint">Temporarily reuse overviews for the same query this session (never in Incognito).</div>
+                </div>
+                <select class="control" id="googleSearchLocalAiCacheTtlMinutes" aria-describedby="googleSearchLocalAiCacheTtlHint" style="width:auto;min-width:96px;" disabled>
+                  <option value="0">Off</option>
+                  <option value="15">15 min</option>
+                  <option value="30">30 min</option>
+                  <option value="60" selected>1 hr</option>
+                  <option value="240">4 hr</option>
+                </select>
+              </div>
               <div class="setting-row" id="localAiHistoryRow">
                 <div class="setting-copy">
                   <label class="label" for="localAiUseChromeHistory">Use Chrome browsing history</label>

@@ -140,6 +140,38 @@ export class SitePreferencesController {
       void this.save({ googleSearchKnowledgePanelMode }, "Saved Google Search layout preferences");
     });
 
+    document.getElementById("googleSearchLocalAiKeepWarmMode")?.addEventListener("click", (event) => {
+      const button = (event.target as HTMLElement | null)?.closest<HTMLButtonElement>("[data-warm-mode]");
+      if (!button || button.disabled) return;
+      const raw = button.dataset.warmMode;
+      const googleSearchLocalAiKeepWarmMode: UserPreferences["googleSearchLocalAiKeepWarmMode"] =
+        raw === "off" || raw === "interval" ? raw : "always";
+      this.prefs = { ...this.prefs, googleSearchLocalAiKeepWarmMode };
+      this.render(false);
+      void this.save({ googleSearchLocalAiKeepWarmMode }, "Saved Local AI keep-warm preference");
+    });
+
+    document.getElementById("googleSearchLocalAiKeepWarmMinutes")?.addEventListener("change", (event) => {
+      const input = event.target as HTMLInputElement;
+      const parsed = Number.parseInt(input.value, 10);
+      const googleSearchLocalAiKeepWarmMinutes = Number.isFinite(parsed)
+        ? Math.max(1, Math.min(1440, parsed))
+        : 10;
+      input.value = String(googleSearchLocalAiKeepWarmMinutes);
+      this.prefs = { ...this.prefs, googleSearchLocalAiKeepWarmMinutes };
+      void this.save({ googleSearchLocalAiKeepWarmMinutes }, "Saved Local AI keep-warm duration");
+    });
+
+    document.getElementById("googleSearchLocalAiCacheTtlMinutes")?.addEventListener("change", (event) => {
+      const select = event.target as HTMLSelectElement;
+      const parsed = Number.parseInt(select.value, 10);
+      const googleSearchLocalAiCacheTtlMinutes = Number.isFinite(parsed)
+        ? Math.max(0, Math.min(1440, parsed))
+        : 60;
+      this.prefs = { ...this.prefs, googleSearchLocalAiCacheTtlMinutes };
+      void this.save({ googleSearchLocalAiCacheTtlMinutes }, "Saved Local AI cache duration");
+    });
+
     this.localAiControls.bind();
     this.scope.addEventListener("change", () => {
       if (!this.selected) return;
@@ -537,6 +569,29 @@ export class SitePreferencesController {
         this.prefs.googleSearchKnowledgePanelMode,
         googleDisabled || !this.prefs.googleSearchLocalAiOverview,
       );
+    }
+    const localAiDisabled = googleDisabled || !this.prefs.googleSearchLocalAiOverview;
+    if (document.getElementById("googleSearchLocalAiKeepWarmMode")) {
+      renderSegmented(
+        "googleSearchLocalAiKeepWarmMode",
+        "warm-mode",
+        this.prefs.googleSearchLocalAiKeepWarmMode,
+        localAiDisabled,
+      );
+    }
+    const warmMinutesWrap = document.getElementById("localAiKeepWarmMinutesWrap");
+    const warmMinutesInput = document.getElementById("googleSearchLocalAiKeepWarmMinutes") as HTMLInputElement | null;
+    if (warmMinutesWrap) {
+      warmMinutesWrap.hidden = this.prefs.googleSearchLocalAiKeepWarmMode !== "interval";
+    }
+    if (warmMinutesInput) {
+      warmMinutesInput.value = String(this.prefs.googleSearchLocalAiKeepWarmMinutes);
+      warmMinutesInput.disabled = localAiDisabled || this.prefs.googleSearchLocalAiKeepWarmMode !== "interval";
+    }
+    const cacheSelect = document.getElementById("googleSearchLocalAiCacheTtlMinutes") as HTMLSelectElement | null;
+    if (cacheSelect) {
+      cacheSelect.value = String(this.prefs.googleSearchLocalAiCacheTtlMinutes);
+      cacheSelect.disabled = localAiDisabled;
     }
     if (updateControls || selectedBefore !== this.selected) {
       alternate.checked = switchable && preferences.alternateViewEnabled;

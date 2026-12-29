@@ -4,7 +4,7 @@ import {
   normalizeStreamChunk,
   wrapModelSession,
 } from "../../src/background/research/model-runner";
-import { createResearchPortHandler } from "../../src/background/research/research-engine";
+import { createResearchPortHandler, WarmSessionPool } from "../../src/background/research/research-engine";
 import {
   LOCAL_AI_PORT_NAME,
   type LocalAiClientMessage,
@@ -211,5 +211,77 @@ describe("model-runner and research-engine", () => {
     } finally {
       delete (globalThis as unknown as { LanguageModel?: unknown }).LanguageModel;
     }
+  });
+
+  it("emits checking -> loading -> synthesizing STATUS messages and keeps shared session warm in always mode", async () => {
+    const baseDestroy = vi.fn();
+    const clonedDestroy = vi.fn();
+    const clone = vi.fn(async (): Promise<ModelRunSession> => ({
+      async *promptStreaming() {
+        yield { delta: "Warm ", fullText: "Warm " };
+        yield { delta: "reply.", fullText: "Warm reply." };
+      },
+      destroy: clonedDestroy,
+    }));
+    const baseSession: ModelRunSession = {
+      async *promptStreaming() {
+        yield { delta: "Base", fullText: "Base" };
+      },
+      clone,
+      destroy: baseDestroy,
+    };
+    const runner: ModelRunner = {
+      availability: vi.fn(async () => "available" as const),
+      createSession: vi.fn(async () => baseSession),
+    };
+    const pool = new WarmSessionPool(runner);
+    const handler = createResearchPortHandler(
+      {
+        runner,
+        sources: [],
+        hasHistoryPermission: async () => false,
+        openSettings: vi.fn(),
+        getKeepWarmConfig: async () => ({ mode: "always", minutes: 10 }),
+      },
+      pool,
+    );
+
+    const p1 = createFakePort();
+    handler(p1.port);
+    await new Promise((r) => setTimeout(r, 10));
+    p1.port.emitMessage({
+      type: "START",
+      requestId: "w1",
+      query: "first",
+      serpResults: [],
+      paaQuestions: [],
+      useHistory: false,
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    const statuses = p1.sent.filter((m) => m.type === "STATUS").map((m) => (m as { phase: string }).phase);
+    expect(statuses).toEqual(["checking", "loading", "synthesizing"]);
+    p1.port.emitDisconnect();
+    expect(baseDestroy).not.toHaveBeenCalled();
+
+    // Second port reuses the warm base session via clone() without calling createSession again
+    const p2 = createFakePort();
+    handler(p2.port);
+    await new Promise((r) => setTimeout(r, 10));
+    p2.port.emitMessage({
+      type: "START",
+      requestId: "w2",
+      query: "second",
+      serpResults: [],
+      paaQuestions: [],
+      useHistory: false,
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(runner.createSession).toHaveBeenCalledTimes(1);
+    expect(clone).toHaveBeenCalledTimes(2);
+    expect(baseDestroy).not.toHaveBeenCalled();
+
+    // Switching mode to "off" destroys the warm base session immediately
+    pool.setConfig({ mode: "off", minutes: 10 });
+    expect(baseDestroy).toHaveBeenCalledTimes(1);
   });
 });

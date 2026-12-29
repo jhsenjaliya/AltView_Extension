@@ -10,6 +10,12 @@ import {
 import { buildResearchPrompts, SYSTEM_PROMPT } from "../../background/research/context-ranker";
 import { createDirectLanguageModelRunner } from "../../background/research/model-runner";
 import { recordResultClick, recordSearchQuery } from "../../shared/local-search-log";
+import {
+  deleteCachedOverview,
+  hasSessionQueryCache,
+  readCachedOverview,
+  writeCachedOverview,
+} from "../../shared/local-ai-cache";
 import { extractSearchQuery } from "../local-ai-query";
 import { attachResultClickTracker, extractSerpEvidence, findSerpElementByIndex } from "../local-ai-serp";
 import { LocalAiOverviewView } from "../local-ai-view";
@@ -36,6 +42,7 @@ export interface MountLocalAiOptions {
   onUnavailable?: (reason: LocalAiUnavailableReason) => void;
   cached?: CachedLocalAiOverview | null;
   onCacheUpdate?: (entry: CachedLocalAiOverview | null) => void;
+  cacheTtlMinutes?: number;
 }
 
 const DEFAULT_SETTLE_MS = 350;
@@ -75,9 +82,16 @@ export class GoogleLocalAiController {
   private mounted = false;
   private hiddenByUser = false;
   private hasEmittedChunk = false;
+  private lastUseHistory = true;
 
   // Direct active-tab LanguageModel runner (preferred over hidden offscreen/SW contexts)
-  private readonly tabRunner = createDirectLanguageModelRunner();
+  private readonly tabRunner = createDirectLanguageModelRunner({
+    onStatus: (message) => {
+      if (this.mounted && !this.hasEmittedChunk) {
+        this.view?.updateStatus(message);
+      }
+    },
+  });
   private useTabRunner = false;
   private tabSession: ModelRunSession | null = null;
   private tabSessionPromise: Promise<ModelRunSession> | null = null;
@@ -96,50 +110,81 @@ export class GoogleLocalAiController {
     this.hiddenByUser = false;
 
     if (opts.cached?.text.trim()) {
-      this.serpResults = opts.cached.serpResults;
-      this.lastOverviewText = opts.cached.text;
-      this.lastContextSummary = opts.cached.contextSummary;
-      this.completedTurns = [...opts.cached.turns];
-      this.hasEmittedChunk = true;
-      const view = this.ensureView();
-      if (view) {
-        if (this.lastContextSummary) {
-          view.setContextSummary(
-            this.lastContextSummary.serpCount,
-            this.lastContextSummary.historyItems,
-            this.lastContextSummary.historyConnected,
-            this.lastContextSummary.usedHistory,
-          );
-        }
-        view.restoreCachedOverview(opts.cached.text, opts.cached.serpResults, opts.cached.turns);
-      }
-      this.startSearchLogging();
-      this.connectPort();
-      if (languageModel()) {
-        this.useTabRunner = true;
-      }
+      this.restoreFromCacheEntry(opts.cached);
       return;
     }
 
+    const ttlMinutes = opts.cacheTtlMinutes ?? 60;
     const settleMs = opts.settleMs ?? DEFAULT_SETTLE_MS;
-    if (settleMs <= 0) {
+    const startCheck = () => {
+      if (!this.mounted || this.hiddenByUser) return;
+      if (ttlMinutes > 0 && hasSessionQueryCache()) {
+        void readCachedOverview(query, true, ttlMinutes).then((stored) => {
+          if (!this.mounted || this.hiddenByUser) return;
+          if (stored?.text.trim()) {
+            this.opts?.onCacheUpdate?.({
+              text: stored.text,
+              serpResults: stored.serpResults,
+              contextSummary: stored.contextSummary,
+              turns: stored.turns,
+            });
+            this.restoreFromCacheEntry(stored);
+            return;
+          }
+          this.connectAndCheckAvailability();
+        });
+        return;
+      }
       this.connectAndCheckAvailability();
+    };
+    if (settleMs <= 0) {
+      startCheck();
     } else {
       this.settleTimer = setTimeout(() => {
         this.settleTimer = null;
-        if (this.mounted) this.connectAndCheckAvailability();
+        if (this.mounted) startCheck();
       }, settleMs);
+    }
+  }
+
+  private restoreFromCacheEntry(entry: CachedLocalAiOverview): void {
+    this.serpResults = entry.serpResults;
+    this.lastOverviewText = entry.text;
+    this.lastContextSummary = entry.contextSummary;
+    this.completedTurns = [...entry.turns];
+    this.hasEmittedChunk = true;
+    const view = this.ensureView();
+    if (view) {
+      if (this.lastContextSummary) {
+        view.setContextSummary(
+          this.lastContextSummary.serpCount,
+          this.lastContextSummary.historyItems,
+          this.lastContextSummary.historyConnected,
+          this.lastContextSummary.usedHistory,
+        );
+      }
+      view.restoreCachedOverview(entry.text, entry.serpResults, entry.turns);
+    }
+    this.startSearchLogging();
+    this.connectPort();
+    if (languageModel()) {
+      this.useTabRunner = true;
     }
   }
 
   private emitCacheUpdate(): void {
     if (!this.lastOverviewText.trim()) return;
-    this.opts?.onCacheUpdate?.({
+    const entry: CachedLocalAiOverview = {
       text: this.lastOverviewText,
       serpResults: this.serpResults,
       contextSummary: this.lastContextSummary,
       turns: [...this.completedTurns],
-    });
+    };
+    this.opts?.onCacheUpdate?.(entry);
+    const ttlMinutes = this.opts?.cacheTtlMinutes ?? 60;
+    if (ttlMinutes > 0 && !isIncognitoContext()) {
+      void writeCachedOverview(this.query, this.lastUseHistory, entry, ttlMinutes);
+    }
   }
 
   private startSearchLogging(): void {
@@ -159,11 +204,13 @@ export class GoogleLocalAiController {
       onRegenerate: () => {
         this.completedTurns = [];
         this.opts?.onCacheUpdate?.(null);
+        void deleteCachedOverview(this.query, this.lastUseHistory);
         this.startOverview(true);
       },
       onRetryWithoutHistory: () => {
         this.completedTurns = [];
         this.opts?.onCacheUpdate?.(null);
+        void deleteCachedOverview(this.query, false);
         this.startOverview(false);
       },
       onFollowUp: (msg) => this.sendFollowUp(msg),
@@ -318,6 +365,13 @@ export class GoogleLocalAiController {
 
     if (msg.requestId !== this.activeRequestId) return;
 
+    if (msg.type === "STATUS") {
+      if (this.activeKind === "overview" && !this.hasEmittedChunk) {
+        this.view?.updateStatus(msg.message);
+      }
+      return;
+    }
+
     if (msg.type === "PREPARED_PROMPT") {
       this.clearPrepareTimer();
       const summary = {
@@ -455,6 +509,7 @@ export class GoogleLocalAiController {
     this.tabSessionPromise = null;
 
     try {
+      this.view?.updateStatus("Loading on-device AI model…");
       const session = pendingSession
         ? await pendingSession
         : await this.tabRunner.createSession(systemPrompt, abort.signal);
@@ -465,6 +520,7 @@ export class GoogleLocalAiController {
       }
       this.tabSession = session;
 
+      this.view?.updateStatus("Synthesizing results on-device…");
       let emitted = false;
       for await (const { fullText } of session.promptStreaming(userPrompt, abort.signal)) {
         if (abort.signal.aborted || !this.mounted || this.activeRequestId !== requestId) return;
@@ -596,6 +652,7 @@ export class GoogleLocalAiController {
     this.serpResults = serpResults;
     this.paaQuestions = paaQuestions;
     this.lastOverviewText = "";
+    this.lastUseHistory = useHistory;
     this.pendingContextSummary = null;
 
     const requestId = `req-${++this.requestCounter}`;
@@ -604,9 +661,10 @@ export class GoogleLocalAiController {
     this.hasEmittedChunk = false;
     // Reserve the Local AI Overview card space immediately once qualified so streaming text
     // does not shift the page layout as chunks arrive.
-    this.revealViewForStream()?.beginOverviewStream();
+    this.revealViewForStream()?.beginOverviewStream("Checking on-device AI readiness…");
 
     if (this.useTabRunner) {
+      this.view?.updateStatus("Loading on-device AI model…");
       this.prewarmTabSession();
       this.waitingForPrepareRequestId = requestId;
       this.prepareTimer = setTimeout(() => {

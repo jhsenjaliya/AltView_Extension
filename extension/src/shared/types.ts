@@ -253,6 +253,12 @@ export interface UserPreferences {
   googleSearchMaximizeContentSpace: boolean;
   /** When true, shows an on-device Local AI Overview when Google's native AI Overview is absent. */
   googleSearchLocalAiOverview: boolean;
+  /** How Local AI keeps the on-device model session warm across searches. */
+  googleSearchLocalAiKeepWarmMode: "off" | "interval" | "always";
+  /** Minutes to keep the on-device model session warm when mode is "interval". */
+  googleSearchLocalAiKeepWarmMinutes: number;
+  /** Minutes to cache Local AI Overview results for the same normalized query (0 disables caching). */
+  googleSearchLocalAiCacheTtlMinutes: number;
   /** How Local AI Overview behaves when a Google Knowledge Panel occupies #rhs. */
   googleSearchKnowledgePanelMode: "above" | "keep-only";
   /** User-adjusted width in pixels for the Google / Local AI Overview pane, or null for auto. */

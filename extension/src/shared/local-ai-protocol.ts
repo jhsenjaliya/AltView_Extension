@@ -73,6 +73,7 @@ export interface EvidenceSource {
 
 export interface ModelRunSession {
   promptStreaming(input: string, signal: AbortSignal): AsyncIterable<{ delta: string; fullText: string }>;
+  clone?(signal?: AbortSignal): Promise<ModelRunSession>;
   destroy(): void;
 }
 
@@ -150,6 +151,12 @@ export type LocalAiServerMessage =
       historyItems: ContextSummaryItem[];
       historyConnected: boolean;
       usedHistory: boolean;
+    }
+  | {
+      type: "STATUS";
+      requestId: string;
+      phase: "checking" | "loading" | "synthesizing";
+      message: string;
     }
   | {
       type: "CHUNK";

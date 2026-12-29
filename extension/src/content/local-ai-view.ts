@@ -692,7 +692,7 @@ export class LocalAiOverviewView {
     }
   }
 
-  beginOverviewStream(): void {
+  beginOverviewStream(initialStatus = "Checking on-device AI readiness…"): void {
     this.flushPendingRender();
     this.lastRenderAt = 0;
     this.hasStreamedChunk = false;
@@ -706,7 +706,7 @@ export class LocalAiOverviewView {
     this.bodyEl.textContent = "";
     const status = this.doc.createElement("p");
     status.className = "altview-local-ai-status";
-    status.textContent = "Synthesizing results on-device…";
+    status.textContent = initialStatus;
     this.bodyEl.appendChild(status);
   }
 

@@ -384,6 +384,22 @@ function sanitizePreferences(input: StoredUserPreferences): UserPreferences {
       typeof input.googleSearchLocalAiOverview === "boolean"
         ? input.googleSearchLocalAiOverview
         : DEFAULT_PREFERENCES.googleSearchLocalAiOverview,
+    googleSearchLocalAiKeepWarmMode:
+      input.googleSearchLocalAiKeepWarmMode === "off" ||
+      input.googleSearchLocalAiKeepWarmMode === "interval" ||
+      input.googleSearchLocalAiKeepWarmMode === "always"
+        ? input.googleSearchLocalAiKeepWarmMode
+        : DEFAULT_PREFERENCES.googleSearchLocalAiKeepWarmMode,
+    googleSearchLocalAiKeepWarmMinutes:
+      typeof input.googleSearchLocalAiKeepWarmMinutes === "number" &&
+      Number.isFinite(input.googleSearchLocalAiKeepWarmMinutes)
+        ? Math.max(1, Math.min(1440, Math.round(input.googleSearchLocalAiKeepWarmMinutes)))
+        : DEFAULT_PREFERENCES.googleSearchLocalAiKeepWarmMinutes,
+    googleSearchLocalAiCacheTtlMinutes:
+      typeof input.googleSearchLocalAiCacheTtlMinutes === "number" &&
+      Number.isFinite(input.googleSearchLocalAiCacheTtlMinutes)
+        ? Math.max(0, Math.min(1440, Math.round(input.googleSearchLocalAiCacheTtlMinutes)))
+        : DEFAULT_PREFERENCES.googleSearchLocalAiCacheTtlMinutes,
     googleSearchKnowledgePanelMode:
       input.googleSearchKnowledgePanelMode === "keep-only" ? "keep-only" : "above",
     googleSearchAiOverviewWidthPx:
