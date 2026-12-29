@@ -786,13 +786,15 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
       }
     });
 
-    it("adds space before the overview and keeps the page grids aligned", () => {
+    const shiftedTracks = (first: number) => `${first}px ${"36px ".repeat(20)}minmax(0px, 1fr)`;
+
+    it("adds space before the overview, shifts left by ~50%, and keeps page grids aligned", () => {
       adapter.configure({ ...EDGE_PREFERENCES, googleSearchMaximizeContentSpace: true });
       expect(adapter.apply(document, adapter.probe(document))).toBe(true);
 
-      expect(document.getElementById("rcnt")!.style.gridTemplateColumns).toBe(resolvedTracks(260, 300));
-      expect(document.getElementById("searchform")!.style.gridTemplateColumns).toBe(resolvedTracks(260, 300));
-      expect(document.getElementById("tools-row")!.style.gridTemplateColumns).toBe(unresolvedTracks);
+      expect(document.getElementById("rcnt")!.style.gridTemplateColumns).toBe(shiftedTracks(160));
+      expect(document.getElementById("searchform")!.style.gridTemplateColumns).toBe(shiftedTracks(160));
+      expect(document.getElementById("tools-row")!.style.gridTemplateColumns).toBe(shiftedTracks(160));
       expect((document.querySelector(".bzXtMb") as HTMLElement).style.paddingLeft).toBe("70px");
       expect((document.querySelector(".bzXtMb") as HTMLElement).style.paddingRight).toBe("24px");
       // Grids inside the relocated overview are not page grids
@@ -805,7 +807,7 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
       expect((document.querySelector(".bzXtMb") as HTMLElement).style.paddingRight).toBe("");
     });
 
-    it("keeps full-width blocks above the results aligned with the native page grid", () => {
+    it("keeps full-width blocks above the results aligned with the shifted page grid", () => {
       adapter.configure({ ...EDGE_PREFERENCES, googleSearchMaximizeContentSpace: true });
       // Mirrors live q=broadcom+stock: the stock chart is an #rcnt row laid out on its own page grid
       document.getElementById("rcnt")!.insertAdjacentHTML(
@@ -819,7 +821,7 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
 
       adapter.apply(document, adapter.probe(document));
 
-      expect(document.getElementById("stock-grid")!.style.gridTemplateColumns).toBe(resolvedTracks(260, 300));
+      expect(document.getElementById("stock-grid")!.style.gridTemplateColumns).toBe(shiftedTracks(160));
       expect(document.getElementById("inner-grid")!.style.gridTemplateColumns).toBe("");
 
       adapter.restore();
@@ -834,18 +836,50 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
       layout.width = 2560;
       window.dispatchEvent(new Event("resize"));
       expect(rail.style.paddingLeft).toBe("70px");
-      expect(rail.style.paddingRight).toBe("778px");
-      expect(document.getElementById("searchform")!.style.gridTemplateColumns).toBe(resolvedTracks(260, 300));
+      expect(rail.style.paddingRight).toBe("878px");
+      expect(document.getElementById("searchform")!.style.gridTemplateColumns).toBe(shiftedTracks(160));
 
       layout.width = 1350;
       window.dispatchEvent(new Event("resize"));
-      expect(rail.style.paddingLeft).toBe("40px");
-      expect(rail.style.paddingRight).toBe("40px");
+      expect(rail.style.paddingLeft).toBe("53px");
+      expect(rail.style.paddingRight).toBe("27px");
 
       adapter.restore();
       layout.width = 1700;
       window.dispatchEvent(new Event("resize"));
       expect(document.getElementById("searchform")!.style.gridTemplateColumns).toBe(resolvedTracks(260, 300));
+    });
+
+    it("shifts non-grid search bar and top tab bar containers left by ~50% on 5-track 2026-12 grids", () => {
+      const tracks5 = "226.5px 708px 76px 428px 226.5px";
+      document.body.innerHTML = `
+        <div id="searchform"><div class="tsf" style="margin-left: 226.5px">Search bar</div></div>
+        <div id="visible-navigation" style="margin-left: 226.5px">
+          <a href="/search?q=solar">All</a><a href="/search?q=solar&udm=2">Videos</a><div id="hdtb-tls" role="button">Tools</div>
+        </div>
+        <div id="rcnt" class="YNk70c" style="display: grid; grid-template-columns: ${tracks5}">
+          <div class="SLPe5b"><div id="Odp5De"><div id="eKIzJc">AI Overview Content</div></div></div>
+          <div id="center_col"><div id="search">Organic Search Results</div></div>
+        </div>
+      `;
+      placeBox(document.getElementById("rcnt")!, () => ({ left: 0, right: 1665 }));
+      placeBox(document.getElementById("center_col")!, () => ({ left: 226.5, right: 934.5 }));
+      const rail = document.querySelector(".SLPe5b")!;
+      placeBox(rail, () => ({ left: 934.5, right: 1665 }));
+      Object.defineProperty(rail, "clientWidth", { get: () => 730.5 });
+      Object.defineProperty(document.getElementById("rcnt")!, "clientWidth", { get: () => 1665 });
+
+      adapter.configure({ ...EDGE_PREFERENCES, googleSearchMaximizeContentSpace: true });
+      expect(adapter.apply(document, adapter.probe(document))).toBe(true);
+
+      expect(document.getElementById("rcnt")!.style.gridTemplateColumns).toBe("113.5px 708px 76px 428px minmax(0px, 1fr)");
+      expect((document.querySelector("#searchform .tsf") as HTMLElement).style.marginLeft).toBe("113.5px");
+      expect(document.getElementById("visible-navigation")!.style.marginLeft).toBe("113.5px");
+
+      adapter.restore();
+      expect(document.getElementById("rcnt")!.style.gridTemplateColumns).toBe(tracks5);
+      expect((document.querySelector("#searchform .tsf") as HTMLElement).style.marginLeft).toBe("226.5px");
+      expect(document.getElementById("visible-navigation")!.style.marginLeft).toBe("226.5px");
     });
   });
 

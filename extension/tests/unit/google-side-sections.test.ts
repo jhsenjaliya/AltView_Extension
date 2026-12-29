@@ -479,11 +479,12 @@ describe("Google side column for extra sections", () => {
     expect(center.style.gridRow).toBe("2");
     expect(side.style.gridColumn).toBe("14 / -1");
     expect(side.style.gridRow).toBe("2");
+    const shiftedTracks = `130px ${"36px ".repeat(20)}minmax(0px, 1fr)`;
     expect(side.style.paddingLeft).toBe("86px");
     expect(side.style.paddingRight).toBe("32px");
-    expect(rcnt.style.gridTemplateColumns).toBe(tracks);
-    expect(document.getElementById("searchform")!.style.gridTemplateColumns).toBe(tracks);
-    expect(mapGrid.style.gridTemplateColumns).toBe(tracks);
+    expect(rcnt.style.gridTemplateColumns).toBe(shiftedTracks);
+    expect(document.getElementById("searchform")!.style.gridTemplateColumns).toBe(shiftedTracks);
+    expect(mapGrid.style.gridTemplateColumns).toBe(shiftedTracks);
 
     adapter.restore();
     expect(rcnt.style.gridTemplateColumns).toBe(tracks);

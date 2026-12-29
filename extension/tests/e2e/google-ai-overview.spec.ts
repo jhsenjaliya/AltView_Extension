@@ -1031,7 +1031,7 @@ test.describe("extra sections in the side column", () => {
     expect(sideDefault.x).toBeGreaterThanOrEqual(resultsDefault.x + resultsDefault.width - 2);
     expect(Math.abs(sideDefault.y - resultsDefault.y)).toBeLessThanOrEqual(2);
 
-    // Maximizing creates a wider gap inside the rail while keeping the left alignment.
+    // Maximizing shifts the left gutter ~50% left (keeping >= 24px margin for the logo) and widens the rail.
     await settings.locator("#siteDomain").selectOption("google.com");
     const maximizeSwitch = settings.locator("#googleSearchMaximizeContentSpace");
     await expect(maximizeSwitch).toBeEnabled();
@@ -1041,14 +1041,16 @@ test.describe("extra sections in the side column", () => {
     await expect(side).toHaveCSS("padding-left", "86px");
     await expect(side).toHaveCSS("padding-right", "32px");
     await expect(side).toHaveCSS("background-position", "31px 16px");
+    await expect.poll(async () => (await page.locator("#center_col").boundingBox())!.x).toBeLessThan(resultsDefault.x);
 
     const logoBox = (await page.locator("#logo").boundingBox())!;
     const mapBox = (await page.locator("#map-block").boundingBox())!;
     const resultsBox = (await page.locator("#center_col").boundingBox())!;
     const sideBox = (await side.boundingBox())!;
 
-    expect(logoBox.x).toBe(logoDefault.x);
-    expect(resultsBox.x).toBe(resultsDefault.x);
+    expect(logoBox.x).toBeLessThan(logoDefault.x);
+    expect(logoBox.x).toBeGreaterThanOrEqual(24);
+    expect(Math.abs((resultsDefault.x - resultsBox.x) - (logoDefault.x - logoBox.x))).toBeLessThanOrEqual(2);
     // Map spans above both columns and aligns with results on the left.
     expect(Math.abs(mapBox.x - resultsBox.x)).toBeLessThanOrEqual(2);
     expect(resultsBox.y).toBeGreaterThanOrEqual(mapBox.y + mapBox.height - 2);
@@ -1067,9 +1069,9 @@ test.describe("extra sections in the side column", () => {
     await expect(side).toHaveCount(0);
     await expect(page.locator("#rso > #forums-sec")).toBeVisible();
     await expect(overview.locator("[data-myspace-side-section]")).toHaveCount(0);
-    expect((await page.locator("#center_col").boundingBox())!.x).toBe(resultsDefault.x);
-    expect((await page.locator("#logo").boundingBox())!.x).toBe(logoDefault.x);
-    expect((await overview.boundingBox())!.x).toBeGreaterThan(resultsDefault.x);
+    expect(Math.abs((await page.locator("#center_col").boundingBox())!.x - resultsBox.x)).toBeLessThanOrEqual(2);
+    expect(Math.abs((await page.locator("#logo").boundingBox())!.x - logoBox.x)).toBeLessThanOrEqual(2);
+    expect((await overview.boundingBox())!.x).toBeGreaterThan(resultsBox.x);
 
     await settings.close();
   });

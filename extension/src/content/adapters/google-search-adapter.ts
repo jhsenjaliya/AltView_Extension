@@ -95,6 +95,9 @@ const GOOGLE_HEADER_LOGO = "#logo";
 // Narrowest gap left between the viewport edge and the Google logo when the page shifts left.
 const MIN_EDGE_MARGIN_PX = 24;
 
+// Fraction of available left whitespace to reclaim when Maximize space is enabled.
+const MAXIMIZE_LEFT_SHIFT_RATIO = 0.5;
+
 const RAIL_MAX_TEXT_WIDTH_PX = 760;
 const RAIL_MIN_TEXT_WIDTH_PX = 320;
 const MAX_EXTRA_PANE_GAP_PX = 30;
@@ -184,6 +187,8 @@ export class GoogleSearchAdapter implements SiteAdapter {
   private mode: "ai-overview" | "custom-answers" | null = null;
   // Page grids shifted to center the layout, with their own inline grid-template-columns
   private centeredGrids = new Map<HTMLElement, { value: string; priority: string }>();
+  // Non-grid header/navigation elements shifted via margin-left or padding-left to match #rcnt.
+  private centeredOffsets = new Map<HTMLElement, { property: "margin-left" | "padding-left"; value: string; priority: string }>();
   // Removes the resize listener that recenters the page: Google's grid depends on the viewport width
   private detachRecenterListener: (() => void) | null = null;
   private questionEdgePanel: GoogleEdgePanel | null = null;
@@ -1957,8 +1962,8 @@ export class GoogleSearchAdapter implements SiteAdapter {
     return row;
   }
 
-  // Keep the native grid alignment when results are on the left. When the overview is on the
-  // left, center both panes by shifting the page-level grids together.
+  // Shift the left side of the content, search bar, and top tab bar left by ~50% of available
+  // left whitespace when Maximize space is enabled, keeping all rows aligned and expanding the rail.
   private centerLayout(doc: Document, rcnt: HTMLElement, centerCol: HTMLElement, rail: HTMLElement): void {
     const win = doc.defaultView;
     if (!win) {
@@ -1969,17 +1974,96 @@ export class GoogleSearchAdapter implements SiteAdapter {
     for (const [grid, original] of this.centeredGrids) {
       this.ledger.setStyle(grid, "grid-template-columns", original.value, original.priority);
     }
+    for (const [element, original] of this.centeredOffsets) {
+      this.ledger.setStyle(element, original.property, original.value, original.priority);
+    }
     // Right-to-left pages mirror the grid, so the margins below would be measured from the wrong edge.
     const rcntStyle = win.getComputedStyle(rcnt);
     if (rcntStyle.direction === "rtl") return;
+
+    // Read all layout geometry before any style writes to avoid forced synchronous reflows.
+    const tracks = parsePxTracks(rcntStyle.gridTemplateColumns);
+    const frame = rcnt.getBoundingClientRect();
+    const frameWidth = frame.width > 0 ? frame.width : rcnt.clientWidth;
+    const measuredLeft = centerCol.getBoundingClientRect().left - frame.left;
+    const colGap = Number.parseFloat(rcntStyle.columnGap) || 0;
+    const resultsLeft = measuredLeft > 0 ? measuredLeft : (tracks && tracks.length >= 3 ? tracks[0]! + colGap : 0);
+    const logoBox = doc.querySelector<HTMLElement>(GOOGLE_HEADER_LOGO)?.getBoundingClientRect();
+    const logoHang =
+      logoBox && logoBox.width > 0 ? Math.max(0, resultsLeft - (logoBox.left - frame.left)) : 0;
+    const rawRailClientWidth = rail.clientWidth;
+
+    const overviewLeft = this.leftOverviewPane === centerCol;
+    let railTextLeft = 0;
+    let railTextRight = 0;
+    if (overviewLeft) {
+      const railBox = rail.getBoundingClientRect();
+      const railStyle = win.getComputedStyle(rail);
+      const edgeRightPadding = Number.parseFloat(RIGHT_EDGE_WHITESPACE_PADDING);
+      railTextLeft = railBox.left - frame.left + (Number.parseFloat(railStyle.paddingLeft) || 0);
+      railTextRight = railBox.right - frame.left - edgeRightPadding;
+    }
+
+    let shift = 0;
+    if (tracks && tracks.length >= 3 && resultsLeft > 0) {
+      const targetLeftMargin = Math.max(
+        resultsLeft * (1 - MAXIMIZE_LEFT_SHIFT_RATIO),
+        logoHang + MIN_EDGE_MARGIN_PX,
+      );
+      shift = Math.max(0, Math.min(tracks[0]!, Math.round(resultsLeft - targetLeftMargin)));
+    }
+
+    if (shift > 0 && tracks && tracks.length >= 3) {
+      // The last track absorbs the shift, so the rail still ends at the viewport edge
+      const shifted = (own: number[]): string =>
+        [
+          `${Math.max(0, own[0]! - shift)}px`,
+          ...own.slice(1, -1).map((track) => `${track}px`),
+          "minmax(0px, 1fr)",
+        ].join(" ");
+      const shiftedGrids = new Set<HTMLElement>();
+      const pageGrids = [
+        rcnt,
+        ...Array.from(doc.querySelectorAll<HTMLElement>(GOOGLE_PAGE_GRID)).filter(
+          (grid) => grid !== rcnt && !rail.contains(grid) && !centerCol.contains(grid),
+        ),
+      ];
+      for (const grid of pageGrids) {
+        const template = grid === rcnt ? "" : win.getComputedStyle(grid).gridTemplateColumns;
+        const own = grid === rcnt ? tracks : parsePxTracks(template);
+        // A hidden grid (e.g. the Tools row) reports its unresolved template; with the same columns
+        // it takes the results grid's tracks, so it lines up when Google shows it
+        const next =
+          own && own.length === tracks.length
+            ? shifted(own)
+            : !own && countGridColumns(template) === tracks.length
+              ? shifted(tracks)
+              : null;
+        if (!next) {
+          continue;
+        }
+        if (!this.centeredGrids.has(grid)) {
+          this.ledger.setAttribute(grid, "data-myspace-managed", "true");
+          this.centeredGrids.set(grid, {
+            value: grid.style.getPropertyValue("grid-template-columns"),
+            priority: grid.style.getPropertyPriority("grid-template-columns"),
+          });
+        }
+        this.ledger.setStyle(grid, "grid-template-columns", next, "important");
+        shiftedGrids.add(grid);
+      }
+      this.alignHeaderAndNav(doc, win, shift, resultsLeft, shiftedGrids);
+    }
+
     // Extra sections can occupy the rail before Google's overview streams in. Use the same
     // horizontal anchor for both, so switching to the overview cannot move the page grid.
-    if (this.leftOverviewPane !== centerCol) {
+    if (!overviewLeft) {
       const sideColumn = rail.id === "myspace-google-side";
       const basePadding = sideColumn ? SIDE_COLUMN_INNER_PADDING_PX : Number.parseFloat(PANE_WHITESPACE_PADDING);
       const edgePadding = sideColumn ? SIDE_COLUMN_EDGE_PADDING_PX : Number.parseFloat(RIGHT_EDGE_WHITESPACE_PADDING);
-      const width = rail.clientWidth;
-      const frameWidth = rcnt.clientWidth;
+      const width = sideColumn
+        ? Math.min(SIDE_COLUMN_MAX_WIDTH_PX, rawRailClientWidth + shift)
+        : rawRailClientWidth + shift;
       const progress = (frameWidth - EXTRA_PANE_GAP_START_PX) / (EXTRA_PANE_GAP_END_PX - EXTRA_PANE_GAP_START_PX);
       const gap = Math.max(0, Math.min(
         MAX_EXTRA_PANE_GAP_PX,
@@ -1998,70 +2082,124 @@ export class GoogleSearchAdapter implements SiteAdapter {
       this.ledger.setStyle(rail, "background-position", `${dividerInset}px 16px`, "important");
       return;
     }
+
     this.ledger.setStyle(rail, "padding-right", RIGHT_EDGE_WHITESPACE_PADDING, "important");
-    const tracks = parsePxTracks(rcntStyle.gridTemplateColumns);
-    if (!tracks || tracks.length < 3) {
-      return;
-    }
-
-    const frame = rcnt.getBoundingClientRect();
-    const resultsLeft = centerCol.getBoundingClientRect().left - frame.left;
-    const railBox = rail.getBoundingClientRect();
-    const railStyle = win.getComputedStyle(rail);
-    const railPaddingRight = Number.parseFloat(railStyle.paddingRight) || 0;
-    const railTextLeft = railBox.left - frame.left + (Number.parseFloat(railStyle.paddingLeft) || 0);
-    const railTextRight = railBox.right - frame.left - railPaddingRight;
-    if (frame.width <= 0 || resultsLeft <= 0 || railTextRight <= railTextLeft) {
-      return;
-    }
-    const rightMargin = frame.width - railTextRight;
-    const logoBox = doc.querySelector<HTMLElement>(GOOGLE_HEADER_LOGO)?.getBoundingClientRect();
-    const logoHang =
-      logoBox && logoBox.width > 0 ? Math.max(0, resultsLeft - (logoBox.left - frame.left)) : 0;
-
-    if (rightMargin > 0) {
-      const extraWidth = Math.round(rightMargin * 0.5);
-      const targetWidth = Math.max(652, railTextRight - railTextLeft) + extraWidth;
-      this.ledger.setStyle(rail, "max-width", `${targetWidth}px`, "important");
-    }
-    const margin = Math.max((resultsLeft + rightMargin) / 2, logoHang + MIN_EDGE_MARGIN_PX);
-    const shift = resultsLeft - margin;
-
-    // The last track absorbs the shift, so the rail still ends at the viewport edge
-    const shifted = (own: number[]): string =>
-      [
-        `${Math.max(0, own[0]! - shift)}px`,
-        ...own.slice(1, -1).map((track) => `${track}px`),
-        "minmax(0px, 1fr)",
-      ].join(" ");
-    const pageGrids = [
-      rcnt,
-      ...Array.from(doc.querySelectorAll<HTMLElement>(GOOGLE_PAGE_GRID)).filter(
-        (grid) => grid !== rcnt && !rail.contains(grid) && !centerCol.contains(grid),
-      ),
-    ];
-    for (const grid of pageGrids) {
-      const template = grid === rcnt ? "" : win.getComputedStyle(grid).gridTemplateColumns;
-      const own = grid === rcnt ? tracks : parsePxTracks(template);
-      // A hidden grid (e.g. the Tools row) reports its unresolved template; with the same columns
-      // it takes the results grid's tracks, so it lines up when Google shows it
-      const next =
-        own && own.length === tracks.length
-          ? shifted(own)
-          : !own && countGridColumns(template) === tracks.length
-            ? shifted(tracks)
-            : null;
-      if (!next) {
-        continue;
+    if (frameWidth > 0 && resultsLeft > 0 && railTextRight > railTextLeft) {
+      const availableRight = (frameWidth - railTextRight) + shift;
+      if (availableRight > 0) {
+        const extraWidth = Math.round(availableRight * 0.5);
+        const targetWidth = Math.max(652, railTextRight - railTextLeft) + extraWidth;
+        this.ledger.setStyle(rail, "max-width", `${targetWidth}px`, "important");
       }
-      if (!this.centeredGrids.has(grid)) {
-        this.ledger.setAttribute(grid, "data-myspace-managed", "true");
-        this.centeredGrids.set(grid, {
-          value: grid.style.getPropertyValue("grid-template-columns"),
-          priority: grid.style.getPropertyPriority("grid-template-columns"),
-        });
+    }
+  }
+
+  /** Shift non-`.YNk70c` search bar and top tab bar containers left to stay aligned with `#rcnt`. */
+  private alignHeaderAndNav(
+    doc: Document,
+    win: Window,
+    shift: number,
+    resultsLeft: number,
+    shiftedGrids: Set<HTMLElement>,
+  ): void {
+    const shiftedOffsets = new Set<HTMLElement>();
+    const isCovered = (el: HTMLElement): boolean => {
+      if (el.closest("#rcnt, #center_col, #rso, #rhs, #botstuff, #myspace-google-search-options")) {
+        return true;
       }
-      this.ledger.setStyle(grid, "grid-template-columns", next, "important");
+      for (const node of shiftedGrids) {
+        if (node === el || node.contains(el) || el.contains(node)) return true;
+      }
+      for (const node of shiftedOffsets) {
+        if (node === el || node.contains(el) || el.contains(node)) return true;
+      }
+      return false;
+    };
+
+    const shiftGridOrOffset = (el: HTMLElement): boolean => {
+      if (isCovered(el)) return false;
+      const style = win.getComputedStyle(el);
+      if (style.display === "none") return false;
+      if (style.display === "grid") {
+        const own = parsePxTracks(style.gridTemplateColumns);
+        if (own && own.length >= 2 && own[0]! >= shift) {
+          const next = [
+            `${Math.max(0, own[0]! - shift)}px`,
+            ...own.slice(1, -1).map((track) => `${track}px`),
+            "minmax(0px, 1fr)",
+          ].join(" ");
+          if (!this.centeredGrids.has(el)) {
+            this.ledger.setAttribute(el, "data-myspace-managed", "true");
+            this.centeredGrids.set(el, {
+              value: el.style.getPropertyValue("grid-template-columns"),
+              priority: el.style.getPropertyPriority("grid-template-columns"),
+            });
+          }
+          this.ledger.setStyle(el, "grid-template-columns", next, "important");
+          shiftedGrids.add(el);
+          return true;
+        }
+      }
+      const marginLeft = Number.parseFloat(style.marginLeft) || 0;
+      const paddingLeft = Number.parseFloat(style.paddingLeft) || 0;
+      if (marginLeft >= shift && marginLeft <= resultsLeft + 40) {
+        if (!this.centeredOffsets.has(el)) {
+          this.ledger.setAttribute(el, "data-myspace-managed", "true");
+          this.centeredOffsets.set(el, {
+            property: "margin-left",
+            value: el.style.getPropertyValue("margin-left"),
+            priority: el.style.getPropertyPriority("margin-left"),
+          });
+        }
+        this.ledger.setStyle(el, "margin-left", `${marginLeft - shift}px`, "important");
+        shiftedOffsets.add(el);
+        return true;
+      }
+      if (paddingLeft >= shift && paddingLeft <= resultsLeft + 40) {
+        if (!this.centeredOffsets.has(el)) {
+          this.ledger.setAttribute(el, "data-myspace-managed", "true");
+          this.centeredOffsets.set(el, {
+            property: "padding-left",
+            value: el.style.getPropertyValue("padding-left"),
+            priority: el.style.getPropertyPriority("padding-left"),
+          });
+        }
+        this.ledger.setStyle(el, "padding-left", `${paddingLeft - shift}px`, "important");
+        shiftedOffsets.add(el);
+        return true;
+      }
+      return false;
+    };
+
+    const searchform = doc.getElementById("searchform");
+    if (searchform && !isCovered(searchform)) {
+      if (!shiftGridOrOffset(searchform)) {
+        const candidates = [
+          searchform.querySelector<HTMLElement>(".A8SBwf"),
+          searchform.querySelector<HTMLElement>(".tsf"),
+          searchform.querySelector<HTMLElement>('form[role="search"]'),
+        ];
+        for (const candidate of candidates) {
+          if (candidate && shiftGridOrOffset(candidate)) break;
+        }
+      }
+    }
+
+    const navCandidates = new Set<HTMLElement>(
+      doc.querySelectorAll<HTMLElement>("#top_nav, #hdtb, #hdtb-msb, .crJ18e, .IUQgvd, [role='tablist'], [role='navigation']"),
+    );
+    const toolsBtn = doc.getElementById("hdtb-tls");
+    if (toolsBtn?.parentElement && toolsBtn.parentElement !== doc.body) {
+      navCandidates.add(toolsBtn.parentElement);
+    }
+    const unmeasuredDoc = doc.body.getBoundingClientRect().width === 0;
+    for (const candidate of navCandidates) {
+      if (isCovered(candidate)) continue;
+      const rect = candidate.getBoundingClientRect();
+      if (!unmeasuredDoc && rect.width === 0 && rect.height === 0) continue;
+      if (!shiftGridOrOffset(candidate) && candidate.parentElement && candidate.parentElement !== doc.body) {
+        shiftGridOrOffset(candidate.parentElement);
+      }
     }
   }
 
@@ -2568,6 +2706,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
     this.detachRecenterListener = null;
     this.recenterLayout = null;
     this.centeredGrids.clear();
+    this.centeredOffsets.clear();
   }
 
   private isValidAiOverview(element: HTMLElement): boolean {

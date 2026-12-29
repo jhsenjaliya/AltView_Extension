@@ -79,6 +79,14 @@ describe("Google's live AI component and transparent grid wrapper", () => {
     expect(root.style.gridTemplateColumns).not.toBe(tracks);
     adapter.restore();
     expect(root.style.gridTemplateColumns).toBe(tracks);
+
+    document.getElementById("native-ai-pane")!.getBoundingClientRect = () => new DOMRect(950.5, 180, 706.5, 1000);
+    document.getElementById("center_col")!.getBoundingClientRect = () => new DOMRect(278, 180, 652, 1000);
+    adapter.configure({ ...EDGE_PREFERENCES, googleSearchAiOverviewSide: "right", googleSearchMaximizeContentSpace: true });
+    expect(adapter.apply(document, adapter.probe(document))).toBe(true);
+    expect(root.style.gridTemplateColumns).toBe(`139px ${"36px ".repeat(12)}minmax(0px, 1fr)`);
+    adapter.restore();
+    expect(root.style.gridTemplateColumns).toBe(tracks);
   });
 
   it("preserves sticky Ask anything wrappers inside AI Overview and formats inline Search instead for suggestions", () => {

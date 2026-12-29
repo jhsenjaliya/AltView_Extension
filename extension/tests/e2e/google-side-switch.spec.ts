@@ -112,13 +112,14 @@ test("keeps right-side placement anchored and adds extra gap only when maximized
 
   await configure(true, true);
   await expect.poll(gapPadding).toBe(uncheckedPadding + 30);
-  expect((await results.boundingBox())!.x).toBeCloseTo(nativeColumn.x, 0);
+  await expect.poll(async () => (await results.boundingBox())!.x).toBeCloseTo(nativeColumn.x * 0.5, 0);
   await page.setViewportSize({ width: 1240, height: 996 });
   await expect.poll(gapPadding).toBeGreaterThan(uncheckedPadding);
   expect(await gapPadding()).toBeLessThan(uncheckedPadding + 30);
 
   await configure(true, false);
   await expect.poll(gapPadding).toBe(uncheckedPadding);
+  await expect.poll(async () => (await results.boundingBox())!.x).toBeCloseTo(nativeColumn.x, 0);
   await page.setViewportSize({ width: 1100, height: 996 });
   await expect(page.locator("#native-ai-pane")).not.toHaveAttribute("data-myspace-managed", "true");
   expect((await page.locator("#native-ai-pane").boundingBox())!.y).toBeLessThan((await results.boundingBox())!.y);
