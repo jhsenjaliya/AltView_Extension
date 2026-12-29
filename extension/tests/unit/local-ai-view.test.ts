@@ -136,4 +136,34 @@ describe("LocalAiOverviewView", () => {
       );
     }
   });
+
+  it("renders the follow-up bar as a Google-style 'Ask anything' pill with active send state", () => {
+    const doc = document.implementation.createHTMLDocument("Google");
+    const cbs = createCallbacks();
+    const view = new LocalAiOverviewView(doc, cbs);
+    doc.body.appendChild(view.root);
+
+    const styleText = doc.getElementById("altview-local-ai-overview-styles")?.textContent ?? "";
+    expect(styleText).toContain("border-radius: 28px;");
+    expect(styleText).toContain(".altview-local-ai-chat-form:focus-within");
+    expect(styleText).toContain(".altview-local-ai-send-btn");
+
+    view.beginOverviewStream();
+    view.finishOverviewStream();
+
+    const input = view.root.querySelector<HTMLInputElement>(".altview-local-ai-chat-input")!;
+    const sendBtn = view.root.querySelector<HTMLButtonElement>(".altview-local-ai-send-btn")!;
+    const form = view.root.querySelector<HTMLFormElement>(".altview-local-ai-chat-form")!;
+
+    expect(input.placeholder).toBe("Ask anything");
+    expect(sendBtn.classList.contains("altview-local-ai-send-btn--ready")).toBe(false);
+
+    input.value = "How much does installation cost?";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    expect(sendBtn.classList.contains("altview-local-ai-send-btn--ready")).toBe(true);
+
+    form.dispatchEvent(new Event("submit", { cancelable: true }));
+    expect(cbs.onFollowUp).toHaveBeenCalledWith("How much does installation cost?");
+    expect(sendBtn.classList.contains("altview-local-ai-send-btn--ready")).toBe(false);
+  });
 });

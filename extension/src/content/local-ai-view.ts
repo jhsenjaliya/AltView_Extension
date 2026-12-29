@@ -199,26 +199,97 @@ const COMPONENT_CSS = `
   border-top: 1px dashed color-mix(in srgb, currentColor 12%, transparent);
 }
 .altview-local-ai-chat-form {
+  margin-top: 16px;
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin-top: 12px;
-  padding-top: 10px;
-  border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent);
+  gap: 10px;
+  min-height: 48px;
+  padding: 6px 8px 6px 16px;
+  box-sizing: border-box;
+  border-radius: 28px;
+  border: 1px solid color-mix(in srgb, currentColor 16%, transparent);
+  background: color-mix(in srgb, currentColor 4%, transparent);
+  box-shadow: 0 1px 4px color-mix(in srgb, currentColor 8%, transparent);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
+}
+.altview-local-ai-chat-form:focus-within {
+  border-color: #4285f4;
+  box-shadow: 0 2px 10px color-mix(in srgb, #4285f4 18%, transparent);
+}
+.altview-local-ai-chat-form[hidden] {
+  display: none;
+}
+.altview-local-ai-chat-icon {
+  font-size: 16px;
+  line-height: 1;
+  flex-shrink: 0;
+  pointer-events: none;
+  background: linear-gradient(135deg, #4285f4 0%, #9b72cb 55%, #d96570 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
 }
 .altview-local-ai-chat-input {
   flex: 1;
   min-width: 0;
-  padding: 8px 14px;
-  border-radius: 999px;
-  border: 1px solid color-mix(in srgb, currentColor 20%, transparent);
-  background: color-mix(in srgb, currentColor 3%, transparent);
+  border: none;
+  background: transparent;
+  padding: 6px 0;
   color: inherit;
-  font-size: 13px;
+  font-family: "Google Sans", Arial, sans-serif;
+  font-size: 14px;
+  line-height: 1.4;
   outline: none;
 }
-.altview-local-ai-chat-input:focus {
-  border-color: #4285f4;
+.altview-local-ai-send-btn,
+.altview-local-ai-stop-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
+  border: none;
+  border-radius: 50%;
+  cursor: pointer;
+  padding: 0;
+  transition: background-color 0.15s ease, color 0.15s ease, opacity 0.15s ease;
+}
+.altview-local-ai-send-btn[hidden],
+.altview-local-ai-stop-btn[hidden] {
+  display: none;
+}
+.altview-local-ai-send-btn {
+  background: color-mix(in srgb, currentColor 10%, transparent);
+  color: inherit;
+  opacity: 0.72;
+}
+.altview-local-ai-send-btn--ready {
+  background: #1a73e8;
+  color: #ffffff;
+  opacity: 1;
+}
+.altview-local-ai-send-btn--ready:hover {
+  background: #1558b0;
+}
+.altview-local-ai-stop-btn {
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  color: inherit;
+}
+.altview-local-ai-stop-btn:hover {
+  background: color-mix(in srgb, currentColor 20%, transparent);
+}
+.altview-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }
 .altview-local-ai-primary-btn {
   appearance: none;
@@ -447,26 +518,65 @@ export class LocalAiOverviewView {
     this.threadEl.className = "altview-local-ai-thread";
     this.threadEl.hidden = true;
 
-    // Follow-up chat bar
+    // Follow-up chat bar (Google AI Overview "Ask anything" pill)
     this.chatForm = doc.createElement("form");
     this.chatForm.className = "altview-local-ai-chat-form";
     this.chatForm.hidden = true;
 
+    const chatIcon = doc.createElement("span");
+    chatIcon.className = "altview-local-ai-chat-icon";
+    chatIcon.setAttribute("aria-hidden", "true");
+    chatIcon.textContent = "✦";
+
     this.chatInput = doc.createElement("input");
     this.chatInput.type = "text";
     this.chatInput.className = "altview-local-ai-chat-input";
-    this.chatInput.placeholder = "Ask a follow-up…";
-    this.chatInput.setAttribute("aria-label", "Ask a follow-up");
+    this.chatInput.placeholder = "Ask anything";
+    this.chatInput.setAttribute("aria-label", "Ask anything");
 
     this.submitBtn = doc.createElement("button");
     this.submitBtn.type = "submit";
-    this.submitBtn.className = "altview-local-ai-primary-btn";
-    this.submitBtn.textContent = "Ask";
+    this.submitBtn.className = "altview-local-ai-send-btn";
+    this.submitBtn.setAttribute("aria-label", "Send");
+    this.submitBtn.title = "Send";
+    const sendSvg = doc.createElementNS("http://www.w3.org/2000/svg", "svg");
+    sendSvg.setAttribute("viewBox", "0 0 24 24");
+    sendSvg.setAttribute("width", "18");
+    sendSvg.setAttribute("height", "18");
+    sendSvg.setAttribute("aria-hidden", "true");
+    sendSvg.style.fill = "currentColor";
+    const sendPath = doc.createElementNS("http://www.w3.org/2000/svg", "path");
+    sendPath.setAttribute("d", "M12 4l-7 7 1.41 1.41L11 7.83V20h2V7.83l4.59 4.58L19 11l-7-7z");
+    sendSvg.appendChild(sendPath);
+    this.submitBtn.appendChild(sendSvg);
+
+    const syncSendReady = () => {
+      this.submitBtn.classList.toggle("altview-local-ai-send-btn--ready", Boolean(this.chatInput.value.trim()));
+    };
+    this.chatInput.addEventListener("input", syncSendReady);
 
     this.stopBtn = doc.createElement("button");
     this.stopBtn.type = "button";
-    this.stopBtn.className = "altview-local-ai-link-btn";
-    this.stopBtn.textContent = "Stop";
+    this.stopBtn.className = "altview-local-ai-stop-btn";
+    this.stopBtn.setAttribute("aria-label", "Stop");
+    this.stopBtn.title = "Stop";
+    const stopSvg = doc.createElementNS("http://www.w3.org/2000/svg", "svg");
+    stopSvg.setAttribute("viewBox", "0 0 24 24");
+    stopSvg.setAttribute("width", "14");
+    stopSvg.setAttribute("height", "14");
+    stopSvg.setAttribute("aria-hidden", "true");
+    stopSvg.style.fill = "currentColor";
+    const stopRect = doc.createElementNS("http://www.w3.org/2000/svg", "rect");
+    stopRect.setAttribute("x", "5");
+    stopRect.setAttribute("y", "5");
+    stopRect.setAttribute("width", "14");
+    stopRect.setAttribute("height", "14");
+    stopRect.setAttribute("rx", "2");
+    stopSvg.appendChild(stopRect);
+    const stopLabel = doc.createElement("span");
+    stopLabel.className = "altview-sr-only";
+    stopLabel.textContent = "Stop";
+    this.stopBtn.append(stopSvg, stopLabel);
     this.stopBtn.hidden = true;
     this.stopBtn.addEventListener("click", () => this.callbacks.onStop());
 
@@ -476,10 +586,11 @@ export class LocalAiOverviewView {
       const text = this.chatInput.value.trim();
       if (!text) return;
       this.chatInput.value = "";
+      syncSendReady();
       this.callbacks.onFollowUp(text);
     });
 
-    this.chatForm.append(this.chatInput, this.submitBtn, this.stopBtn);
+    this.chatForm.append(chatIcon, this.chatInput, this.submitBtn, this.stopBtn);
     card.append(header, this.contextEl, this.bodyEl, this.threadEl, this.chatForm);
   }
 
