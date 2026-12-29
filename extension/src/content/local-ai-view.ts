@@ -95,6 +95,7 @@ const COMPONENT_CSS = `
   word-wrap: break-word;
   font-size: 16px;
   line-height: 1.62;
+  min-height: 312px;
 }
 .altview-local-ai-body p {
   margin: 0 0 12px 0;
@@ -308,6 +309,10 @@ function appendInlineTokens(
   if (lastIndex < text.length) {
     parent.appendChild(doc.createTextNode(text.slice(lastIndex)));
   }
+}
+
+function stripOverviewHeadingPrefix(text: string): string {
+  return text.replace(/^\s*(?:#{1,3}\s*)?(?:\*{1,2})?(?:local\s+)?ai\s+overview\s*:?(?:\*{1,2})?\s*/i, "");
 }
 
 function renderMarkdownLite(
@@ -603,8 +608,10 @@ export class LocalAiOverviewView {
   }
 
   updateOverviewText(fullText: string, serpResults: SerpResult[]): void {
+    const cleaned = stripOverviewHeadingPrefix(fullText);
+    if (!cleaned.trim()) return;
     this.hasStreamedChunk = true;
-    this.scheduleStreamRender(this.bodyEl, fullText, serpResults);
+    this.scheduleStreamRender(this.bodyEl, cleaned, serpResults);
   }
 
   finishOverviewStream(): void {

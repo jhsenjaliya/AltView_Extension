@@ -14,7 +14,7 @@ import { recordResultClick, recordSearchQuery } from "../../shared/local-search-
 import { findSideSections, hasRenderedContent } from "./google-sections";
 import { checkBaseline, roleElement, type GoogleRole } from "./google-roles";
 import type { GoogleHeal, GoogleHealHost } from "./google-heal";
-import { LEGACY_COLUMN_PLAN, nativeStartLine, planColumns, type ColumnPlan } from "./google-grid-plan";
+import { LEGACY_COLUMN_PLAN, LEGACY_MIN_TRACKS, nativeStartLine, planColumns, type ColumnPlan } from "./google-grid-plan";
 import {
   attachGoogleToolbarControl,
   canPlaceGoogleToolbar,
@@ -97,6 +97,9 @@ const MIN_EDGE_MARGIN_PX = 24;
 
 // Fraction of available left whitespace to reclaim when Maximize space is enabled.
 const MAXIMIZE_LEFT_SHIFT_RATIO = 0.5;
+
+// Scale applied to the left results column width (~15% narrower) when Maximize space is enabled.
+const MAXIMIZE_RESULTS_WIDTH_SCALE = 0.85;
 
 const RAIL_MAX_TEXT_WIDTH_PX = 760;
 const RAIL_MIN_TEXT_WIDTH_PX = 320;
@@ -732,6 +735,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
         this.ledger.setStyle(centerCol, "grid-row", paneRow, "important");
       }
       if (centerCol && !keepNativeResults) {
+        const resultsMaxWidthPx = this.maximizeContentSpace ? Math.round(652 * MAXIMIZE_RESULTS_WIDTH_SCALE) : 652;
         this.ledger.setAttribute(centerCol, "data-myspace-managed", "true");
         this.ledger.setStyle(centerCol, "display", "block", "important");
         this.ledger.setStyle(centerCol, "visibility", "visible", "important");
@@ -740,15 +744,18 @@ export class GoogleSearchAdapter implements SiteAdapter {
         this.ledger.setStyle(centerCol, "grid-row", paneRow, "important");
         this.ledger.setStyle(centerCol, "align-self", "start", "important");
         this.ledger.setStyle(centerCol, "float", "left", "important");
-        this.ledger.setStyle(centerCol, "width", isGrid ? "100%" : "652px", "important");
-        this.ledger.setStyle(centerCol, "max-width", "652px", "important");
+        this.ledger.setStyle(centerCol, "width", isGrid ? "100%" : `${resultsMaxWidthPx}px`, "important");
+        this.ledger.setStyle(centerCol, "max-width", `${resultsMaxWidthPx}px`, "important");
         if (isFlex) {
-          this.ledger.setStyle(centerCol, "flex", "0 0 652px", "important");
+          this.ledger.setStyle(centerCol, "flex", `0 0 ${resultsMaxWidthPx}px`, "important");
         }
         this.ledger.setStyle(centerCol, "padding-right", PANE_WHITESPACE_PADDING, "important");
         this.ledger.setStyle(centerCol, "box-sizing", "border-box", "important");
         this.ledger.setStyle(centerCol, "position", "relative", "important");
         this.ledger.setStyle(centerCol, "clear", "none", "important");
+        if (this.maximizeContentSpace) {
+          this.clampInternalGrids(centerCol);
+        }
       }
 
       // Right Column: aiUnit (AI Overview relocated to right rail)
@@ -830,6 +837,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
         this.ledger.setStyle(centerCol, "grid-row", paneRow, "important");
       }
       if (centerCol && !keepNativeResults) {
+        const resultsMaxWidthPx = this.maximizeContentSpace ? Math.round(652 * MAXIMIZE_RESULTS_WIDTH_SCALE) : 652;
         this.ledger.setAttribute(centerCol, "data-myspace-managed", "true");
         this.ledger.setStyle(centerCol, "display", "block", "important");
         this.ledger.setStyle(centerCol, "visibility", "visible", "important");
@@ -838,13 +846,16 @@ export class GoogleSearchAdapter implements SiteAdapter {
         this.ledger.setStyle(centerCol, "grid-row", paneRow, "important");
         this.ledger.setStyle(centerCol, "align-self", "start", "important");
         this.ledger.setStyle(centerCol, "float", "left", "important");
-        this.ledger.setStyle(centerCol, "width", isGrid ? "100%" : "652px", "important");
-        this.ledger.setStyle(centerCol, "max-width", "652px", "important");
+        this.ledger.setStyle(centerCol, "width", isGrid ? "100%" : `${resultsMaxWidthPx}px`, "important");
+        this.ledger.setStyle(centerCol, "max-width", `${resultsMaxWidthPx}px`, "important");
         if (isFlex) {
-          this.ledger.setStyle(centerCol, "flex", "0 0 652px", "important");
+          this.ledger.setStyle(centerCol, "flex", `0 0 ${resultsMaxWidthPx}px`, "important");
         }
         this.ledger.setStyle(centerCol, "padding-right", PANE_WHITESPACE_PADDING, "important");
         this.ledger.setStyle(centerCol, "box-sizing", "border-box", "important");
+        if (this.maximizeContentSpace) {
+          this.clampInternalGrids(centerCol);
+        }
       }
 
       // Right Column: #rhs (containing the AI Overview)
@@ -1516,6 +1527,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
   }
 
   private applyFallback(doc: Document, modules: HTMLElement[]): boolean {
+    this.installResultStyles(doc);
     const wantLocalAi = this.canUseLocalAiOverview(doc);
     const nativePanel = this.nativeSidePanel(doc);
 
@@ -1523,6 +1535,27 @@ export class GoogleSearchAdapter implements SiteAdapter {
       this.sectionTarget = this.sectionsPlacement === "results" ? null : "edge";
       this.moveRelatedSearches(doc);
       this.mountLocalAi(doc, nativePanel);
+      const centerCol = this.roleElement(doc, "centerColumn");
+      const rcnt = this.roleElement(doc, "resultsGrid") ?? centerCol?.parentElement ?? null;
+      const win = doc.defaultView;
+      if (
+        this.maximizeContentSpace &&
+        rcnt &&
+        centerCol &&
+        win &&
+        this.layoutParent(centerCol) === rcnt &&
+        this.layoutParent(nativePanel) === rcnt &&
+        win.getComputedStyle(rcnt).display === "grid"
+      ) {
+        this.columnPlan = this.resolveColumnPlan(rcnt, centerCol);
+        this.panes = { results: centerCol, overview: nativePanel };
+        this.stopCentering();
+        const recenter = () => this.centerLayout(doc, rcnt, centerCol, nativePanel);
+        recenter();
+        win.addEventListener("resize", recenter, { passive: true });
+        this.detachRecenterListener = () => win.removeEventListener("resize", recenter);
+        this.recenterLayout = recenter;
+      }
     } else if ((this.sectionsPlacement === "side" || wantLocalAi) && this.canUseSideColumn(doc)) {
       this.sectionTarget = this.sectionsPlacement === "side" ? "side" : null;
       // Related searches take their Tools row dropdown; the other sections fill the free right side.
@@ -1612,6 +1645,16 @@ export class GoogleSearchAdapter implements SiteAdapter {
       this.ledger.setStyle(host, "margin-left", "0", "important");
       if (placeLeft) {
         this.leftOverviewPane = host;
+        this.ledger.setStyle(centerCol, "min-width", "0", "important");
+        this.ledger.setStyle(centerCol, "width", "100%", "important");
+        this.ledger.setStyle(centerCol, "max-width", "none", "important");
+        this.ledger.setStyle(centerCol, "padding-left", PANE_WHITESPACE_PADDING, "important");
+        this.ledger.setStyle(centerCol, "box-sizing", "border-box", "important");
+        for (const prop of ["background-image", "background-repeat", "background-position", "background-size"]) {
+          this.ledger.setStyle(centerCol, prop, host.style.getPropertyValue(prop), "important");
+          this.ledger.setStyle(host, prop, "none", "important");
+        }
+        this.ledger.setStyle(host, "padding-left", "0", "important");
       }
       this.stopCentering();
       if (this.maximizeContentSpace) {
@@ -1620,6 +1663,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
         recenter();
         win.addEventListener("resize", recenter, { passive: true });
         this.detachRecenterListener = () => win.removeEventListener("resize", recenter);
+        this.recenterLayout = recenter;
       }
     }
     return host;
@@ -2013,14 +2057,53 @@ export class GoogleSearchAdapter implements SiteAdapter {
       shift = Math.max(0, Math.min(tracks[0]!, Math.round(resultsLeft - targetLeftMargin)));
     }
 
-    if (shift > 0 && tracks && tracks.length >= 3) {
-      // The last track absorbs the shift, so the rail still ends at the viewport edge
+    let resultsShrinkPx = 0;
+    if (tracks && tracks.length >= 3 && (shift > 0 || !overviewLeft)) {
+      // Determine which 0-based #rcnt tracks hold the left results column so we can narrow them by ~15%
+      // when results are on the left, giving the right-side content even more space.
+      let resultsStartIdx = -1;
+      let resultsEndIdx = -1;
+      if (!overviewLeft) {
+        if (tracks.length >= LEGACY_MIN_TRACKS) {
+          resultsStartIdx = 1;
+          resultsEndIdx = Math.min(12, tracks.length - 2);
+        } else {
+          const plan = this.columnPlan;
+          const match = plan ? /^(\d+)(?:\s*\/\s*(\d+))?$/.exec(plan.results.trim()) : null;
+          if (match) {
+            const startLine = Number(match[1]);
+            const endLine = match[2] ? Number(match[2]) : startLine + 1;
+            resultsStartIdx = Math.max(1, startLine - 1);
+            resultsEndIdx = Math.min(tracks.length - 2, endLine - 2);
+          } else {
+            resultsStartIdx = 1;
+            resultsEndIdx = 1;
+          }
+        }
+      }
+
+      // The last track absorbs both the left shift and any results-column narrowing.
       const shifted = (own: number[]): string =>
         [
           `${Math.max(0, own[0]! - shift)}px`,
           ...own.slice(1, -1).map((track) => `${track}px`),
           "minmax(0px, 1fr)",
         ].join(" ");
+      const rcntShifted = (own: number[]): string =>
+        [
+          `${Math.max(0, own[0]! - shift)}px`,
+          ...own.slice(1, -1).map((track, offset) => {
+            const idx = offset + 1;
+            if (idx >= resultsStartIdx && idx <= resultsEndIdx) {
+              const narrowed = Math.round(track * MAXIMIZE_RESULTS_WIDTH_SCALE);
+              resultsShrinkPx += track - narrowed;
+              return `${narrowed}px`;
+            }
+            return `${track}px`;
+          }),
+          "minmax(0px, 1fr)",
+        ].join(" ");
+
       const shiftedGrids = new Set<HTMLElement>();
       const pageGrids = [
         rcnt,
@@ -2034,11 +2117,13 @@ export class GoogleSearchAdapter implements SiteAdapter {
         // A hidden grid (e.g. the Tools row) reports its unresolved template; with the same columns
         // it takes the results grid's tracks, so it lines up when Google shows it
         const next =
-          own && own.length === tracks.length
-            ? shifted(own)
-            : !own && countGridColumns(template) === tracks.length
-              ? shifted(tracks)
-              : null;
+          grid === rcnt
+            ? rcntShifted(tracks)
+            : own && own.length === tracks.length
+              ? shifted(own)
+              : !own && countGridColumns(template) === tracks.length
+                ? shifted(tracks)
+                : null;
         if (!next) {
           continue;
         }
@@ -2052,18 +2137,34 @@ export class GoogleSearchAdapter implements SiteAdapter {
         this.ledger.setStyle(grid, "grid-template-columns", next, "important");
         shiftedGrids.add(grid);
       }
-      this.alignHeaderAndNav(doc, win, shift, resultsLeft, shiftedGrids);
+      if (shift > 0) {
+        this.alignHeaderAndNav(doc, win, shift, resultsLeft, shiftedGrids);
+      }
     }
 
     // Extra sections can occupy the rail before Google's overview streams in. Use the same
     // horizontal anchor for both, so switching to the overview cannot move the page grid.
     if (!overviewLeft) {
+      if (resultsShrinkPx > 0) {
+        this.ledger.setAttribute(centerCol, "data-myspace-managed", "true");
+        this.ledger.setStyle(centerCol, "width", "100%", "important");
+        this.ledger.setStyle(centerCol, "min-width", "0", "important");
+        this.ledger.setStyle(centerCol, "max-width", "100%", "important");
+        this.ledger.setStyle(centerCol, "box-sizing", "border-box", "important");
+        this.clampInternalGrids(centerCol);
+        for (const wide of centerCol.querySelectorAll<HTMLElement>(".NmCNL")) {
+          this.ledger.setAttribute(wide, "data-myspace-managed", "true");
+          this.ledger.setStyle(wide, "max-width", "100%", "important");
+        }
+      }
       const sideColumn = rail.id === "myspace-google-side";
       const basePadding = sideColumn ? SIDE_COLUMN_INNER_PADDING_PX : Number.parseFloat(PANE_WHITESPACE_PADDING);
       const edgePadding = sideColumn ? SIDE_COLUMN_EDGE_PADDING_PX : Number.parseFloat(RIGHT_EDGE_WHITESPACE_PADDING);
-      const width = sideColumn
-        ? Math.min(SIDE_COLUMN_MAX_WIDTH_PX, rawRailClientWidth + shift)
-        : rawRailClientWidth + shift;
+      const reclaimedWidth = shift + resultsShrinkPx;
+      const maxRailWidth = sideColumn
+        ? (this.localAiController ? RAIL_MAX_TEXT_WIDTH_PX : SIDE_COLUMN_MAX_WIDTH_PX)
+        : Number.POSITIVE_INFINITY;
+      const width = Math.min(maxRailWidth, rawRailClientWidth + reclaimedWidth);
       const progress = (frameWidth - EXTRA_PANE_GAP_START_PX) / (EXTRA_PANE_GAP_END_PX - EXTRA_PANE_GAP_START_PX);
       const gap = Math.max(0, Math.min(
         MAX_EXTRA_PANE_GAP_PX,
@@ -2173,7 +2274,9 @@ export class GoogleSearchAdapter implements SiteAdapter {
 
     const searchform = doc.getElementById("searchform");
     if (searchform && !isCovered(searchform)) {
-      if (!shiftGridOrOffset(searchform)) {
+      const sfPos = win.getComputedStyle(searchform).position;
+      const isStickyHeader = sfPos === "fixed" || sfPos === "sticky";
+      if (isStickyHeader || !shiftGridOrOffset(searchform)) {
         const candidates = [
           searchform.querySelector<HTMLElement>(".A8SBwf"),
           searchform.querySelector<HTMLElement>(".tsf"),

@@ -85,7 +85,8 @@ function formatHistoryLines(items: LocalHistoryItem[]): string[] {
 }
 
 export const SYSTEM_PROMPT = [
-  "Write a concise Local AI Overview beside Google Search results.",
+  "Write a concise summary answering the user's Google Search query.",
+  "Start directly with the answer; do not include a title, heading, or label such as 'Local AI Overview:'.",
   "Give 1-2 direct sentences plus 3 short '-' bullets (~100 words), grounding facts in the numbered results; cite them inline as [1], [2].",
   "Use history context only if relevant. Plain markdown-lite only, no HTML.",
 ].join("\n");
@@ -142,7 +143,7 @@ export function buildResearchPrompts(
   if (historyText) {
     sections.push(`User's local context (use only if relevant):\n${historyText}`);
   }
-  sections.push("Write the Local AI Overview now.");
+  sections.push("Write the summary now, starting directly with the answer.");
 
   let userPrompt = sections.join("\n\n");
   const maxUserChars = Math.max(500, MAX_TOTAL_PROMPT_CHARS - SYSTEM_PROMPT.length);

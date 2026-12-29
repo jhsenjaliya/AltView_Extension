@@ -667,7 +667,15 @@ export class ContentRuntime {
     } else {
       this.observers.stop();
     }
-    this.adapterRegistry.restoreActive();
+    if (this.adapterRegistry.getActiveAdapter()) {
+      this.adapterRegistry.restoreActive();
+    } else {
+      try {
+        this.adapterRegistry.findMatchingAdapter(new URL(window.location.href))?.restore();
+      } catch {
+        // Ignore invalid URL.
+      }
+    }
     this.googleHeal?.abort();
     this.stablePlacements = [];
     this.contentCard = null;
@@ -732,18 +740,29 @@ export class ContentRuntime {
     }
 
     const activeAdapter = this.adapterRegistry.getActiveAdapter();
+    let matchingAdapter = activeAdapter;
+    if (!matchingAdapter) {
+      try {
+        matchingAdapter = this.adapterRegistry.findMatchingAdapter(new URL(href));
+      } catch {
+        matchingAdapter = null;
+      }
+    }
     if (
-      activeAdapter &&
+      matchingAdapter &&
       (!this.prefs.enabled || this.suppressesBundledLayout() ||
         !this.adapterRegistry.isAdapterEnabled(
-          activeAdapter,
+          matchingAdapter,
           this.prefs,
           window.location.hostname,
         ))
     ) {
-      this.adapterRegistry.restoreActive();
+      if (activeAdapter) this.adapterRegistry.restoreActive();
+      else matchingAdapter.restore();
     } else if (activeAdapter) {
       activeAdapter.configure?.(this.prefs);
+    } else if (matchingAdapter) {
+      matchingAdapter.configure?.(this.prefs);
     }
 
     if (this.shouldDisable()) {

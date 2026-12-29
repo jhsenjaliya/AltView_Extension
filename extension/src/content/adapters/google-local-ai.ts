@@ -61,6 +61,7 @@ export class GoogleLocalAiController {
   private requestCounter = 0;
   private mounted = false;
   private hiddenByUser = false;
+  private hasEmittedChunk = false;
 
   // Direct active-tab LanguageModel runner (preferred over hidden offscreen/SW contexts)
   private readonly tabRunner = createDirectLanguageModelRunner();
@@ -304,7 +305,8 @@ export class GoogleLocalAiController {
 
     if (msg.type === "CHUNK") {
       if (this.activeKind === "overview") {
-        if (!msg.fullText.trim() && !this.view) return;
+        if (!msg.fullText.trim()) return;
+        this.hasEmittedChunk = true;
         this.lastOverviewText = msg.fullText;
         this.revealViewForStream()?.updateOverviewText(msg.fullText, this.serpResults);
       } else if (this.activeKind === "followup") {
@@ -315,7 +317,7 @@ export class GoogleLocalAiController {
 
     if (msg.type === "DONE") {
       if (this.activeKind === "overview") {
-        if (!this.view) {
+        if (!this.view || !this.hasEmittedChunk) {
           this.dismissSilently("failed");
           return;
         }
@@ -330,7 +332,7 @@ export class GoogleLocalAiController {
 
     if (msg.type === "ERROR") {
       this.clearPrepareTimer();
-      if (!this.view) {
+      if (!this.view || !this.hasEmittedChunk) {
         this.dismissSilently("failed");
         return;
       }
@@ -401,13 +403,14 @@ export class GoogleLocalAiController {
         if (abort.signal.aborted || !this.mounted || this.activeRequestId !== requestId) return;
         if (fullText.trim()) {
           emitted = true;
+          this.hasEmittedChunk = true;
           this.lastOverviewText = fullText;
           this.revealViewForStream()?.updateOverviewText(fullText, this.serpResults);
         }
       }
       if (!abort.signal.aborted && this.mounted && this.activeRequestId === requestId) {
         if (!emitted) {
-          if (!this.view) {
+          if (!this.view || !this.hasEmittedChunk) {
             this.dismissSilently("failed");
           } else {
             this.view.renderError("On-device AI returned an empty response. Try clicking ↻ to regenerate.");
@@ -423,7 +426,7 @@ export class GoogleLocalAiController {
     } catch (error) {
       if (abort.signal.aborted || !this.mounted || this.activeRequestId !== requestId) return;
       console.warn("[AltView LocalAI] tab overview failed:", error);
-      if (!this.view) {
+      if (!this.view || !this.hasEmittedChunk) {
         this.dismissSilently("failed");
       } else {
         const msg = error instanceof Error ? error.message : "Failed to generate Local AI Overview.";
@@ -523,13 +526,10 @@ export class GoogleLocalAiController {
     const requestId = `req-${++this.requestCounter}`;
     this.activeRequestId = requestId;
     this.activeKind = "overview";
-    // Only show streaming status immediately when regenerating inside an already-visible card;
-    // on initial load, show the compact toolbar indicator until the first chunk arrives.
-    if (this.view) {
-      this.view.beginOverviewStream();
-    } else {
-      this.showWarmingIndicator();
-    }
+    this.hasEmittedChunk = false;
+    // Reserve the Local AI Overview card space immediately once qualified so streaming text
+    // does not shift the page layout as chunks arrive.
+    this.revealViewForStream()?.beginOverviewStream();
 
     if (this.useTabRunner) {
       this.prewarmTabSession();
@@ -672,6 +672,7 @@ export class GoogleLocalAiController {
     }
     this.activeRequestId = null;
     this.activeKind = null;
+    this.hasEmittedChunk = false;
     this.pendingContextSummary = null;
     if (this.port) {
       try {

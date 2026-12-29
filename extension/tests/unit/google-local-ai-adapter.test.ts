@@ -112,13 +112,16 @@ describe("GoogleSearchAdapter Local AI Overview integration", () => {
     emitFromBg({ type: "AVAILABILITY", state: "available", historyConnected: false });
     await new Promise((r) => setTimeout(r, 20));
 
-    // Not mounted while waiting for the model to respond; shows toolbar indicator instead
+    // Reserved card mounts immediately once qualified so streaming content does not shift layout
     const startMsg = sentToBg.find((m) => m.type === "START");
     expect(startMsg).toBeDefined();
-    expect(side?.querySelector("[data-altview-local-ai]")).toBeNull();
-    expect(document.getElementById("altview-local-ai-status")).not.toBeNull();
+    const card = side?.querySelector("[data-altview-local-ai]");
+    expect(card).not.toBeNull();
+    expect(card?.textContent).toContain("Synthesizing results on-device");
+    expect(document.getElementById("altview-local-ai-overview-styles")?.textContent).toContain("min-height: 312px;");
+    expect(document.getElementById("altview-local-ai-status")).toBeNull();
 
-    // Appears as soon as the first chunk streams in and removes the getting-ready indicator
+    // Streams content in place and strips any redundant "Local AI Overview:" prefix
     const reqId = (startMsg as Extract<LocalAiClientMessage, { type: "START" }>).requestId;
     emitFromBg({
       type: "CONTEXT_SUMMARY",
@@ -128,12 +131,17 @@ describe("GoogleSearchAdapter Local AI Overview integration", () => {
       historyConnected: false,
       usedHistory: false,
     });
-    emitFromBg({ type: "CHUNK", requestId: reqId, delta: "Vitest is faster [1].", fullText: "Vitest is faster [1]." });
+    emitFromBg({
+      type: "CHUNK",
+      requestId: reqId,
+      delta: "Local AI Overview: Vitest is faster [1].",
+      fullText: "Local AI Overview: Vitest is faster [1].",
+    });
     emitFromBg({ type: "DONE", requestId: reqId });
     await new Promise((r) => setTimeout(r, 20));
 
     expect(side?.querySelector("[data-altview-local-ai]")?.textContent).toContain("Vitest is faster");
-    expect(document.getElementById("altview-local-ai-status")).toBeNull();
+    expect(side?.querySelector(".altview-local-ai-body")?.textContent).not.toContain("Local AI Overview:");
 
     // Regression check: our own <h2>AI Overview</h2> must never trigger native AI Overview self-invalidation
     const reprobe = adapter.probe(document);

@@ -113,4 +113,27 @@ describe("LocalAiOverviewView", () => {
     view.destroy();
     expect(doc.body.querySelector("[data-altview-local-ai]")).toBeNull();
   });
+
+  it("reserves 10-15 lines of body space and strips leading 'Local AI Overview:' prefixes", () => {
+    const doc = document.implementation.createHTMLDocument("Google");
+    const cbs = createCallbacks();
+    const view = new LocalAiOverviewView(doc, cbs);
+    doc.body.appendChild(view.root);
+
+    const styleEl = doc.getElementById("altview-local-ai-overview-styles");
+    expect(styleEl?.textContent).toContain("min-height: 312px;");
+
+    view.beginOverviewStream();
+    for (const sample of [
+      "Local AI Overview: Solar panels lower your electric bill [1].",
+      "**Local AI Overview:**\nSolar panels lower your electric bill [1].",
+      "## AI Overview:\nSolar panels lower your electric bill [1].",
+    ]) {
+      view.updateOverviewText(sample, sampleResults);
+      view.finishOverviewStream();
+      expect(view.root.querySelector(".altview-local-ai-body")?.textContent).toBe(
+        "Solar panels lower your electric bill 1.",
+      );
+    }
+  });
 });
