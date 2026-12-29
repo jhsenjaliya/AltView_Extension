@@ -4,10 +4,10 @@ import {
   type LocalAiServerMessage,
   type SerpResult,
 } from "../../shared/local-ai-protocol";
-import { getSearchLog, recordResultClick, recordSearchQuery } from "../../shared/local-search-log";
-import { classifyQueryTrigger, extractSearchQuery } from "../local-ai-query";
+import { extractSearchQuery } from "../local-ai-query";
 import { attachResultClickTracker, extractSerpEvidence, findSerpElementByIndex } from "../local-ai-serp";
 import { LocalAiOverviewView } from "../local-ai-view";
+import { recordResultClick, recordSearchQuery } from "../../shared/local-search-log";
 
 export interface MountLocalAiOptions {
   prepend?: boolean;
@@ -167,9 +167,9 @@ export class GoogleLocalAiController {
         view.renderDownloading(msg.downloadProgress);
         return;
       }
-      // Available: decide auto vs manual trigger
+      // Available: auto-generate immediately without asking the user to click Generate
       if (this.activeRequestId || this.lastOverviewText) return;
-      void this.decideAndTrigger(view);
+      this.startOverview(true);
       return;
     }
 
@@ -210,17 +210,6 @@ export class GoogleLocalAiController {
       this.view?.renderError(msg.message);
       this.activeRequestId = null;
       this.activeKind = null;
-    }
-  }
-
-  private async decideAndTrigger(view: LocalAiOverviewView): Promise<void> {
-    const recent = await getSearchLog();
-    if (!this.mounted || this.hiddenByUser) return;
-    const mode = classifyQueryTrigger(this.query, recent);
-    if (mode === "auto") {
-      this.startOverview(true);
-    } else {
-      view.renderManualPrompt();
     }
   }
 

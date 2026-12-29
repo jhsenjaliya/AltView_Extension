@@ -154,8 +154,10 @@ describe("Local AI Overview end-to-end integration", () => {
     const card = document.querySelector<HTMLElement>("[data-altview-local-ai]");
     expect(card).not.toBeNull();
     expect(card?.textContent).toContain("Vitest is faster than Jest");
-    expect(card?.textContent).toContain("1 page result");
-    expect(card?.textContent).toContain("1 past item");
+    const contextToggle = card!.querySelector<HTMLButtonElement>(".altview-local-ai-context-toggle")!;
+    expect(contextToggle.textContent).toBe("Context ▸");
+    contextToggle.click();
+    expect(card?.textContent).toContain("vitest coverage setup");
 
     // Submit follow-up question
     const input = card!.querySelector<HTMLInputElement>(".altview-local-ai-chat-input")!;

@@ -20,9 +20,14 @@ const COMPONENT_CSS = `
   margin: 0 0 18px 0;
   padding: 16px 18px 14px;
   border-radius: 16px;
-  border: 1px solid color-mix(in srgb, currentColor 14%, transparent);
-  background: color-mix(in srgb, currentColor 3.5%, transparent);
-  font-family: -apple-system, BlinkMacSystemFont, "Google Sans", Roboto, Arial, sans-serif;
+  border: 1px solid color-mix(in srgb, #4285f4 16%, transparent);
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, #4285f4 9%, transparent) 0%,
+    color-mix(in srgb, #9b72cb 5%, transparent) 38%,
+    color-mix(in srgb, currentColor 2.5%, transparent) 100%
+  );
+  font-family: "Google Sans", Roboto, Arial, -apple-system, BlinkMacSystemFont, sans-serif;
   font-size: 14px;
   line-height: 1.58;
   color: inherit;
@@ -41,13 +46,16 @@ const COMPONENT_CSS = `
   min-width: 0;
 }
 .altview-local-ai-sparkle {
-  font-size: 16px;
+  font-size: 17px;
   line-height: 1;
-  color: #4285f4;
+  background: linear-gradient(135deg, #4285f4 0%, #9b72cb 55%, #d96570 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
 }
 .altview-local-ai-title {
   font-size: 15px;
-  font-weight: 600;
+  font-weight: 500;
   margin: 0;
   letter-spacing: -0.01em;
 }
@@ -56,25 +64,25 @@ const COMPONENT_CSS = `
   font-weight: 500;
   padding: 2px 8px;
   border-radius: 999px;
-  border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
-  background: color-mix(in srgb, currentColor 5%, transparent);
-  opacity: 0.85;
+  border: 1px solid color-mix(in srgb, #4285f4 24%, transparent);
+  background: color-mix(in srgb, #4285f4 10%, transparent);
+  opacity: 0.9;
   white-space: nowrap;
 }
 .altview-local-ai-actions {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
 }
 .altview-local-ai-icon-btn {
   appearance: none;
   border: 1px solid transparent;
   background: transparent;
   color: inherit;
-  opacity: 0.72;
+  opacity: 0.78;
   cursor: pointer;
   padding: 4px 8px;
-  border-radius: 8px;
+  border-radius: 999px;
   font-size: 12px;
   line-height: 1.2;
 }
@@ -116,28 +124,31 @@ const COMPONENT_CSS = `
   background: color-mix(in srgb, #4285f4 28%, transparent);
 }
 .altview-local-ai-context {
-  margin-top: 8px;
-  padding-top: 8px;
-  border-top: 1px solid color-mix(in srgb, currentColor 10%, transparent);
+  margin: 0 0 12px 0;
   font-size: 12px;
-  opacity: 0.84;
+  opacity: 0.9;
 }
 .altview-local-ai-context-toggle {
   appearance: none;
-  border: none;
-  background: transparent;
+  border: 1px solid color-mix(in srgb, currentColor 16%, transparent);
+  background: color-mix(in srgb, currentColor 4%, transparent);
   color: inherit;
   cursor: pointer;
-  padding: 2px 0;
+  padding: 3px 9px;
+  border-radius: 999px;
   font-size: 12px;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
+  white-space: nowrap;
+}
+.altview-local-ai-context-toggle:hover {
+  background: color-mix(in srgb, currentColor 9%, transparent);
 }
 .altview-local-ai-context-details {
-  margin-top: 6px;
-  padding: 8px 10px;
-  border-radius: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, currentColor 10%, transparent);
   background: color-mix(in srgb, currentColor 4%, transparent);
 }
 .altview-local-ai-context-list {
@@ -191,10 +202,10 @@ const COMPONENT_CSS = `
 .altview-local-ai-chat-input {
   flex: 1;
   min-width: 0;
-  padding: 8px 12px;
+  padding: 8px 14px;
   border-radius: 999px;
-  border: 1px solid color-mix(in srgb, currentColor 22%, transparent);
-  background: transparent;
+  border: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+  background: color-mix(in srgb, currentColor 3%, transparent);
   color: inherit;
   font-size: 13px;
   outline: none;
@@ -334,6 +345,7 @@ export class LocalAiOverviewView {
   private readonly callbacks: LocalAiViewCallbacks;
   private readonly bodyEl: HTMLElement;
   private readonly contextEl: HTMLElement;
+  private readonly contextToggleBtn: HTMLButtonElement;
   private readonly threadEl: HTMLElement;
   private readonly chatForm: HTMLFormElement;
   private readonly chatInput: HTMLInputElement;
@@ -389,24 +401,31 @@ export class LocalAiOverviewView {
     regenBtn.addEventListener("click", () => this.callbacks.onRegenerate());
     this.regenBtn = regenBtn;
 
-    const hideBtn = doc.createElement("button");
-    hideBtn.type = "button";
-    hideBtn.className = "altview-local-ai-icon-btn";
-    hideBtn.textContent = "Hide";
-    hideBtn.setAttribute("aria-label", "Hide Local AI Overview");
-    hideBtn.addEventListener("click", () => this.callbacks.onHide());
+    const contextToggleBtn = doc.createElement("button");
+    contextToggleBtn.type = "button";
+    contextToggleBtn.className = "altview-local-ai-context-toggle";
+    contextToggleBtn.textContent = "Context ▸";
+    contextToggleBtn.setAttribute("aria-expanded", "false");
+    contextToggleBtn.hidden = true;
+    contextToggleBtn.addEventListener("click", () => {
+      const nextOpen = this.contextEl.hidden;
+      this.contextEl.hidden = !nextOpen;
+      contextToggleBtn.setAttribute("aria-expanded", String(nextOpen));
+      contextToggleBtn.textContent = nextOpen ? "Context ▾" : "Context ▸";
+    });
+    this.contextToggleBtn = contextToggleBtn;
 
-    actions.append(regenBtn, hideBtn);
+    actions.append(regenBtn, contextToggleBtn);
     header.append(titleGroup, actions);
+
+    // Context disclosure drawer (expands directly below header)
+    this.contextEl = doc.createElement("div");
+    this.contextEl.className = "altview-local-ai-context";
+    this.contextEl.hidden = true;
 
     // Body
     this.bodyEl = doc.createElement("div");
     this.bodyEl.className = "altview-local-ai-body";
-
-    // Context disclosure
-    this.contextEl = doc.createElement("div");
-    this.contextEl.className = "altview-local-ai-context";
-    this.contextEl.hidden = true;
 
     // Follow-up thread
     this.threadEl = doc.createElement("div");
@@ -446,7 +465,7 @@ export class LocalAiOverviewView {
     });
 
     this.chatForm.append(this.chatInput, this.submitBtn, this.stopBtn);
-    card.append(header, this.bodyEl, this.contextEl, this.threadEl, this.chatForm);
+    card.append(header, this.contextEl, this.bodyEl, this.threadEl, this.chatForm);
   }
 
   private setStreaming(active: boolean): void {
@@ -544,44 +563,19 @@ export class LocalAiOverviewView {
   }
 
   setContextSummary(
-    serpCount: number,
+    _serpCount: number,
     historyItems: Array<Pick<ContextSummaryItem, "label" | "source">>,
     historyConnected: boolean,
     usedHistory: boolean,
   ): void {
     this.contextEl.textContent = "";
-    this.contextEl.hidden = false;
-
-    const toggle = this.doc.createElement("button");
-    toggle.type = "button";
-    toggle.className = "altview-local-ai-context-toggle";
-    toggle.setAttribute("aria-expanded", "false");
-
-    const parts = [`${serpCount} page result${serpCount === 1 ? "" : "s"}`];
-    if (usedHistory && historyItems.length > 0) {
-      parts.push(`${historyItems.length} past item${historyItems.length === 1 ? "" : "s"}`);
-    }
-    const summaryText = `Context: ${parts.join(" · ")}`;
-    toggle.textContent = `▸ ${summaryText}`;
-
-    const hasDetails = (usedHistory && historyItems.length > 0) || !historyConnected;
-    if (!hasDetails) {
-      const plain = this.doc.createElement("span");
-      plain.textContent = summaryText;
-      this.contextEl.appendChild(plain);
-      return;
-    }
+    this.contextEl.hidden = true;
+    this.contextToggleBtn.hidden = false;
+    this.contextToggleBtn.setAttribute("aria-expanded", "false");
+    this.contextToggleBtn.textContent = "Context ▸";
 
     const details = this.doc.createElement("div");
     details.className = "altview-local-ai-context-details";
-    details.hidden = true;
-
-    toggle.addEventListener("click", () => {
-      const nextOpen = details.hidden;
-      details.hidden = !nextOpen;
-      toggle.setAttribute("aria-expanded", String(nextOpen));
-      toggle.textContent = `${nextOpen ? "▾" : "▸"} ${summaryText}`;
-    });
 
     if (usedHistory && historyItems.length > 0) {
       const list = this.doc.createElement("ul");
@@ -593,6 +587,12 @@ export class LocalAiOverviewView {
         list.appendChild(li);
       }
       details.appendChild(list);
+    } else {
+      const note = this.doc.createElement("p");
+      note.className = "altview-local-ai-status";
+      note.style.margin = "0 0 8px 0";
+      note.textContent = "Grounded in the visible Google Search results on this page.";
+      details.appendChild(note);
     }
 
     const actionRow = this.doc.createElement("div");
@@ -620,7 +620,7 @@ export class LocalAiOverviewView {
       details.appendChild(actionRow);
     }
 
-    this.contextEl.append(toggle, details);
+    this.contextEl.appendChild(details);
   }
 
   appendFollowUpUser(message: string): void {

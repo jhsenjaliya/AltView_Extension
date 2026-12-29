@@ -58,9 +58,11 @@ describe("LocalAiOverviewView", () => {
     );
 
     const toggle = view.root.querySelector<HTMLButtonElement>(".altview-local-ai-context-toggle")!;
-    expect(toggle.textContent).toContain("6 page results");
-    expect(toggle.textContent).toContain("1 past item");
+    expect(toggle.textContent).toBe("Context ▸");
+    expect(view.root.querySelector(".altview-local-ai-header")?.contains(toggle)).toBe(true);
+    expect(Array.from(view.root.querySelectorAll("button")).some((b) => b.textContent === "Hide")).toBe(false);
     toggle.click();
+    expect(toggle.textContent).toBe("Context ▾");
 
     const buttons = Array.from(view.root.querySelectorAll<HTMLButtonElement>(".altview-local-ai-link-btn"));
     const retryBtn = buttons.find((b) => b.textContent === "Retry without history")!;
