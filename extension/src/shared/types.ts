@@ -262,7 +262,8 @@ export interface UserPreferences {
   /** How Local AI Overview behaves when a Google Knowledge Panel occupies #rhs. */
   googleSearchKnowledgePanelMode: "above" | "keep-only";
   /** User-adjusted width in pixels for the Google / Local AI Overview pane, or null for auto. */
-  googleSearchAiOverviewWidthPx: number | null;
+  /** Percentage of the window width; null uses the default. */
+  googleSearchAiOverviewWidthPct: number | null;
   /** Horizontal shift of the on-device overview card, from dragging its edges. */
   googleSearchAiOverviewOffsetPx: number;
   siteViewsExcludedDomains: string[];

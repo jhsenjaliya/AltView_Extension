@@ -887,7 +887,7 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
     it("attaches dual-edge resize handles to Google's AI Overview and applies remembered width", () => {
       Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 1700 });
       try {
-        adapter.configure({ ...EDGE_PREFERENCES, googleSearchAiOverviewWidthPx: 580 });
+        adapter.configure({ ...EDGE_PREFERENCES, googleSearchAiOverviewWidthPct: 580 / 17 });
         expect(adapter.apply(document, adapter.probe(document))).toBe(true);
 
         const rail = document.querySelector<HTMLElement>(".bzXtMb")!;
@@ -896,14 +896,14 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
         expect(rail.querySelector('[data-altview-ai-resize="true"][data-edge="left"]')).not.toBeNull();
         expect(rail.querySelector('[data-altview-ai-resize="true"][data-edge="right"]')).not.toBeNull();
 
-        adapter.configure({ ...EDGE_PREFERENCES, googleSearchAiOverviewWidthPx: 680 });
+        adapter.configure({ ...EDGE_PREFERENCES, googleSearchAiOverviewWidthPct: 680 / 17 });
         expect(rail.style.width).toBe("680px");
         expect(rail.style.getPropertyValue("--altview-resize-left")).toBe("40px");
         expect(rail.style.getPropertyValue("--altview-resize-right")).toBe("40px");
 
         // Simulate opening config side panel (narrowing viewport) and closing it again (restoring width)
         Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 1200 });
-        adapter.configure({ ...EDGE_PREFERENCES, googleSearchMaximizeContentSpace: true, googleSearchAiOverviewWidthPx: 680 });
+        adapter.configure({ ...EDGE_PREFERENCES, googleSearchMaximizeContentSpace: true, googleSearchAiOverviewWidthPct: 680 / 17 });
         expect(adapter.apply(document, adapter.probe(document))).toBe(true);
         window.dispatchEvent(new Event("resize"));
         Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 1700 });

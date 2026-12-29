@@ -228,7 +228,7 @@ describe("GoogleSearchAdapter Local AI Overview integration", () => {
   it("attaches dual-edge resize handles on Local AI Overview, remembers custom width, and updates without regenerating", async () => {
     const { sentToBg, emitFromBg } = installMockChromePort();
     renderGooglePage();
-    adapter.configure({ ...DEFAULT_PREFERENCES, googleSearchLocalAiOverview: true, googleSearchAiOverviewWidthPx: 520 });
+    adapter.configure({ ...DEFAULT_PREFERENCES, googleSearchLocalAiOverview: true, googleSearchAiOverviewWidthPct: 52000 / window.innerWidth });
 
     expect(adapter.apply(document, adapter.probe(document))).toBe(true);
     emitFromBg({ type: "AVAILABILITY", state: "available", historyConnected: false });
@@ -247,7 +247,7 @@ describe("GoogleSearchAdapter Local AI Overview integration", () => {
     expect(card.querySelector('[data-altview-ai-resize="true"][data-edge="right"]')).not.toBeNull();
 
     // Updating googleSearchAiOverviewWidthPx applies in place without re-running Local AI
-    adapter.configure({ ...DEFAULT_PREFERENCES, googleSearchLocalAiOverview: true, googleSearchAiOverviewWidthPx: 640 });
+    adapter.configure({ ...DEFAULT_PREFERENCES, googleSearchLocalAiOverview: true, googleSearchAiOverviewWidthPct: 64000 / window.innerWidth });
     expect(card.style.width).toBe("640px");
     expect(sentToBg.filter((m) => m.type === "START")).toHaveLength(1);
 
@@ -255,10 +255,34 @@ describe("GoogleSearchAdapter Local AI Overview integration", () => {
     expect(document.querySelector("[data-altview-ai-resize]")).toBeNull();
   });
 
+  it("sizes the card as a share of the window until it is dragged, following window resizes", async () => {
+    const { emitFromBg } = installMockChromePort();
+    renderGooglePage();
+    const initial = window.innerWidth;
+    const setWindow = (value: number) => Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value });
+    try {
+      setWindow(1728);
+      adapter.configure({ ...DEFAULT_PREFERENCES, googleSearchLocalAiOverview: true });
+      expect(adapter.apply(document, adapter.probe(document))).toBe(true);
+      await new Promise((r) => setTimeout(r, 20));
+      emitFromBg({ type: "AVAILABILITY", state: "available", historyConnected: false });
+      await new Promise((r) => setTimeout(r, 20));
+      const card = document.querySelector<HTMLElement>(".altview-local-ai-card")!;
+      expect(card.style.width).toBe("600px");
+      setWindow(1440);
+      window.dispatchEvent(new Event("resize"));
+      await new Promise((r) => setTimeout(r, 250));
+      expect(card.style.width).toBe("500px");
+    } finally {
+      setWindow(initial);
+    }
+  });
+
   it("moves only the dragged edge of the card, and remembers where it was left", async () => {
     const { sentToBg, emitFromBg } = installMockChromePort();
+    Object.defineProperty(document.documentElement, "clientWidth", { configurable: true, value: 1500 });
     renderGooglePage();
-    adapter.configure({ ...DEFAULT_PREFERENCES, googleSearchLocalAiOverview: true, googleSearchAiOverviewWidthPx: 500 });
+    adapter.configure({ ...DEFAULT_PREFERENCES, googleSearchLocalAiOverview: true, googleSearchAiOverviewWidthPct: 100 / 3 });
     expect(adapter.apply(document, adapter.probe(document))).toBe(true);
     await new Promise((r) => setTimeout(r, 20));
     emitFromBg({ type: "AVAILABILITY", state: "available", historyConnected: false });
@@ -273,7 +297,6 @@ describe("GoogleSearchAdapter Local AI Overview integration", () => {
     const card = pane.querySelector<HTMLElement>(":scope > .altview-local-ai-card")!;
     pane.style.paddingLeft = "100px";
     pane.getBoundingClientRect = () => ({ left: 600, width: 900 }) as DOMRect;
-    Object.defineProperty(document.documentElement, "clientWidth", { configurable: true, value: 1500 });
     const edges = () => {
       const left = 700 + (Number.parseFloat(card.style.marginLeft) || 0);
       return [left, left + Number.parseFloat(card.style.width)];
@@ -302,7 +325,7 @@ describe("GoogleSearchAdapter Local AI Overview integration", () => {
     card.style.marginLeft = "0px";
     adapter.configure({
       ...DEFAULT_PREFERENCES, googleSearchLocalAiOverview: true,
-      googleSearchAiOverviewWidthPx: 500, googleSearchAiOverviewOffsetPx: 20,
+      googleSearchAiOverviewWidthPct: 100 / 3, googleSearchAiOverviewOffsetPx: 20,
     });
     expect(edges()).toEqual([720, 1220]);
     delete (document.documentElement as unknown as Record<string, unknown>).clientWidth;

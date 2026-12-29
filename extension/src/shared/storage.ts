@@ -1,4 +1,4 @@
-import { AI_OVERVIEW_RESIZE_MAX_PX, AI_OVERVIEW_RESIZE_MIN_PX, DEFAULT_PREFERENCES } from "./constants";
+import { AI_OVERVIEW_RESIZE_MAX_PX, DEFAULT_PREFERENCES } from "./constants";
 import { validateUrlPatterns } from "./domain-rules";
 import { normalizeSiteDomain } from "./domain-settings";
 import { normalizeDomainPlacementPreset } from "./domain-placement-presets";
@@ -402,14 +402,11 @@ function sanitizePreferences(input: StoredUserPreferences): UserPreferences {
         : DEFAULT_PREFERENCES.googleSearchLocalAiCacheTtlMinutes,
     googleSearchKnowledgePanelMode:
       input.googleSearchKnowledgePanelMode === "keep-only" ? "keep-only" : "above",
-    googleSearchAiOverviewWidthPx:
-      typeof input.googleSearchAiOverviewWidthPx === "number" &&
-      Number.isFinite(input.googleSearchAiOverviewWidthPx)
-        ? Math.max(
-            AI_OVERVIEW_RESIZE_MIN_PX,
-            Math.min(AI_OVERVIEW_RESIZE_MAX_PX, Math.round(input.googleSearchAiOverviewWidthPx)),
-          )
-        : DEFAULT_PREFERENCES.googleSearchAiOverviewWidthPx,
+    googleSearchAiOverviewWidthPct:
+      typeof input.googleSearchAiOverviewWidthPct === "number" &&
+      Number.isFinite(input.googleSearchAiOverviewWidthPct)
+        ? Math.max(10, Math.min(100, Math.round(input.googleSearchAiOverviewWidthPct * 100) / 100))
+        : DEFAULT_PREFERENCES.googleSearchAiOverviewWidthPct,
     googleSearchAiOverviewOffsetPx:
       typeof input.googleSearchAiOverviewOffsetPx === "number" &&
       Number.isFinite(input.googleSearchAiOverviewOffsetPx)

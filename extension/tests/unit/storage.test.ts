@@ -74,7 +74,7 @@ describe("preference storage migration", () => {
       googleSearchAutoExpandAiOverview: false,
       googleSearchResultDensity: "native",
       googleSearchMaximizeContentSpace: true,
-      googleSearchAiOverviewWidthPx: 540.4,
+      googleSearchAiOverviewWidthPct: 34.7222,
     });
     expect(await getUserPreferences()).toMatchObject({
       googleSearchRelatedSearchesPopup: false,
@@ -82,15 +82,15 @@ describe("preference storage migration", () => {
       googleSearchAutoExpandAiOverview: false,
       googleSearchResultDensity: "native",
       googleSearchMaximizeContentSpace: true,
-      googleSearchAiOverviewWidthPx: 540,
+      googleSearchAiOverviewWidthPct: 34.72,
     });
 
-    installStorage({ googleSearchAiOverviewWidthPx: 150 });
-    expect((await getUserPreferences()).googleSearchAiOverviewWidthPx).toBe(320);
-    installStorage({ googleSearchAiOverviewWidthPx: 2000 });
-    expect((await getUserPreferences()).googleSearchAiOverviewWidthPx).toBe(1100);
-    installStorage({ googleSearchAiOverviewWidthPx: "wide" });
-    expect((await getUserPreferences()).googleSearchAiOverviewWidthPx).toBeNull();
+    installStorage({ googleSearchAiOverviewWidthPct: 2 });
+    expect((await getUserPreferences()).googleSearchAiOverviewWidthPct).toBe(10);
+    installStorage({ googleSearchAiOverviewWidthPct: 250 });
+    expect((await getUserPreferences()).googleSearchAiOverviewWidthPct).toBe(100);
+    installStorage({ googleSearchAiOverviewWidthPct: "wide" });
+    expect((await getUserPreferences()).googleSearchAiOverviewWidthPct).toBeNull();
   });
 
   it.each([undefined, "left", "right", "invalid", null])("validates the Google AI side setting %s", async (side) => {

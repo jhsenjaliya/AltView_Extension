@@ -53,6 +53,8 @@ export const SCROLL_REDETECT_STEP_PX = 64;
 
 export const AI_OVERVIEW_RESIZE_MIN_PX = 320;
 export const AI_OVERVIEW_RESIZE_MAX_PX = 1100;
+/** The on-device card's width before any dragging: 600px of a 1728px window. */
+export const AI_OVERVIEW_DEFAULT_WIDTH_PCT = 34.72;
 
 export const DEFAULT_PREFERENCES: UserPreferences = {
   enabled: true,
@@ -87,7 +89,7 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   googleSearchLocalAiKeepWarmMinutes: 10,
   googleSearchLocalAiCacheTtlMinutes: 60,
   googleSearchKnowledgePanelMode: "above",
-  googleSearchAiOverviewWidthPx: null,
+  googleSearchAiOverviewWidthPct: null,
   googleSearchAiOverviewOffsetPx: 0,
   siteViewsExcludedDomains: [],
   disabledSiteAdapters: [],
