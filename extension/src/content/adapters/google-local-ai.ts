@@ -1,13 +1,16 @@
+import { languageModel } from "../../shared/language-model";
 import {
   LOCAL_AI_PORT_NAME,
   type LocalAiClientMessage,
   type LocalAiServerMessage,
+  type ModelRunSession,
   type SerpResult,
 } from "../../shared/local-ai-protocol";
+import { createDirectLanguageModelRunner } from "../../background/research/model-runner";
+import { recordResultClick, recordSearchQuery } from "../../shared/local-search-log";
 import { extractSearchQuery } from "../local-ai-query";
 import { attachResultClickTracker, extractSerpEvidence, findSerpElementByIndex } from "../local-ai-serp";
 import { LocalAiOverviewView } from "../local-ai-view";
-import { recordResultClick, recordSearchQuery } from "../../shared/local-search-log";
 
 export interface MountLocalAiOptions {
   prepend?: boolean;
@@ -42,6 +45,12 @@ export class GoogleLocalAiController {
   private requestCounter = 0;
   private mounted = false;
   private hiddenByUser = false;
+
+  // Direct active-tab LanguageModel runner (preferred over hidden offscreen/SW contexts)
+  private readonly tabRunner = createDirectLanguageModelRunner();
+  private useTabRunner = false;
+  private tabSession: ModelRunSession | null = null;
+  private tabAbort: AbortController | null = null;
 
   mount(doc: Document, container: HTMLElement, opts: MountLocalAiOptions): void {
     this.unmount();
@@ -115,7 +124,7 @@ export class GoogleLocalAiController {
       port.onDisconnect.addListener(() => {
         if (this.port === port) {
           this.port = null;
-          if (this.activeRequestId) {
+          if (!this.useTabRunner && this.activeRequestId) {
             this.activeRequestId = null;
             this.activeKind = null;
             this.view?.renderError("Connection interrupted. Please try again.");
@@ -143,37 +152,59 @@ export class GoogleLocalAiController {
 
   private connectAndCheckAvailability(): void {
     this.connectPort();
+    if (languageModel()) {
+      this.useTabRunner = true;
+      void this.tabRunner.availability().then((state) => {
+        if (!this.mounted || this.hiddenByUser) return;
+        this.handleAvailability(state);
+      });
+    }
+  }
+
+  private handleAvailability(state: "available" | "downloadable" | "downloading" | "unavailable", progress?: number): void {
+    if (state === "unavailable") {
+      this.view?.destroy();
+      this.view = null;
+      this.opts?.onUnavailable?.();
+      return;
+    }
+    this.startSearchLogging();
+    const view = this.ensureView();
+    if (!view) return;
+    if (state === "downloadable") {
+      view.renderDownloadablePrompt();
+      return;
+    }
+    if (state === "downloading") {
+      view.renderDownloading(progress);
+      return;
+    }
+    if (this.activeRequestId || this.lastOverviewText) return;
+    this.startOverview(true);
   }
 
   private handleServerMessage(msg: LocalAiServerMessage): void {
     if (!this.mounted || this.hiddenByUser || !msg || typeof msg.type !== "string") return;
 
     if (msg.type === "AVAILABILITY") {
-      if (msg.state === "unavailable") {
-        // Hide silently on unsupported browsers and notify adapter to clean up empty side host
-        this.view?.destroy();
-        this.view = null;
-        this.opts?.onUnavailable?.();
-        return;
-      }
-      this.startSearchLogging();
-      const view = this.ensureView();
-      if (!view) return;
-      if (msg.state === "downloadable") {
-        view.renderDownloadablePrompt();
-        return;
-      }
-      if (msg.state === "downloading") {
-        view.renderDownloading(msg.downloadProgress);
-        return;
-      }
-      // Available: auto-generate immediately without asking the user to click Generate
-      if (this.activeRequestId || this.lastOverviewText) return;
-      this.startOverview(true);
+      // When running LanguageModel directly in the active tab, ignore the background worker's availability
+      if (this.useTabRunner) return;
+      this.handleAvailability(msg.state, msg.downloadProgress);
       return;
     }
 
     if (msg.requestId !== this.activeRequestId) return;
+
+    if (msg.type === "PREPARED_PROMPT") {
+      this.view?.setContextSummary(
+        msg.serpCount,
+        msg.historyItems,
+        msg.historyConnected,
+        msg.usedHistory,
+      );
+      void this.runTabOverview(msg.requestId, msg.systemPrompt, msg.userPrompt);
+      return;
+    }
 
     if (msg.type === "CONTEXT_SUMMARY") {
       this.view?.setContextSummary(
@@ -213,6 +244,92 @@ export class GoogleLocalAiController {
     }
   }
 
+  private async runTabOverview(requestId: string, systemPrompt: string, userPrompt: string): Promise<void> {
+    this.tabAbort?.abort();
+    this.tabSession?.destroy();
+    this.tabSession = null;
+
+    const abort = new AbortController();
+    this.tabAbort = abort;
+
+    try {
+      const session = await this.tabRunner.createSession(systemPrompt, abort.signal);
+      if (abort.signal.aborted || !this.mounted || this.activeRequestId !== requestId) {
+        session.destroy();
+        return;
+      }
+      this.tabSession = session;
+
+      let emitted = false;
+      for await (const { fullText } of session.promptStreaming(userPrompt, abort.signal)) {
+        if (abort.signal.aborted || !this.mounted || this.activeRequestId !== requestId) return;
+        if (fullText.trim()) emitted = true;
+        this.lastOverviewText = fullText;
+        this.view?.updateOverviewText(fullText, this.serpResults);
+      }
+      if (!abort.signal.aborted && this.mounted && this.activeRequestId === requestId) {
+        if (!emitted) {
+          this.view?.renderError("On-device AI returned an empty response. Try clicking ↻ to regenerate.");
+        } else {
+          this.view?.finishOverviewStream();
+        }
+        this.activeRequestId = null;
+        this.activeKind = null;
+      }
+    } catch (error) {
+      if (abort.signal.aborted || !this.mounted || this.activeRequestId !== requestId) return;
+      console.warn("[AltView LocalAI] tab overview failed:", error);
+      this.view?.renderError(
+        error instanceof Error ? error.message : "Failed to generate Local AI Overview.",
+      );
+      this.activeRequestId = null;
+      this.activeKind = null;
+    } finally {
+      if (this.tabAbort === abort) this.tabAbort = null;
+    }
+  }
+
+  private async runTabFollowUp(requestId: string, message: string): Promise<void> {
+    if (!this.tabSession) {
+      this.view?.renderError("No active overview session. Click ↻ to regenerate.");
+      this.activeRequestId = null;
+      this.activeKind = null;
+      return;
+    }
+    this.tabAbort?.abort();
+    const abort = new AbortController();
+    this.tabAbort = abort;
+
+    try {
+      const prompt = `${message}\nAnswer concisely and cite search results [1], [2] when applicable.`;
+      let emitted = false;
+      for await (const { fullText } of this.tabSession.promptStreaming(prompt, abort.signal)) {
+        if (abort.signal.aborted || !this.mounted || this.activeRequestId !== requestId) return;
+        if (fullText.trim()) emitted = true;
+        this.view?.updateFollowUpAnswer(fullText, this.serpResults);
+      }
+      if (!abort.signal.aborted && this.mounted && this.activeRequestId === requestId) {
+        if (!emitted) {
+          this.view?.renderError("On-device AI returned an empty reply. Please try rephrasing.");
+        } else {
+          this.view?.finishFollowUpStream();
+        }
+        this.activeRequestId = null;
+        this.activeKind = null;
+      }
+    } catch (error) {
+      if (abort.signal.aborted || !this.mounted || this.activeRequestId !== requestId) return;
+      console.warn("[AltView LocalAI] tab follow-up failed:", error);
+      this.view?.renderError(
+        error instanceof Error ? error.message : "Failed to answer follow-up.",
+      );
+      this.activeRequestId = null;
+      this.activeKind = null;
+    } finally {
+      if (this.tabAbort === abort) this.tabAbort = null;
+    }
+  }
+
   private startOverview(useHistory: boolean): void {
     if (!this.doc || !this.mounted) return;
     const view = this.ensureView();
@@ -229,7 +346,7 @@ export class GoogleLocalAiController {
     view.beginOverviewStream();
 
     const posted = this.postMessage({
-      type: "START",
+      type: this.useTabRunner ? "PREPARE_CONTEXT" : "START",
       requestId,
       query: this.query,
       serpResults,
@@ -249,12 +366,17 @@ export class GoogleLocalAiController {
     const trimmed = message.trim();
     if (!trimmed) return;
 
-    const wasDisconnected = this.port === null;
     const requestId = `req-${++this.requestCounter}`;
     this.activeRequestId = requestId;
     this.activeKind = "followup";
     this.view.appendFollowUpUser(trimmed);
 
+    if (this.useTabRunner) {
+      void this.runTabFollowUp(requestId, trimmed);
+      return;
+    }
+
+    const wasDisconnected = this.port === null;
     const posted = this.postMessage({
       type: "FOLLOW_UP",
       requestId,
@@ -275,13 +397,17 @@ export class GoogleLocalAiController {
   }
 
   private abortActive(): void {
+    this.tabAbort?.abort();
+    this.tabAbort = null;
     if (this.activeRequestId) {
       const id = this.activeRequestId;
       this.activeRequestId = null;
       if (this.activeKind === "overview") this.view?.finishOverviewStream();
       else if (this.activeKind === "followup") this.view?.finishFollowUpStream();
       this.activeKind = null;
-      this.postMessage({ type: "ABORT", requestId: id });
+      if (!this.useTabRunner) {
+        this.postMessage({ type: "ABORT", requestId: id });
+      }
     }
   }
 
@@ -304,7 +430,11 @@ export class GoogleLocalAiController {
     }
     this.detachClickTracker?.();
     this.detachClickTracker = null;
-    if (this.activeRequestId && this.port) {
+    this.tabAbort?.abort();
+    this.tabAbort = null;
+    this.tabSession?.destroy();
+    this.tabSession = null;
+    if (this.activeRequestId && this.port && !this.useTabRunner) {
       try {
         this.port.postMessage({ type: "ABORT", requestId: this.activeRequestId });
       } catch {

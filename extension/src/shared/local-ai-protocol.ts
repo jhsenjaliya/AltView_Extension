@@ -98,6 +98,15 @@ export type LocalAiClientMessage =
       incognito?: boolean;
     }
   | {
+      type: "PREPARE_CONTEXT";
+      requestId: string;
+      query: string;
+      serpResults: SerpResult[];
+      paaQuestions: string[];
+      useHistory: boolean;
+      incognito?: boolean;
+    }
+  | {
       type: "FOLLOW_UP";
       requestId: string;
       message: string;
@@ -127,6 +136,16 @@ export type LocalAiServerMessage =
   | {
       type: "CONTEXT_SUMMARY";
       requestId: string;
+      serpCount: number;
+      historyItems: ContextSummaryItem[];
+      historyConnected: boolean;
+      usedHistory: boolean;
+    }
+  | {
+      type: "PREPARED_PROMPT";
+      requestId: string;
+      systemPrompt: string;
+      userPrompt: string;
       serpCount: number;
       historyItems: ContextSummaryItem[];
       historyConnected: boolean;

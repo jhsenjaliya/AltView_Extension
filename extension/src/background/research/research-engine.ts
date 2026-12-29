@@ -231,11 +231,51 @@ export function createResearchPortHandler(deps: ResearchPortDeps): (port: chrome
       }
     };
 
+    const handlePrepareContext = async (msg: Extract<LocalAiClientMessage, { type: "PREPARE_CONTEXT" }>) => {
+      const abort = new AbortController();
+      const incognito = Boolean(msg.incognito || port.sender?.tab?.incognito);
+      const safeRequest = { ...msg, incognito };
+      try {
+        const [results, historyConnected] = await Promise.all([
+          Promise.all(deps.sources.map((source) => source.gather(safeRequest, abort.signal).catch(() => []))),
+          deps.hasHistoryPermission().catch(() => false),
+        ]);
+        if (disconnected) return;
+        const gathered: EvidenceItem[] = [];
+        for (const batch of results) gathered.push(...batch);
+        const { systemPrompt, userPrompt, usedHistory } = buildResearchPrompts(safeRequest, gathered);
+        safePost(port, {
+          type: "PREPARED_PROMPT",
+          requestId: msg.requestId,
+          systemPrompt,
+          userPrompt,
+          serpCount: safeRequest.serpResults.length,
+          historyItems: usedHistory.map((h) => ({
+            label: h.label,
+            source: h.source,
+            timestamp: h.timestamp,
+          })),
+          historyConnected,
+          usedHistory: safeRequest.useHistory && !safeRequest.incognito,
+        });
+      } catch (error) {
+        if (disconnected) return;
+        safePost(port, {
+          type: "ERROR",
+          requestId: msg.requestId,
+          code: "MODEL_ERROR",
+          message: error instanceof Error ? error.message : "Failed to gather local context.",
+        });
+      }
+    };
+
     port.onMessage.addListener((raw: unknown) => {
       const msg = raw as LocalAiClientMessage | undefined;
       if (!msg || typeof msg.type !== "string") return;
       if (msg.type === "START") {
         void handleStart(msg);
+      } else if (msg.type === "PREPARE_CONTEXT") {
+        void handlePrepareContext(msg);
       } else if (msg.type === "FOLLOW_UP") {
         void handleFollowUp(msg);
       } else if (msg.type === "ABORT") {
