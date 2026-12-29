@@ -88,6 +88,7 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   googleSearchLocalAiCacheTtlMinutes: 60,
   googleSearchKnowledgePanelMode: "above",
   googleSearchAiOverviewWidthPx: null,
+  googleSearchAiOverviewOffsetPx: 0,
   siteViewsExcludedDomains: [],
   disabledSiteAdapters: [],
   heroCompanionPlacementEnabled: true,

@@ -7,7 +7,7 @@ import { TransactionLedger, type RestoreOutcome } from "./transaction-ledger";
 import { GoogleEdgePanel, HOVER_CLOSE_DELAY_MS } from "./google-edge-panel";
 import { AiOverviewExpander, GOOGLE_AI_ANSWER_EXPANDER } from "./google-ai-expansion";
 import { AiOverviewPin, PINNED_ATTRIBUTE } from "./google-ai-pin";
-import { GoogleAiResizeHandles } from "./google-ai-resize";
+import { GoogleAiResizeHandles, type ResizeEdge } from "./google-ai-resize";
 import { GoogleLocalAiController, type CachedLocalAiOverview } from "./google-local-ai";
 import { OnDeviceModelPreparer } from "./local-ai-preparer";
 import { LocalAiStatusIndicator } from "./local-ai-status-indicator";
@@ -235,7 +235,15 @@ export class GoogleSearchAdapter implements SiteAdapter {
   // The drag preview and a not-yet-stored commit are kept apart from the saved width: every runtime cycle
   // re-reads preferences, and a difference there is treated as a settings change that rebuilds the layout.
   private previewWidthPx: number | null = null;
-  private pendingWidth: { from: number | null; to: number | null } | null = null;
+  /** How far the on-device card's left edge sits from the pane's content edge. */
+  private cardOffsetPx = 0;
+  private previewOffsetPx: number | null = null;
+  private pendingWidth: {
+    from: number | null;
+    fromOffsetPx: number;
+    to: number | null;
+    offsetPx: number;
+  } | null = null;
   /** The on-device card's width as first laid out; it keeps that size when the window grows. */
   private autoCardWidthPx: number | null = null;
   private resizeHandles: GoogleAiResizeHandles | null = null;
@@ -336,11 +344,16 @@ export class GoogleSearchAdapter implements SiteAdapter {
       typeof prefs.googleSearchAiOverviewWidthPx === "number" && Number.isFinite(prefs.googleSearchAiOverviewWidthPx)
         ? prefs.googleSearchAiOverviewWidthPx
         : null;
+    let cardOffsetPx = prefs.googleSearchAiOverviewOffsetPx || 0;
     if (this.pendingWidth) {
-      // Preferences read before our own save landed still hold the old width.
-      if (overviewWidthPx === this.pendingWidth.from) overviewWidthPx = this.pendingWidth.to;
-      else this.pendingWidth = null;
+      // Preferences read before our own save landed still hold the old size.
+      if (overviewWidthPx === this.pendingWidth.from && cardOffsetPx === this.pendingWidth.fromOffsetPx) {
+        overviewWidthPx = this.pendingWidth.to;
+        cardOffsetPx = this.pendingWidth.offsetPx;
+      } else this.pendingWidth = null;
     }
+    const offsetChanged = cardOffsetPx !== this.cardOffsetPx;
+    this.cardOffsetPx = cardOffsetPx;
     const othersUnchanged = sections === this.sectionsPlacement &&
       relatedPopup === this.relatedSearchesPopup &&
       timeFilter === this.timeFilterEnabled &&
@@ -348,7 +361,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
       density === this.resultDensity && maximizeContentSpace === this.maximizeContentSpace &&
       localAiOverview === this.localAiOverviewEnabled &&
       knowledgePanelMode === this.knowledgePanelMode;
-    if (overviewWidthPx !== this.aiOverviewWidthPx && side === this.aiOverviewSide && othersUnchanged) {
+    if ((overviewWidthPx !== this.aiOverviewWidthPx || offsetChanged) && side === this.aiOverviewSide && othersUnchanged) {
       this.aiOverviewWidthPx = overviewWidthPx;
       if (this.transformed && this.doc && this.panes?.overview?.isConnected) {
         if (overviewWidthPx !== null || this.localAiCard()) {
@@ -1130,6 +1143,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
     this.resizeHandles?.destroy();
     this.resizeHandles = null;
     this.previewWidthPx = null;
+    this.previewOffsetPx = null;
     this.lastAppliedViewportWidth = 0;
     this.stopModelPreparation();
     this.localAiController?.unmount();
@@ -2117,10 +2131,29 @@ export class GoogleSearchAdapter implements SiteAdapter {
     const room = this.localAiCardRoom(doc, card);
     const wanted = Math.max(AI_OVERVIEW_RESIZE_MIN_PX, Math.round(widthPx));
     const width = room && room.max > 0 ? Math.min(room.max, wanted) : wanted;
-    const overflowLeft = room ? Math.min(room.left, Math.max(0, width - room.right)) : 0;
+    const wantedOffset = this.previewOffsetPx ?? this.cardOffsetPx;
+    // Keep the card inside its room: a narrower window pushes it left, but never past the pane.
+    const offset = room ? Math.max(-room.left, Math.min(wantedOffset, room.right - width)) : wantedOffset;
     card.style.setProperty("width", `${width}px`);
     card.style.setProperty("max-width", "none");
-    card.style.setProperty("margin-left", `${-Math.round(overflowLeft)}px`);
+    card.style.setProperty("margin-left", `${Math.round(offset)}px`);
+  }
+
+  /** The card as rendered now, which may differ from the saved size in a narrow window. */
+  private localAiCardBox(card: HTMLElement): { offset: number; width: number } {
+    return {
+      offset: Number.parseFloat(card.style.marginLeft) || 0,
+      width: Number.parseFloat(card.style.width) || Math.round(card.getBoundingClientRect().width),
+    };
+  }
+
+  /** The widest the card can get by moving only `edge`. */
+  private maxLocalAiCardWidthPx(doc: Document, card: HTMLElement, edge?: ResizeEdge): number {
+    const room = this.localAiCardRoom(doc, card);
+    if (!room) return AI_OVERVIEW_RESIZE_MAX_PX;
+    if (!edge) return room.max;
+    const { offset, width } = this.localAiCardBox(card);
+    return Math.min(room.max, Math.floor(edge === "right" ? room.right - offset : offset + width + room.left));
   }
 
   private attachOverviewResizeHandles(doc: Document, box: HTMLElement, isLocalAiCard = false): void {
@@ -2132,21 +2165,29 @@ export class GoogleSearchAdapter implements SiteAdapter {
     this.resizeHandles = new GoogleAiResizeHandles(doc, box, {
       minWidthPx: AI_OVERVIEW_RESIZE_MIN_PX,
       insetByPadding: !isLocalAiCard,
-      maxWidthPx: () => isLocalAiCard
-        ? this.localAiCardRoom(doc, box)?.max ?? AI_OVERVIEW_RESIZE_MAX_PX
+      maxWidthPx: (edge) => isLocalAiCard
+        ? this.maxLocalAiCardWidthPx(doc, box, edge)
         : this.maxOverviewWidthPx(doc, box),
       getCurrentWidthPx: () => {
         const measured = box.getBoundingClientRect().width;
         if (measured > 0) return Math.round(measured);
         return this.requestedWidthPx() ?? 652;
       },
-      onPreview: (widthPx) => {
+      onPreview: (widthPx, edge) => {
+        if (isLocalAiCard) {
+          // Dragging the left edge holds the right one still; dragging the right edge holds the left.
+          const { offset, width } = this.localAiCardBox(box);
+          this.previewOffsetPx = edge === "left" ? offset + width - widthPx : offset;
+        }
         this.previewWidthPx = widthPx;
         this.applyOverviewWidth(doc);
       },
       onCommit: (widthPx) => {
         this.previewWidthPx = null;
-        this.pendingWidth = { from: this.aiOverviewWidthPx, to: widthPx };
+        const offsetPx = widthPx === null ? 0 : Math.round(this.previewOffsetPx ?? this.cardOffsetPx);
+        this.previewOffsetPx = null;
+        this.pendingWidth = { from: this.aiOverviewWidthPx, fromOffsetPx: this.cardOffsetPx, to: widthPx, offsetPx };
+        this.cardOffsetPx = offsetPx;
         this.aiOverviewWidthPx = widthPx;
         if (widthPx !== null || isLocalAiCard) {
           this.applyOverviewWidth(doc);
@@ -2155,7 +2196,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
           this.restore();
           this.invalidate?.();
         }
-        void saveUserPreferences({ googleSearchAiOverviewWidthPx: widthPx });
+        void saveUserPreferences({ googleSearchAiOverviewWidthPx: widthPx, googleSearchAiOverviewOffsetPx: offsetPx });
       },
     });
     if (!isLocalAiCard) this.applyOverviewWidth(doc);

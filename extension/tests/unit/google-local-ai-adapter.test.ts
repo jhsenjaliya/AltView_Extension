@@ -255,6 +255,59 @@ describe("GoogleSearchAdapter Local AI Overview integration", () => {
     expect(document.querySelector("[data-altview-ai-resize]")).toBeNull();
   });
 
+  it("moves only the dragged edge of the card, and remembers where it was left", async () => {
+    const { sentToBg, emitFromBg } = installMockChromePort();
+    renderGooglePage();
+    adapter.configure({ ...DEFAULT_PREFERENCES, googleSearchLocalAiOverview: true, googleSearchAiOverviewWidthPx: 500 });
+    expect(adapter.apply(document, adapter.probe(document))).toBe(true);
+    await new Promise((r) => setTimeout(r, 20));
+    emitFromBg({ type: "AVAILABILITY", state: "available", historyConnected: false });
+    await new Promise((r) => setTimeout(r, 20));
+    const start = sentToBg.find((m) => m.type === "START") as Extract<LocalAiClientMessage, { type: "START" }>;
+    emitFromBg({ type: "CHUNK", requestId: start.requestId, delta: "Summary.", fullText: "Summary." });
+    emitFromBg({ type: "DONE", requestId: start.requestId });
+    await new Promise((r) => setTimeout(r, 20));
+
+    // Pane: content starts 100px in from x=600; the page ends at 1500.
+    const pane = document.getElementById("myspace-google-side")!;
+    const card = pane.querySelector<HTMLElement>(":scope > .altview-local-ai-card")!;
+    pane.style.paddingLeft = "100px";
+    pane.getBoundingClientRect = () => ({ left: 600, width: 900 }) as DOMRect;
+    Object.defineProperty(document.documentElement, "clientWidth", { configurable: true, value: 1500 });
+    const edges = () => {
+      const left = 700 + (Number.parseFloat(card.style.marginLeft) || 0);
+      return [left, left + Number.parseFloat(card.style.width)];
+    };
+    const press = (edge: "left" | "right", key: "ArrowLeft" | "ArrowRight") => card
+      .querySelector(`[data-edge="${edge}"]`)!
+      .dispatchEvent(new KeyboardEvent("keydown", { key, shiftKey: true, bubbles: true }));
+
+    press("right", "ArrowRight");
+    expect(edges()).toEqual([700, 1248]);
+    press("left", "ArrowLeft");
+    expect(edges()).toEqual([652, 1248]);
+    press("left", "ArrowRight");
+    press("left", "ArrowRight");
+    expect(edges()).toEqual([748, 1248]);
+    press("right", "ArrowLeft");
+    expect(edges()).toEqual([748, 1200]);
+    // The right edge stops at the page margin without pushing the left one.
+    for (let i = 0; i < 12; i++) press("right", "ArrowRight");
+    const [left, right] = edges();
+    expect(left).toBe(748);
+    expect(right).toBeLessThanOrEqual(1500);
+    expect(right).toBeGreaterThan(1450);
+
+    // Preferences coming back from storage put the card where it was.
+    card.style.marginLeft = "0px";
+    adapter.configure({
+      ...DEFAULT_PREFERENCES, googleSearchLocalAiOverview: true,
+      googleSearchAiOverviewWidthPx: 500, googleSearchAiOverviewOffsetPx: 20,
+    });
+    expect(edges()).toEqual([720, 1220]);
+    delete (document.documentElement as unknown as Record<string, unknown>).clientWidth;
+  });
+
   it("hides Local AI Overview completely and restores page when model is downloadable, unavailable, or errors before output", async () => {
     const { sentToBg, emitFromBg } = installMockChromePort();
     renderGooglePage();

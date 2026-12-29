@@ -44,27 +44,27 @@ describe("GoogleAiResizeHandles", () => {
     // Drag right edge +80px -> 680px
     right.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0, clientX: 500 }) as unknown as PointerEvent);
     window.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: 580 }) as unknown as PointerEvent);
-    expect(onPreview).toHaveBeenLastCalledWith(680);
+    expect(onPreview).toHaveBeenLastCalledWith(680, expect.stringMatching(/^(left|right)$/));
     window.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, clientX: 580 }) as unknown as PointerEvent);
-    expect(onCommit).toHaveBeenLastCalledWith(680);
+    expect(onCommit).toHaveBeenLastCalledWith(680, expect.stringMatching(/^(left|right)$/));
 
     // Drag left edge -100px (leftward) widens to 780px
     left.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0, clientX: 300 }) as unknown as PointerEvent);
     window.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: 200 }) as unknown as PointerEvent);
-    expect(onPreview).toHaveBeenLastCalledWith(780);
+    expect(onPreview).toHaveBeenLastCalledWith(780, expect.stringMatching(/^(left|right)$/));
     window.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, clientX: 200 }) as unknown as PointerEvent);
-    expect(onCommit).toHaveBeenLastCalledWith(780);
+    expect(onCommit).toHaveBeenLastCalledWith(780, expect.stringMatching(/^(left|right)$/));
 
     // Drag right edge past maxWidthPx -> clamped to 900
     right.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0, clientX: 500 }) as unknown as PointerEvent);
     window.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: 900 }) as unknown as PointerEvent);
-    expect(onPreview).toHaveBeenLastCalledWith(900);
+    expect(onPreview).toHaveBeenLastCalledWith(900, expect.stringMatching(/^(left|right)$/));
     window.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, clientX: 900 }) as unknown as PointerEvent);
-    expect(onCommit).toHaveBeenLastCalledWith(900);
+    expect(onCommit).toHaveBeenLastCalledWith(900, expect.stringMatching(/^(left|right)$/));
 
     // Double-click resets width to null
     left.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
-    expect(onCommit).toHaveBeenLastCalledWith(null);
+    expect(onCommit).toHaveBeenLastCalledWith(null, expect.stringMatching(/^(left|right)$/));
 
     handles.destroy();
     expect(host.querySelectorAll("[data-altview-ai-resize]")).toHaveLength(0);
@@ -104,7 +104,7 @@ describe("GoogleAiResizeHandles", () => {
     left.dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true }));
     expect(width).toBe(800);
     left.dispatchEvent(new KeyboardEvent("keydown", { key: "Delete", bubbles: true }));
-    expect(onCommit).toHaveBeenLastCalledWith(null);
+    expect(onCommit).toHaveBeenLastCalledWith(null, expect.stringMatching(/^(left|right)$/));
 
     handles.destroy();
   });

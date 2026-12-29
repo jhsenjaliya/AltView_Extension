@@ -68,13 +68,15 @@ export interface GoogleAiResizeOptions {
   minWidthPx: number;
   /** False when the host's own border is the visible box, so the handles sit on its edges. */
   insetByPadding?: boolean;
-  maxWidthPx: () => number;
+  maxWidthPx: (edge?: ResizeEdge) => number;
   getCurrentWidthPx: () => number;
-  onPreview: (widthPx: number) => void;
-  onCommit: (widthPx: number | null) => void;
+  /** `edge` is the one being moved; the other one should stay where it is. */
+  onPreview: (widthPx: number, edge: ResizeEdge) => void;
+  /** A null width resets to automatic. */
+  onCommit: (widthPx: number | null, edge: ResizeEdge) => void;
 }
 
-type ResizeEdge = "left" | "right";
+export type ResizeEdge = "left" | "right";
 
 function ensureResizeStyles(doc: Document): void {
   if (doc.getElementById(STYLE_ID)) return;
@@ -107,8 +109,8 @@ export class GoogleAiResizeHandles {
     this.sync();
   }
 
-  private clampWidth(widthPx: number): number {
-    const max = Math.max(this.options.minWidthPx, Math.round(this.options.maxWidthPx()));
+  private clampWidth(widthPx: number, edge?: ResizeEdge): number {
+    const max = Math.max(this.options.minWidthPx, Math.round(this.options.maxWidthPx(edge)));
     return Math.max(this.options.minWidthPx, Math.min(max, Math.round(widthPx)));
   }
 
@@ -146,7 +148,7 @@ export class GoogleAiResizeHandles {
 
       const startX = event.clientX;
       const startWidth = this.options.getCurrentWidthPx();
-      let latestWidth = this.clampWidth(startWidth);
+      let latestWidth = this.clampWidth(startWidth, edge);
       let moved = false;
 
       handle.classList.add("altview-ai-resize-handle--dragging");
@@ -162,10 +164,10 @@ export class GoogleAiResizeHandles {
         const dx = moveEvent.clientX - startX;
         if (Math.abs(dx) >= 1) moved = true;
         const raw = edge === "right" ? startWidth + dx : startWidth - dx;
-        latestWidth = this.clampWidth(raw);
+        latestWidth = this.clampWidth(raw, edge);
         badge.textContent = `${latestWidth}px`;
         handle.setAttribute("aria-valuenow", String(latestWidth));
-        this.options.onPreview(latestWidth);
+        this.options.onPreview(latestWidth, edge);
       };
 
       const finishDrag = () => {
@@ -183,7 +185,7 @@ export class GoogleAiResizeHandles {
           // Ignore if already released.
         }
         if (moved && !this.destroyed) {
-          this.options.onCommit(latestWidth);
+          this.options.onCommit(latestWidth, edge);
           this.sync();
         }
       };
@@ -203,7 +205,7 @@ export class GoogleAiResizeHandles {
       if (this.destroyed) return;
       event.preventDefault();
       event.stopPropagation();
-      this.options.onCommit(null);
+      this.options.onCommit(null, edge);
       this.sync();
     };
 
@@ -213,25 +215,25 @@ export class GoogleAiResizeHandles {
       let next: number | null = null;
       if (event.key === "ArrowLeft") {
         const current = this.options.getCurrentWidthPx();
-        next = this.clampWidth(edge === "right" ? current - step : current + step);
+        next = this.clampWidth(edge === "right" ? current - step : current + step, edge);
       } else if (event.key === "ArrowRight") {
         const current = this.options.getCurrentWidthPx();
-        next = this.clampWidth(edge === "right" ? current + step : current - step);
+        next = this.clampWidth(edge === "right" ? current + step : current - step, edge);
       } else if (event.key === "Home") {
         next = this.options.minWidthPx;
       } else if (event.key === "End") {
-        next = this.clampWidth(this.options.maxWidthPx());
+        next = this.clampWidth(this.options.maxWidthPx(edge), edge);
       } else if (event.key === "Backspace" || event.key === "Delete" || event.key === "0") {
         event.preventDefault();
-        this.options.onCommit(null);
+        this.options.onCommit(null, edge);
         this.sync();
         return;
       } else {
         return;
       }
       event.preventDefault();
-      this.options.onPreview(next);
-      this.options.onCommit(next);
+      this.options.onPreview(next, edge);
+      this.options.onCommit(next, edge);
       this.sync();
     };
 

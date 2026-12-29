@@ -410,6 +410,14 @@ function sanitizePreferences(input: StoredUserPreferences): UserPreferences {
             Math.min(AI_OVERVIEW_RESIZE_MAX_PX, Math.round(input.googleSearchAiOverviewWidthPx)),
           )
         : DEFAULT_PREFERENCES.googleSearchAiOverviewWidthPx,
+    googleSearchAiOverviewOffsetPx:
+      typeof input.googleSearchAiOverviewOffsetPx === "number" &&
+      Number.isFinite(input.googleSearchAiOverviewOffsetPx)
+        ? Math.max(
+            -AI_OVERVIEW_RESIZE_MAX_PX,
+            Math.min(AI_OVERVIEW_RESIZE_MAX_PX, Math.round(input.googleSearchAiOverviewOffsetPx)),
+          )
+        : DEFAULT_PREFERENCES.googleSearchAiOverviewOffsetPx,
     disabledSiteAdapters: Array.isArray(input.disabledSiteAdapters)
       ? input.disabledSiteAdapters.filter(
           (value): value is string => typeof value === "string" && Boolean(value.trim()),
