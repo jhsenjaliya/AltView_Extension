@@ -76,16 +76,20 @@ export function createResearchPortHandler(deps: ResearchPortDeps): (port: chrome
           return;
         }
 
+        // Gather evidence and create/clone the model session in parallel for lower TTFT
+        const sessionPromise = deps.runner.createSession(SYSTEM_PROMPT, abort.signal);
+        const [results, historyConnected] = await Promise.all([
+          Promise.all(deps.sources.map((source) => source.gather(safeRequest, abort.signal).catch(() => []))),
+          deps.hasHistoryPermission().catch(() => false),
+        ]);
         const gathered: EvidenceItem[] = [];
-        const results = await Promise.all(
-          deps.sources.map((source) => source.gather(safeRequest, abort.signal).catch(() => [])),
-        );
         for (const batch of results) gathered.push(...batch);
-        if (abort.signal.aborted || disconnected) return;
+        if (abort.signal.aborted || disconnected) {
+          void sessionPromise.then((s) => s.destroy()).catch(() => {});
+          return;
+        }
 
-        const { systemPrompt, userPrompt, usedHistory } = buildResearchPrompts(safeRequest, gathered);
-        const historyConnected = await deps.hasHistoryPermission().catch(() => false);
-        if (abort.signal.aborted || disconnected) return;
+        const { userPrompt, usedHistory } = buildResearchPrompts(safeRequest, gathered);
 
         safePost(port, {
           type: "CONTEXT_SUMMARY",
@@ -100,7 +104,7 @@ export function createResearchPortHandler(deps: ResearchPortDeps): (port: chrome
           usedHistory: safeRequest.useHistory && !safeRequest.incognito,
         });
 
-        const session = await deps.runner.createSession(systemPrompt, abort.signal);
+        const session = await sessionPromise;
         if (abort.signal.aborted || disconnected) {
           session.destroy();
           return;

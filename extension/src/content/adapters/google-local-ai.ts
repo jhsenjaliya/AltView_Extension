@@ -16,7 +16,7 @@ export interface MountLocalAiOptions {
   onUnavailable?: () => void;
 }
 
-const DEFAULT_SETTLE_MS = 900;
+const DEFAULT_SETTLE_MS = 350;
 
 function isIncognitoContext(): boolean {
   try {

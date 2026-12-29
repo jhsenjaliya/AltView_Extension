@@ -9,6 +9,7 @@ export interface InitialPromptMessage {
 export interface ModelSession {
   prompt(input: string, options?: { responseConstraint?: object; signal?: AbortSignal }): Promise<string>;
   promptStreaming?(input: string, options?: { signal?: AbortSignal }): AsyncIterable<string>;
+  clone?(options?: { signal?: AbortSignal }): Promise<ModelSession>;
   destroy(): void;
 }
 

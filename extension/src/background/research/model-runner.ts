@@ -3,6 +3,9 @@ import type { ModelRunner, ModelRunSession } from "../../shared/local-ai-protoco
 
 const OFFSCREEN_URL = "offscreen.html";
 const OFFSCREEN_LLM_PORT = "altview-offscreen-llm";
+const SESSION_CREATE_TIMEOUT_MS = 15_000;
+const FIRST_TOKEN_TIMEOUT_MS = 8_000;
+const PROMPT_FALLBACK_TIMEOUT_MS = 25_000;
 
 /**
  * Chrome's Prompt API `promptStreaming()` has varied between yielding incremental deltas
@@ -20,6 +23,22 @@ export function normalizeStreamChunk(
   return { delta: chunk, fullText: accumulated + chunk };
 }
 
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(label)), ms);
+    promise.then(
+      (val) => {
+        clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      },
+    );
+  });
+}
+
 function wrapModelSession(session: ModelSession, fallbackSystemPrompt?: string): ModelRunSession {
   let pendingSystemPrefix = fallbackSystemPrompt ? `${fallbackSystemPrompt}\n\n` : "";
 
@@ -30,41 +49,75 @@ function wrapModelSession(session: ModelSession, fallbackSystemPrompt?: string):
       let accumulated = "";
 
       if (typeof session.promptStreaming === "function") {
-        const stream = session.promptStreaming(fullInput, { signal }) as
-          | ReadableStream<string>
-          | AsyncIterable<string>;
+        const streamAbort = new AbortController();
+        const forwardAbort = () => streamAbort.abort();
+        signal.addEventListener("abort", forwardAbort, { once: true });
 
-        if (stream && typeof (stream as ReadableStream<string>).getReader === "function") {
-          const reader = (stream as ReadableStream<string>).getReader();
-          try {
-            while (!signal.aborted) {
-              const { value, done } = await reader.read();
-              if (done) break;
-              const next = normalizeStreamChunk(accumulated, String(value ?? ""));
+        let timedOutBeforeFirstToken = false;
+        let receivedAny = false;
+        const firstTokenTimer = setTimeout(() => {
+          if (!receivedAny) {
+            timedOutBeforeFirstToken = true;
+            streamAbort.abort();
+          }
+        }, FIRST_TOKEN_TIMEOUT_MS);
+
+        try {
+          const stream = session.promptStreaming(fullInput, { signal: streamAbort.signal }) as
+            | ReadableStream<string>
+            | AsyncIterable<string>;
+
+          if (stream && typeof (stream as ReadableStream<string>).getReader === "function") {
+            const reader = (stream as ReadableStream<string>).getReader();
+            try {
+              while (!streamAbort.signal.aborted) {
+                const { value, done } = await reader.read();
+                if (done) break;
+                receivedAny = true;
+                clearTimeout(firstTokenTimer);
+                const next = normalizeStreamChunk(accumulated, String(value ?? ""));
+                accumulated = next.fullText;
+                if (next.delta) yield next;
+              }
+            } finally {
+              try {
+                await reader.cancel();
+              } catch {
+                // Ignore cancel errors on finished stream
+              }
+              reader.releaseLock();
+            }
+          } else {
+            for await (const rawChunk of stream as AsyncIterable<string>) {
+              if (streamAbort.signal.aborted) break;
+              receivedAny = true;
+              clearTimeout(firstTokenTimer);
+              const next = normalizeStreamChunk(accumulated, String(rawChunk ?? ""));
               accumulated = next.fullText;
               if (next.delta) yield next;
             }
-          } finally {
-            try {
-              await reader.cancel();
-            } catch {
-              // Ignore cancel errors on finished stream
-            }
-            reader.releaseLock();
           }
-          return;
-        }
 
-        for await (const rawChunk of stream as AsyncIterable<string>) {
-          if (signal.aborted) break;
-          const next = normalizeStreamChunk(accumulated, String(rawChunk ?? ""));
-          accumulated = next.fullText;
-          if (next.delta) yield next;
+          if (receivedAny || signal.aborted) return;
+        } catch (err) {
+          if (signal.aborted) throw err;
+          if (!timedOutBeforeFirstToken) {
+            console.warn("[AltView LocalAI] promptStreaming failed, falling back to prompt():", err);
+          } else {
+            console.warn("[AltView LocalAI] promptStreaming timed out before first token, falling back to prompt().");
+          }
+        } finally {
+          clearTimeout(firstTokenTimer);
+          signal.removeEventListener("abort", forwardAbort);
         }
-        return;
       }
 
-      const full = await session.prompt(fullInput, { signal });
+      if (signal.aborted) return;
+      const full = await withTimeout(
+        session.prompt(fullInput, { signal }),
+        PROMPT_FALLBACK_TIMEOUT_MS,
+        "On-device AI timed out while generating the overview.",
+      );
       if (!signal.aborted && full) {
         yield { delta: full, fullText: full };
       }
@@ -79,45 +132,99 @@ function wrapModelSession(session: ModelSession, fallbackSystemPrompt?: string):
   };
 }
 
-/** Runs `globalThis.LanguageModel` directly in the current Window/Worker context. */
+/** Runs `globalThis.LanguageModel` directly in the current Window/Worker context, with base-session clone caching. */
 export function createDirectLanguageModelRunner(): ModelRunner {
+  let cachedSystemPrompt: string | null = null;
+  let cachedBaseSession: ModelSession | null = null;
+  let cachedAvailability: Availability | null = null;
+
+  const createRawSession = async (systemPrompt: string, signal: AbortSignal): Promise<{ session: ModelSession; fallbackPrefix?: string }> => {
+    const api = languageModel();
+    if (!api) {
+      throw new Error("On-device LanguageModel API is unavailable.");
+    }
+    if (cachedAvailability !== "available") {
+      cachedAvailability = await api.availability(MODEL_OPTIONS);
+      if (cachedAvailability !== "available") {
+        throw new Error(`On-device model is not ready (status: ${cachedAvailability}).`);
+      }
+    }
+
+    // Fast path: clone pre-warmed base session for the same system prompt
+    if (cachedBaseSession && cachedSystemPrompt === systemPrompt && typeof cachedBaseSession.clone === "function") {
+      try {
+        const cloned = await withTimeout(
+          cachedBaseSession.clone({ signal }),
+          SESSION_CREATE_TIMEOUT_MS,
+          "Timed out cloning on-device AI session.",
+        );
+        return { session: cloned };
+      } catch (err) {
+        if (signal.aborted) throw err;
+        try {
+          cachedBaseSession.destroy();
+        } catch {
+          // Ignore
+        }
+        cachedBaseSession = null;
+        cachedSystemPrompt = null;
+      }
+    }
+
+    try {
+      const base = await withTimeout(
+        api.create({
+          ...MODEL_OPTIONS,
+          signal,
+          monitor() {},
+          initialPrompts: [{ role: "system", content: systemPrompt }],
+        }),
+        SESSION_CREATE_TIMEOUT_MS,
+        "Timed out starting on-device AI session.",
+      );
+      if (typeof base.clone === "function") {
+        try {
+          cachedBaseSession?.destroy();
+        } catch {
+          // Ignore
+        }
+        cachedBaseSession = base;
+        cachedSystemPrompt = systemPrompt;
+        const cloned = await base.clone({ signal });
+        return { session: cloned };
+      }
+      return { session: base };
+    } catch (err) {
+      if (signal.aborted) throw err;
+      console.warn("[AltView LocalAI] LanguageModel.create with initialPrompts failed, retrying plain create:", err);
+      const session = await withTimeout(
+        api.create({
+          ...MODEL_OPTIONS,
+          signal,
+          monitor() {},
+        }),
+        SESSION_CREATE_TIMEOUT_MS,
+        "Timed out starting on-device AI session.",
+      );
+      return { session, fallbackPrefix: systemPrompt };
+    }
+  };
+
   return {
     async availability(): Promise<Availability> {
       const api = languageModel();
       if (!api) return "unavailable";
       try {
-        return await api.availability(MODEL_OPTIONS);
+        const state = await api.availability(MODEL_OPTIONS);
+        cachedAvailability = state;
+        return state;
       } catch {
         return "unavailable";
       }
     },
     async createSession(systemPrompt: string, signal: AbortSignal): Promise<ModelRunSession> {
-      const api = languageModel();
-      if (!api) {
-        throw new Error("On-device LanguageModel API is unavailable.");
-      }
-      const availability = await api.availability(MODEL_OPTIONS);
-      if (availability !== "available") {
-        throw new Error(`On-device model is not ready (status: ${availability}).`);
-      }
-      try {
-        const session = await api.create({
-          ...MODEL_OPTIONS,
-          signal,
-          monitor() {},
-          initialPrompts: [{ role: "system", content: systemPrompt }],
-        });
-        return wrapModelSession(session);
-      } catch (err) {
-        if (signal.aborted) throw err;
-        console.warn("[AltView LocalAI] LanguageModel.create with initialPrompts failed, retrying plain create:", err);
-        const session = await api.create({
-          ...MODEL_OPTIONS,
-          signal,
-          monitor() {},
-        });
-        return wrapModelSession(session, systemPrompt);
-      }
+      const { session, fallbackPrefix } = await createRawSession(systemPrompt, signal);
+      return wrapModelSession(session, fallbackPrefix);
     },
   };
 }
@@ -222,7 +329,7 @@ function createOffscreenRunner(): ModelRunner {
             // Ignore
           }
           reject(new Error("Timed out starting Chrome's on-device AI session."));
-        }, 30_000);
+        }, SESSION_CREATE_TIMEOUT_MS + 2000);
         const onAbort = () => {
           clearTimeout(timer);
           listeners.delete(id);
@@ -263,7 +370,22 @@ function createOffscreenRunner(): ModelRunner {
             fn?.();
           };
 
+          const overallTimer = setTimeout(() => {
+            if (!done) {
+              err = new Error("On-device AI timed out while generating the overview.");
+              done = true;
+              listeners.delete(promptId);
+              try {
+                activePort.postMessage({ type: "ABORT", id: promptId });
+              } catch {
+                // Ignore
+              }
+              notify();
+            }
+          }, FIRST_TOKEN_TIMEOUT_MS + PROMPT_FALLBACK_TIMEOUT_MS + 3000);
+
           const onAbort = () => {
+            clearTimeout(overallTimer);
             done = true;
             listeners.delete(promptId);
             try {
@@ -280,11 +402,13 @@ function createOffscreenRunner(): ModelRunner {
               queue.push({ delta: msg.delta, fullText: msg.fullText });
               notify();
             } else if (msg.type === "DONE") {
+              clearTimeout(overallTimer);
               done = true;
               listeners.delete(promptId);
               promptSignal.removeEventListener("abort", onAbort);
               notify();
             } else if (msg.type === "ERROR") {
+              clearTimeout(overallTimer);
               err = new Error(msg.message);
               done = true;
               listeners.delete(promptId);
@@ -305,6 +429,7 @@ function createOffscreenRunner(): ModelRunner {
               wake = resolve;
             });
           }
+          clearTimeout(overallTimer);
           if (err && !promptSignal.aborted) throw err;
         },
 

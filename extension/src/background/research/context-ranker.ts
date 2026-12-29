@@ -7,11 +7,11 @@ import type {
 } from "../../shared/local-ai-protocol";
 
 const SESSION_TRAIL_WINDOW_MS = 30 * 60 * 1000;
-const MAX_SESSION_TRAIL = 3;
-const MAX_RELEVANT_MATCHES = 3;
-const MAX_SERP_CHARS = 1800;
-const MAX_HISTORY_CHARS = 700;
-const MAX_TOTAL_PROMPT_CHARS = 3600;
+const MAX_SESSION_TRAIL = 2;
+const MAX_RELEVANT_MATCHES = 2;
+const MAX_SERP_CHARS = 900;
+const MAX_HISTORY_CHARS = 350;
+const MAX_TOTAL_PROMPT_CHARS = 1800;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 export function rankHistoryItems(
@@ -68,8 +68,8 @@ function truncateToBudget(lines: string[], maxChars: number): string {
 }
 
 function formatSerpLines(results: SerpResult[]): string[] {
-  return results.slice(0, 6).map((r) => {
-    const snippet = r.snippet ? `: ${r.snippet.slice(0, 160)}` : "";
+  return results.slice(0, 4).map((r) => {
+    const snippet = r.snippet ? `: ${r.snippet.slice(0, 110)}` : "";
     return `[${r.index}] ${r.title} (${r.domain})${snippet}`;
   });
 }
@@ -85,13 +85,9 @@ function formatHistoryLines(items: LocalHistoryItem[]): string[] {
 }
 
 export const SYSTEM_PROMPT = [
-  "You are an on-device research assistant writing a concise Local AI Overview beside Google Search results.",
-  "Rules:",
-  "1. Ground factual claims in the numbered search results below and cite them inline as [1], [2], etc.",
-  "2. Write 1-2 sentences giving a direct answer, followed by 3-5 short bullet points highlighting key takeaways, trade-offs, or next steps (~120-180 words total).",
-  "3. If user history context is provided, use it ONLY when genuinely relevant to personalize framing or comparisons; never force-mention unrelated history.",
-  "4. If the provided results are insufficient for a claim, say so briefly instead of guessing.",
-  "5. Output plain markdown-lite text only (paragraphs, '-' bullets, **bold**, and [1] citations). Never output HTML.",
+  "Write a concise Local AI Overview beside Google Search results.",
+  "Give 1-2 direct sentences plus 3 short '-' bullets (~100 words), grounding facts in the numbered results; cite them inline as [1], [2].",
+  "Use history context only if relevant. Plain markdown-lite only, no HTML.",
 ].join("\n");
 
 export function buildResearchPrompts(
