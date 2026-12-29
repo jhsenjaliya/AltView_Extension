@@ -2,7 +2,6 @@ import { languageModel, MODEL_OPTIONS, type Availability, type ModelSession } fr
 import type { ModelRunner, ModelRunSession } from "../../shared/local-ai-protocol";
 
 const SESSION_CREATE_TIMEOUT_MS = 45_000;
-const COLD_LOAD_NOTICE_DELAY_MS = 2_000;
 const FIRST_TOKEN_TIMEOUT_MS = 6_000;
 const PROMPT_FALLBACK_TIMEOUT_MS = 25_000;
 
@@ -196,12 +195,6 @@ export function createDirectLanguageModelRunner(opts: DirectRunnerOptions = {}):
       signal.addEventListener("abort", forwardAbort, { once: true });
 
       let timedOut = false;
-      const coldLoadTimer = setTimeout(() => {
-        if (!createAbort.signal.aborted) {
-          opts.onStatus?.("Loading Chrome's on-device AI… (first search may take 15–30s)");
-        }
-      }, COLD_LOAD_NOTICE_DELAY_MS);
-
       const timeoutTimer = setTimeout(() => {
         timedOut = true;
         createAbort.abort();
@@ -251,7 +244,6 @@ export function createDirectLanguageModelRunner(opts: DirectRunnerOptions = {}):
         }
         throw err;
       } finally {
-        clearTimeout(coldLoadTimer);
         clearTimeout(timeoutTimer);
         signal.removeEventListener("abort", forwardAbort);
       }

@@ -97,7 +97,7 @@ describe("GoogleSearchAdapter Local AI Overview integration", () => {
     vi.restoreAllMocks();
   });
 
-  it("activates Local AI Overview in #myspace-google-side when no native AI Overview exists and cleans up on restore", async () => {
+  it("mounts Local AI Overview only once output streams, and cleans up on restore", async () => {
     const { sentToBg, emitFromBg, disconnect } = installMockChromePort();
     renderGooglePage();
     adapter.configure({ ...DEFAULT_PREFERENCES, googleSearchLocalAiOverview: true });
@@ -112,19 +112,74 @@ describe("GoogleSearchAdapter Local AI Overview integration", () => {
     emitFromBg({ type: "AVAILABILITY", state: "available", historyConnected: false });
     await new Promise((r) => setTimeout(r, 20));
 
-    expect(side?.querySelector("[data-altview-local-ai]")).not.toBeNull();
-    expect(sentToBg.some((m) => m.type === "START" && m.query === "vitest vs jest performance")).toBe(true);
+    // Not mounted while waiting for the model to respond (never shows loading placeholder)
+    const startMsg = sentToBg.find((m) => m.type === "START");
+    expect(startMsg).toBeDefined();
+    expect(side?.querySelector("[data-altview-local-ai]")).toBeNull();
+
+    // Appears as soon as the first chunk streams in
+    const reqId = (startMsg as Extract<LocalAiClientMessage, { type: "START" }>).requestId;
+    emitFromBg({
+      type: "CONTEXT_SUMMARY",
+      requestId: reqId,
+      serpCount: 2,
+      historyItems: [],
+      historyConnected: false,
+      usedHistory: false,
+    });
+    emitFromBg({ type: "CHUNK", requestId: reqId, delta: "Vitest is faster [1].", fullText: "Vitest is faster [1]." });
+    emitFromBg({ type: "DONE", requestId: reqId });
+    await new Promise((r) => setTimeout(r, 20));
+
+    expect(side?.querySelector("[data-altview-local-ai]")?.textContent).toContain("Vitest is faster");
 
     // Regression check: our own <h2>AI Overview</h2> must never trigger native AI Overview self-invalidation
     const reprobe = adapter.probe(document);
     expect(reprobe.status).toBe("eligible");
     expect(reprobe.reason).toBe("transformed");
 
-    // Restore cleanly removes Local AI Overview and sends ABORT
+    // Restore cleanly removes Local AI Overview and sends ABORT if active
     adapter.restore();
     expect(document.querySelector("[data-altview-local-ai]")).toBeNull();
-    expect(sentToBg.some((m) => m.type === "ABORT")).toBe(true);
     expect(disconnect).toHaveBeenCalled();
+  });
+
+  it("hides Local AI Overview completely and restores page when model is downloadable, unavailable, or errors before output", async () => {
+    const { sentToBg, emitFromBg } = installMockChromePort();
+    renderGooglePage();
+    adapter.configure({ ...DEFAULT_PREFERENCES, googleSearchLocalAiOverview: true });
+
+    const probe = adapter.probe(document);
+    expect(probe.status).toBe("eligible");
+    expect(adapter.apply(document, probe)).toBe(true);
+
+    emitFromBg({ type: "AVAILABILITY", state: "downloadable", historyConnected: false });
+    await new Promise((r) => setTimeout(r, 20));
+
+    expect(document.querySelector("[data-altview-local-ai]")).toBeNull();
+    expect(document.getElementById("myspace-google-side")).toBeNull();
+    expect(sentToBg.some((m) => m.type === "START")).toBe(false);
+    // Subsequent probe stays dismissed for the same URL rather than re-mounting in a loop
+    expect(adapter.probe(document).status).toBe("ineligible");
+  });
+
+  it("does not show an error card and tears down side host if generation fails before first chunk", async () => {
+    const { sentToBg, emitFromBg } = installMockChromePort();
+    renderGooglePage();
+    adapter.configure({ ...DEFAULT_PREFERENCES, googleSearchLocalAiOverview: true });
+
+    const probe = adapter.probe(document);
+    expect(adapter.apply(document, probe)).toBe(true);
+    emitFromBg({ type: "AVAILABILITY", state: "available", historyConnected: false });
+    await new Promise((r) => setTimeout(r, 10));
+
+    const startMsg = sentToBg.find((m) => m.type === "START") as Extract<LocalAiClientMessage, { type: "START" }>;
+    emitFromBg({ type: "ERROR", requestId: startMsg.requestId, code: "MODEL_ERROR", message: "Timed out" });
+    await new Promise((r) => setTimeout(r, 10));
+
+    expect(document.querySelector("[data-altview-local-ai]")).toBeNull();
+    expect(document.getElementById("myspace-google-side")).toBeNull();
+    expect(adapter.probe(document).status).toBe("ineligible");
   });
 
   it("yields cleanly and aborts Local AI Overview when a native Google AI Overview streams in late", async () => {
@@ -137,7 +192,10 @@ describe("GoogleSearchAdapter Local AI Overview integration", () => {
     expect(adapter.apply(document, probe)).toBe(true);
 
     emitFromBg({ type: "AVAILABILITY", state: "available", historyConnected: false });
-    await new Promise((r) => setTimeout(r, 20));
+    await new Promise((r) => setTimeout(r, 10));
+    const startMsg = sentToBg.find((m) => m.type === "START") as Extract<LocalAiClientMessage, { type: "START" }>;
+    emitFromBg({ type: "CHUNK", requestId: startMsg.requestId, delta: "Draft...", fullText: "Draft..." });
+    await new Promise((r) => setTimeout(r, 10));
     expect(document.querySelector("[data-altview-local-ai]")).not.toBeNull();
 
     // Native AI Overview arrives late
@@ -156,7 +214,7 @@ describe("GoogleSearchAdapter Local AI Overview integration", () => {
   });
 
   it("places Local AI Overview above #rhs Knowledge Panel when configured 'above', and skips when 'keep-only'", async () => {
-    const { emitFromBg } = installMockChromePort();
+    const { sentToBg, emitFromBg } = installMockChromePort();
     renderGooglePage({ withKnowledgePanel: true });
     adapter.configure({
       ...DEFAULT_PREFERENCES,
@@ -169,7 +227,10 @@ describe("GoogleSearchAdapter Local AI Overview integration", () => {
     expect(adapter.apply(document, probeAbove)).toBe(true);
 
     emitFromBg({ type: "AVAILABILITY", state: "available", historyConnected: false });
-    await new Promise((r) => setTimeout(r, 20));
+    await new Promise((r) => setTimeout(r, 10));
+    const startMsg = sentToBg.find((m) => m.type === "START") as Extract<LocalAiClientMessage, { type: "START" }>;
+    emitFromBg({ type: "CHUNK", requestId: startMsg.requestId, delta: "Overview.", fullText: "Overview." });
+    await new Promise((r) => setTimeout(r, 10));
 
     const rhs = document.getElementById("rhs")!;
     expect(rhs.firstElementChild?.getAttribute("data-altview-local-ai")).toBe("true");

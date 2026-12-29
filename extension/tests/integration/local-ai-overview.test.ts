@@ -81,6 +81,11 @@ describe("Local AI Overview end-to-end integration", () => {
       ],
     };
 
+    let releaseFirstChunk!: () => void;
+    const firstChunkGate = new Promise<void>((resolve) => {
+      releaseFirstChunk = resolve;
+    });
+
     const destroy = vi.fn();
     let turn = 0;
     const runner: ModelRunner = {
@@ -89,6 +94,7 @@ describe("Local AI Overview end-to-end integration", () => {
         async *promptStreaming() {
           turn++;
           if (turn === 1) {
+            await firstChunkGate;
             yield { delta: "**Vitest** is faster ", fullText: "**Vitest** is faster " };
             yield { delta: "than Jest [1].\n- Native ESM support [1]", fullText: "**Vitest** is faster than Jest [1].\n- Native ESM support [1]" };
           } else {
@@ -149,6 +155,11 @@ describe("Local AI Overview end-to-end integration", () => {
     expect(probe.status).toBe("eligible");
     expect(adapter.apply(document, probe)).toBe(true);
 
+    await new Promise((r) => setTimeout(r, 30));
+    // Card stays hidden while model is still initializing / before first output chunk
+    expect(document.querySelector("[data-altview-local-ai]")).toBeNull();
+
+    releaseFirstChunk();
     await new Promise((r) => setTimeout(r, 60));
 
     const card = document.querySelector<HTMLElement>("[data-altview-local-ai]");
@@ -165,6 +176,11 @@ describe("Local AI Overview end-to-end integration", () => {
     input.value = "What about coverage?";
     form.dispatchEvent(new Event("submit", { cancelable: true }));
 
+    await new Promise((r) => setTimeout(r, 30));
+    // Card stays hidden while model is still initializing / before first output chunk
+    expect(document.querySelector("[data-altview-local-ai]")).toBeNull();
+
+    releaseFirstChunk();
     await new Promise((r) => setTimeout(r, 60));
     expect(card?.textContent).toContain("Yes, v8 coverage is built-in");
 

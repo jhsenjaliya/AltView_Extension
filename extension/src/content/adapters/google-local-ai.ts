@@ -1,6 +1,7 @@
 import { languageModel } from "../../shared/language-model";
 import {
   LOCAL_AI_PORT_NAME,
+  type ContextSummaryItem,
   type LocalAiClientMessage,
   type LocalAiServerMessage,
   type ModelRunSession,
@@ -47,14 +48,18 @@ export class GoogleLocalAiController {
   private activeRequestId: string | null = null;
   private activeKind: "overview" | "followup" | null = null;
   private waitingForPrepareRequestId: string | null = null;
+  private pendingContextSummary: {
+    serpCount: number;
+    historyItems: ContextSummaryItem[];
+    historyConnected: boolean;
+    usedHistory: boolean;
+  } | null = null;
   private requestCounter = 0;
   private mounted = false;
   private hiddenByUser = false;
 
   // Direct active-tab LanguageModel runner (preferred over hidden offscreen/SW contexts)
-  private readonly tabRunner = createDirectLanguageModelRunner({
-    onStatus: (msg) => this.view?.updateStatus(msg),
-  });
+  private readonly tabRunner = createDirectLanguageModelRunner();
   private useTabRunner = false;
   private tabSession: ModelRunSession | null = null;
   private tabSessionPromise: Promise<ModelRunSession> | null = null;
@@ -121,6 +126,35 @@ export class GoogleLocalAiController {
     return view;
   }
 
+  private revealViewForStream(): LocalAiOverviewView | null {
+    const isNew = this.view === null;
+    const view = this.ensureView();
+    if (!view) return null;
+    if (isNew) {
+      view.beginOverviewStream();
+    }
+    if (this.pendingContextSummary) {
+      const summary = this.pendingContextSummary;
+      this.pendingContextSummary = null;
+      view.setContextSummary(
+        summary.serpCount,
+        summary.historyItems,
+        summary.historyConnected,
+        summary.usedHistory,
+      );
+    }
+    return view;
+  }
+
+  private dismissSilently(): void {
+    this.pendingContextSummary = null;
+    this.activeRequestId = null;
+    this.activeKind = null;
+    this.view?.destroy();
+    this.view = null;
+    this.opts?.onUnavailable?.();
+  }
+
   private clearPrepareTimer(): void {
     if (this.prepareTimer !== null) {
       clearTimeout(this.prepareTimer);
@@ -148,9 +182,13 @@ export class GoogleLocalAiController {
             return;
           }
           if (!this.useTabRunner && this.activeRequestId) {
-            this.activeRequestId = null;
-            this.activeKind = null;
-            this.view?.renderError("Connection interrupted. Please try again.");
+            if (!this.view) {
+              this.dismissSilently();
+            } else {
+              this.activeRequestId = null;
+              this.activeKind = null;
+              this.view.renderError("Connection interrupted. Please try again.");
+            }
           }
         }
       });
@@ -184,24 +222,13 @@ export class GoogleLocalAiController {
     }
   }
 
-  private handleAvailability(state: "available" | "downloadable" | "downloading" | "unavailable", progress?: number): void {
-    if (state === "unavailable") {
-      this.view?.destroy();
-      this.view = null;
-      this.opts?.onUnavailable?.();
+  private handleAvailability(state: "available" | "downloadable" | "downloading" | "unavailable"): void {
+    // Only show Local AI Overview when the on-device model is actually available & ready
+    if (state !== "available") {
+      this.dismissSilently();
       return;
     }
     this.startSearchLogging();
-    const view = this.ensureView();
-    if (!view) return;
-    if (state === "downloadable") {
-      view.renderDownloadablePrompt();
-      return;
-    }
-    if (state === "downloading") {
-      view.renderDownloading(progress);
-      return;
-    }
     if (this.activeRequestId || this.lastOverviewText) return;
     this.startOverview(true);
   }
@@ -211,7 +238,7 @@ export class GoogleLocalAiController {
 
     if (msg.type === "AVAILABILITY") {
       if (this.useTabRunner) return;
-      this.handleAvailability(msg.state, msg.downloadProgress);
+      this.handleAvailability(msg.state);
       return;
     }
 
@@ -219,30 +246,51 @@ export class GoogleLocalAiController {
 
     if (msg.type === "PREPARED_PROMPT") {
       this.clearPrepareTimer();
-      this.view?.setContextSummary(
-        msg.serpCount,
-        msg.historyItems,
-        msg.historyConnected,
-        msg.usedHistory,
-      );
+      const summary = {
+        serpCount: msg.serpCount,
+        historyItems: msg.historyItems,
+        historyConnected: msg.historyConnected,
+        usedHistory: msg.usedHistory,
+      };
+      if (this.view) {
+        this.view.setContextSummary(
+          summary.serpCount,
+          summary.historyItems,
+          summary.historyConnected,
+          summary.usedHistory,
+        );
+      } else {
+        this.pendingContextSummary = summary;
+      }
       void this.runTabOverview(msg.requestId, msg.systemPrompt, msg.userPrompt);
       return;
     }
 
     if (msg.type === "CONTEXT_SUMMARY") {
-      this.view?.setContextSummary(
-        msg.serpCount,
-        msg.historyItems,
-        msg.historyConnected,
-        msg.usedHistory,
-      );
+      const summary = {
+        serpCount: msg.serpCount,
+        historyItems: msg.historyItems,
+        historyConnected: msg.historyConnected,
+        usedHistory: msg.usedHistory,
+      };
+      if (this.view) {
+        this.view.setContextSummary(
+          summary.serpCount,
+          summary.historyItems,
+          summary.historyConnected,
+          summary.usedHistory,
+        );
+      } else {
+        this.pendingContextSummary = summary;
+      }
       return;
     }
 
     if (msg.type === "CHUNK") {
       if (this.activeKind === "overview") {
+        if (!msg.fullText.trim() && !this.view) return;
         this.lastOverviewText = msg.fullText;
-        this.view?.updateOverviewText(msg.fullText, this.serpResults);
+        this.revealViewForStream()?.updateOverviewText(msg.fullText, this.serpResults);
       } else if (this.activeKind === "followup") {
         this.view?.updateFollowUpAnswer(msg.fullText, this.serpResults);
       }
@@ -251,7 +299,11 @@ export class GoogleLocalAiController {
 
     if (msg.type === "DONE") {
       if (this.activeKind === "overview") {
-        this.view?.finishOverviewStream();
+        if (!this.view) {
+          this.dismissSilently();
+          return;
+        }
+        this.view.finishOverviewStream();
       } else if (this.activeKind === "followup") {
         this.view?.finishFollowUpStream();
       }
@@ -262,7 +314,11 @@ export class GoogleLocalAiController {
 
     if (msg.type === "ERROR") {
       this.clearPrepareTimer();
-      this.view?.renderError(msg.message);
+      if (!this.view) {
+        this.dismissSilently();
+        return;
+      }
+      this.view.renderError(msg.message);
       this.activeRequestId = null;
       this.activeKind = null;
     }
@@ -284,7 +340,12 @@ export class GoogleLocalAiController {
         ...this.paaQuestions.map((question) => ({ kind: "paa" as const, question })),
       ],
     );
-    this.view?.setContextSummary(this.serpResults.length, [], false, false);
+    const summary = { serpCount: this.serpResults.length, historyItems: [], historyConnected: false, usedHistory: false };
+    if (this.view) {
+      this.view.setContextSummary(summary.serpCount, summary.historyItems, summary.historyConnected, summary.usedHistory);
+    } else {
+      this.pendingContextSummary = summary;
+    }
     void this.runTabOverview(requestId, systemPrompt, userPrompt);
   }
 
@@ -322,26 +383,38 @@ export class GoogleLocalAiController {
       let emitted = false;
       for await (const { fullText } of session.promptStreaming(userPrompt, abort.signal)) {
         if (abort.signal.aborted || !this.mounted || this.activeRequestId !== requestId) return;
-        if (fullText.trim()) emitted = true;
-        this.lastOverviewText = fullText;
-        this.view?.updateOverviewText(fullText, this.serpResults);
+        if (fullText.trim()) {
+          emitted = true;
+          this.lastOverviewText = fullText;
+          this.revealViewForStream()?.updateOverviewText(fullText, this.serpResults);
+        }
       }
       if (!abort.signal.aborted && this.mounted && this.activeRequestId === requestId) {
         if (!emitted) {
-          this.view?.renderError("On-device AI returned an empty response. Try clicking ↻ to regenerate.");
+          if (!this.view) {
+            this.dismissSilently();
+          } else {
+            this.view.renderError("On-device AI returned an empty response. Try clicking ↻ to regenerate.");
+            this.activeRequestId = null;
+            this.activeKind = null;
+          }
         } else {
           this.view?.finishOverviewStream();
+          this.activeRequestId = null;
+          this.activeKind = null;
         }
-        this.activeRequestId = null;
-        this.activeKind = null;
       }
     } catch (error) {
       if (abort.signal.aborted || !this.mounted || this.activeRequestId !== requestId) return;
       console.warn("[AltView LocalAI] tab overview failed:", error);
-      const msg = error instanceof Error ? error.message : "Failed to generate Local AI Overview.";
-      this.view?.renderError(msg, { showSettings: msg.includes("Settings") || msg.includes("timed out") });
-      this.activeRequestId = null;
-      this.activeKind = null;
+      if (!this.view) {
+        this.dismissSilently();
+      } else {
+        const msg = error instanceof Error ? error.message : "Failed to generate Local AI Overview.";
+        this.view.renderError(msg, { showSettings: msg.includes("Settings") || msg.includes("timed out") });
+        this.activeRequestId = null;
+        this.activeKind = null;
+      }
     } finally {
       if (this.tabAbort === abort) this.tabAbort = null;
     }
@@ -423,22 +496,23 @@ export class GoogleLocalAiController {
 
   private startOverview(useHistory: boolean): void {
     if (!this.doc || !this.mounted) return;
-    const view = this.ensureView();
-    if (!view) return;
 
     this.abortActive();
     const { serpResults, paaQuestions } = extractSerpEvidence(this.doc);
     this.serpResults = serpResults;
     this.paaQuestions = paaQuestions;
     this.lastOverviewText = "";
+    this.pendingContextSummary = null;
 
     const requestId = `req-${++this.requestCounter}`;
     this.activeRequestId = requestId;
     this.activeKind = "overview";
-    view.beginOverviewStream();
+    // Only show streaming status immediately when regenerating inside an already-visible card
+    if (this.view) {
+      this.view.beginOverviewStream();
+    }
 
     if (this.useTabRunner) {
-      // Pre-warm Chrome's LanguageModel session in parallel with background history gathering
       this.prewarmTabSession();
       this.waitingForPrepareRequestId = requestId;
       this.prepareTimer = setTimeout(() => {
@@ -474,9 +548,13 @@ export class GoogleLocalAiController {
       incognito: isIncognitoContext(),
     });
     if (!posted) {
-      this.activeRequestId = null;
-      this.activeKind = null;
-      view.renderError("Could not connect to on-device AI. Please reload the page.");
+      if (!this.view) {
+        this.dismissSilently();
+      } else {
+        this.activeRequestId = null;
+        this.activeKind = null;
+        this.view.renderError("Could not connect to on-device AI. Please reload the page.");
+      }
     }
   }
 
@@ -574,6 +652,7 @@ export class GoogleLocalAiController {
     }
     this.activeRequestId = null;
     this.activeKind = null;
+    this.pendingContextSummary = null;
     if (this.port) {
       try {
         this.port.disconnect();

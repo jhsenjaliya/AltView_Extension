@@ -211,6 +211,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
   private knowledgePanelMode: UserPreferences["googleSearchKnowledgePanelMode"] = "above";
   private localAiController: GoogleLocalAiController | null = null;
   private localAiSettleMs: number | undefined;
+  private localAiDismissedHref: string | null = null;
   private detachNativeClickTracker: (() => void) | null = null;
   private detachTimeFilterListener: (() => void) | null = null;
   private detachAuxiliaryLayout: (() => void) | null = null;
@@ -323,6 +324,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
       this.maximizeContentSpace = maximizeContentSpace;
       this.localAiOverviewEnabled = localAiOverview;
       this.knowledgePanelMode = knowledgePanelMode;
+      this.localAiDismissedHref = null;
     }
   }
 
@@ -1124,6 +1126,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
       if (this.doc) this.heal?.newPage();
       this.doc = doc;
       this.lastHref = href;
+      this.localAiDismissedHref = null;
       this.roleElements = {};
       this.expander.reset();
       if (!this.transformed && !this.ledger.isActive()) {
@@ -1132,6 +1135,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
       }
     } else if (href !== this.lastHref) {
       this.lastHref = href;
+      this.localAiDismissedHref = null;
       this.lastDecline = null;
       this.expander.reset();
       delete doc.documentElement.dataset.myspaceAiOverviewExpanded;
@@ -1411,6 +1415,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
 
   private canUseLocalAiOverview(doc: Document): boolean {
     if (!this.localAiOverviewEnabled) return false;
+    if (this.localAiDismissedHref === (doc.location?.href ?? "")) return false;
     if (typeof chrome === "undefined" || typeof chrome.runtime?.connect !== "function") return false;
     if (!extractSearchQuery(doc)) return false;
     const nativePanel = this.nativeSidePanel(doc);
@@ -1439,13 +1444,17 @@ export class GoogleSearchAdapter implements SiteAdapter {
   private mountLocalAi(doc: Document, container: HTMLElement): void {
     this.localAiController?.unmount();
     const controller = new GoogleLocalAiController();
+    const mountHref = doc.location?.href ?? "";
     controller.mount(doc, container, {
       prepend: true,
       recordCreated: (el) => this.ledger.recordCreatedElement(el),
       settleMs: this.localAiSettleMs,
       onUnavailable: () => {
-        if (this.localAiController === controller && !this.sideSections.size && !this.relatedModules.size) {
-          this.restore();
+        if (this.localAiController === controller) {
+          this.localAiDismissedHref = mountHref;
+          if (!this.sideSections.size && !this.relatedModules.size) {
+            this.restore();
+          }
         }
       },
     });
