@@ -420,6 +420,31 @@ export class SitePreferencesController {
     return !error;
   }
 
+  /** True while the Google Search settings are on show. */
+  get showsGoogleOptions(): boolean { return this.googleSection; }
+
+  /** On-device AI settings are not tied to a website, so they stay usable whichever one is selected. */
+  private renderOnDeviceAi(): void {
+    const mode = this.prefs.googleSearchLocalAiKeepWarmMode;
+    const container = document.getElementById("googleSearchLocalAiKeepWarmMode");
+    if (container) {
+      container.dataset.value = mode;
+      for (const button of container.querySelectorAll<HTMLButtonElement>("[data-warm-mode]")) {
+        const active = button.getAttribute("data-warm-mode") === mode;
+        button.classList.toggle("active", active);
+        button.setAttribute("aria-pressed", String(active));
+        button.disabled = false;
+      }
+    }
+    const wrap = document.getElementById("localAiKeepWarmMinutesWrap");
+    if (wrap) wrap.hidden = mode !== "interval";
+    const minutes = document.getElementById("googleSearchLocalAiKeepWarmMinutes") as HTMLInputElement | null;
+    if (minutes) {
+      minutes.value = String(this.prefs.googleSearchLocalAiKeepWarmMinutes);
+      minutes.disabled = mode !== "interval";
+    }
+  }
+
   private addSite(): void {
     if (!this.validate()) return;
     const input = document.getElementById("newSiteDomain") as HTMLInputElement | null;
@@ -440,6 +465,7 @@ export class SitePreferencesController {
 
   private render(updateControls = true): void {
     if (!this.loaded) return;
+    this.renderOnDeviceAi();
     const selectedBefore = this.selector.value;
     const emptyOption = document.createElement("option");
     emptyOption.value = "";
@@ -571,23 +597,6 @@ export class SitePreferencesController {
       );
     }
     const localAiDisabled = googleDisabled || !this.prefs.googleSearchLocalAiOverview;
-    if (document.getElementById("googleSearchLocalAiKeepWarmMode")) {
-      renderSegmented(
-        "googleSearchLocalAiKeepWarmMode",
-        "warm-mode",
-        this.prefs.googleSearchLocalAiKeepWarmMode,
-        localAiDisabled,
-      );
-    }
-    const warmMinutesWrap = document.getElementById("localAiKeepWarmMinutesWrap");
-    const warmMinutesInput = document.getElementById("googleSearchLocalAiKeepWarmMinutes") as HTMLInputElement | null;
-    if (warmMinutesWrap) {
-      warmMinutesWrap.hidden = this.prefs.googleSearchLocalAiKeepWarmMode !== "interval";
-    }
-    if (warmMinutesInput) {
-      warmMinutesInput.value = String(this.prefs.googleSearchLocalAiKeepWarmMinutes);
-      warmMinutesInput.disabled = localAiDisabled || this.prefs.googleSearchLocalAiKeepWarmMode !== "interval";
-    }
     const cacheSelect = document.getElementById("googleSearchLocalAiCacheTtlMinutes") as HTMLSelectElement | null;
     if (cacheSelect) {
       cacheSelect.value = String(this.prefs.googleSearchLocalAiCacheTtlMinutes);

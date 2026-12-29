@@ -21,7 +21,7 @@ AltView rearranges Google Search results and lets you create a personal layout f
 - **Local search log and optional Chrome browsing history.** While **Local AI Overview** is enabled
   (and outside Incognito windows), AltView keeps a bounded local search and click log (up to 500
   entries or 90 days) in `chrome.storage.local` so your on-device overview can reflect recent
-  research threads. If you explicitly opt into **Use Chrome browsing history** in the Configuration
+  research threads. If you explicitly opt into **Use history to improve results** in the Configuration
   Center, AltView requests Chrome's optional `history` permission to search recent page titles
   locally for relevance. Neither the local search log nor your Chrome browsing history is ever
   synced or transmitted to any server. Both reading and writing history are disabled in Incognito
@@ -64,7 +64,7 @@ including the Limited Use requirements.
 - Turn the layout off for Google with **Search split view**.
 - Choose **Original website** to pause the layout for the current page, or use Chrome’s extension settings to control site access.
 - Rename or delete saved layouts in the Configuration Center.
-- Turn off **Local AI Overview**, disconnect **Use Chrome browsing history**, or click **Clear search history** in the Configuration Center at any time.
+- Turn off **Local AI Overview**, turn off **Use history to improve results**, or click **Clear search history** in the Configuration Center at any time.
 - Turn off **Diagnostic reporting** in the Configuration Center to stop all PostHog diagnostic and usage requests. PostHog reports never include search queries, browsing history, or AI prompts.
 - Uninstall AltView to remove it and its local settings from your browser. If you use Chrome
   Sync, you can manage synced data in your Google Account’s Chrome Sync settings.

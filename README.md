@@ -29,7 +29,7 @@ Website: <https://jhsenjaliya.github.io/AltView/> · Privacy policy: <https://jh
   them.
 - **Fewer duplicate links.** Google's separate AI source cards are hidden by default; the
   sources stay linked inside the AI Overview. You can show them again.
-- **Slightly compact results.** Result text is a little smaller by default so more fits on
+- **Compact results, if you want them.** A smaller result text option fits more on
   screen; you can return to Google's native size.
 - **Optional wider layout.** "Maximize content space" shifts the results and header left to give
   the side column more room. Off by default.
@@ -52,13 +52,13 @@ Every change saves immediately and applies to open Google tabs live; there is no
 | **Website** | `google.com`. One setting covers every Google Search domain (google.co.uk, google.de, …). It is preselected when the active tab is a Google page. | — |
 | **Alternate site view** | Turns the rearranged layout on or off for the selected site. | On |
 | **Google Search AI Overview** | Left / Right | Right |
-| **Extra sections** | Side column / Tools row dropdowns / Keep in search results | Side column |
+| **Extract non-link results** | Side column / Tools row dropdowns / Keep in search results | Side column |
 | **AI source cards** | Hide separate source cards / Show native source cards | Hide |
-| **Search result text** | Slightly compact / Native Google size | Slightly compact |
+| **Search result text** | Slightly compact / Native Google size | Native Google size |
 | **Maximize content space** | On / Off | Off |
 | **Local AI Overview** | On / Off | On |
 | **Knowledge Panel** | Show above / Keep only | Show above |
-| **Use Chrome browsing history** | On / Off (optional `history` permission) | Off |
+| **Use history to improve results** | On / Off (optional `history` permission) | Off |
 
 The Google layout options appear whenever `google.com` is selected.
 

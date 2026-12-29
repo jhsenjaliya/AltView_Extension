@@ -159,7 +159,7 @@ describe("Local AI Overview end-to-end integration", () => {
     // Card reserves space immediately once qualified while model is loading/synthesizing
     const reservedCard = document.querySelector<HTMLElement>("[data-altview-local-ai]");
     expect(reservedCard).not.toBeNull();
-    expect(reservedCard?.textContent).toMatch(/Checking on-device AI readiness|Loading on-device AI model|Synthesizing results on-device/);
+    expect(reservedCard?.textContent).toMatch(/Checking on-device AI readiness|On-device model ready/);
     expect(document.getElementById("altview-local-ai-overview-styles")?.textContent).toContain("min-height: 312px;");
 
     releaseFirstChunk();

@@ -38,6 +38,8 @@ export interface CachedLocalAiOverview {
 export interface MountLocalAiOptions {
   prepend?: boolean;
   recordCreated: (el: HTMLElement) => void;
+  /** Called each time the overview card is inserted into the page. */
+  onViewMounted?: (card: HTMLElement) => void;
   settleMs?: number;
   onUnavailable?: (reason: LocalAiUnavailableReason) => void;
   cached?: CachedLocalAiOverview | null;
@@ -232,6 +234,7 @@ export class GoogleLocalAiController {
       this.container.appendChild(view.root);
     }
     this.view = view;
+    this.opts.onViewMounted?.(view.root);
     return view;
   }
 
@@ -509,7 +512,7 @@ export class GoogleLocalAiController {
     this.tabSessionPromise = null;
 
     try {
-      this.view?.updateStatus("Loading on-device AI model…");
+      this.view?.updateStatus("On-device model ready · Loading it…");
       const session = pendingSession
         ? await pendingSession
         : await this.tabRunner.createSession(systemPrompt, abort.signal);
@@ -520,7 +523,7 @@ export class GoogleLocalAiController {
       }
       this.tabSession = session;
 
-      this.view?.updateStatus("Synthesizing results on-device…");
+      this.view?.updateStatus("On-device model ready · Synthesizing results…");
       let emitted = false;
       for await (const { fullText } of session.promptStreaming(userPrompt, abort.signal)) {
         if (abort.signal.aborted || !this.mounted || this.activeRequestId !== requestId) return;
@@ -664,7 +667,7 @@ export class GoogleLocalAiController {
     this.revealViewForStream()?.beginOverviewStream("Checking on-device AI readiness…");
 
     if (this.useTabRunner) {
-      this.view?.updateStatus("Loading on-device AI model…");
+      this.view?.updateStatus("On-device model ready · Loading it…");
       this.prewarmTabSession();
       this.waitingForPrepareRequestId = requestId;
       this.prepareTimer = setTimeout(() => {

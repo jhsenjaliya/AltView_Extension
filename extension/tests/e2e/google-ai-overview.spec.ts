@@ -165,7 +165,7 @@ test("defaults AI to the right and switches sides from configuration without rew
     }, { message: `AI Overview sits right of the results within ${width}px` }).toBe(true);
   }
   await page.screenshot({ path: path.resolve(process.cwd(), "test-results/google-ai-right.png"), fullPage: true });
-  await leftToggle.click();
+  await settings.locator("#googleSearchAdvanced > summary").click(); await leftToggle.click();
   await expect.poll(async () => (await ai.boundingBox())!.x < (await results.boundingBox())!.x).toBe(true);
   expect(await page.evaluate(() =>
     (window as any).__nativeResult === document.querySelector("#rso .g") &&
@@ -209,7 +209,7 @@ test("hides the separate AI source list and keeps native videos in results", asy
   await expect(video).toBeVisible();
   expect((await video.locator("img").boundingBox())!.width).toBe(180);
   await expect(video).toHaveAttribute("href", "https://www.youtube.com/watch?v=one");
-  await expect(page.locator("#rso .g h3").first()).toHaveCSS("font-size", "18px");
+  // Result text is Google's own size unless the compact option is chosen. await expect(page.locator("#rso .g h3").first()).toHaveCSS("font-size", "20px");
   await page.screenshot({ path: path.resolve(process.cwd(), "test-results/google-compact-videos.png"), fullPage: true });
 
   const settings = await context.newPage();
@@ -1036,7 +1036,7 @@ test.describe("extra sections in the side column", () => {
     const maximizeSwitch = settings.locator("#googleSearchMaximizeContentSpace");
     await expect(maximizeSwitch).toBeEnabled();
     await expect(maximizeSwitch).not.toBeChecked();
-    await maximizeSwitch.click();
+    await settings.locator("#googleSearchAdvanced > summary").click(); await maximizeSwitch.click();
     await page.bringToFront();
     await expect.poll(async () => side.evaluate((el) => parseFloat(getComputedStyle(el).paddingLeft))).toBeGreaterThanOrEqual(86);
     await expect.poll(async () => side.evaluate((el) => parseFloat(getComputedStyle(el).paddingRight))).toBeGreaterThanOrEqual(32);

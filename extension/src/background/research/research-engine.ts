@@ -245,7 +245,7 @@ export function createResearchPortHandler(
           type: "STATUS",
           requestId: msg.requestId,
           phase: "loading",
-          message: "Loading on-device AI model…",
+          message: "On-device model ready · Loading it…",
         });
         // Gather evidence and create/clone the model session in parallel for lower TTFT
         const sessionPromise = pool.acquire(SYSTEM_PROMPT, abort.signal);
@@ -287,7 +287,7 @@ export function createResearchPortHandler(
           type: "STATUS",
           requestId: msg.requestId,
           phase: "synthesizing",
-          message: "Synthesizing results on-device…",
+          message: "On-device model ready · Synthesizing results…",
         });
 
         let emitted = false;

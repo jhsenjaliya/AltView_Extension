@@ -72,16 +72,20 @@ export function buildQueryCacheKey(query: string, useHistory: boolean): string {
   return `${normalized}|${useHistory ? "h" : "n"}`;
 }
 
-async function readCacheMap(): Promise<CacheMap> {
+/**
+ * The cache, or null when this context may not use session storage: content scripts can see the API,
+ * but its calls are refused there, so they go through the background worker instead.
+ */
+async function readCacheMap(): Promise<CacheMap | null> {
   const area = sessionStorageArea();
-  if (!area) return {};
+  if (!area) return null;
   try {
     const raw = await area.get(LOCAL_AI_QUERY_CACHE_KEY);
     const value = raw?.[LOCAL_AI_QUERY_CACHE_KEY];
     if (!value || typeof value !== "object" || Array.isArray(value)) return {};
     return value as CacheMap;
   } catch {
-    return {};
+    return null;
   }
 }
 
@@ -113,7 +117,8 @@ export async function readCachedOverview(
   if (isIncognitoContext() || ttlMinutes <= 0) return null;
   const key = buildQueryCacheKey(query, useHistory);
   if (key.startsWith("|")) return null;
-  if (!sessionStorageArea()) {
+  const map = await readCacheMap();
+  if (!map) {
     const res = await sendCacheMessage<{ entry?: StoredLocalAiCacheEntry | null }>({
       action: "get",
       query,
@@ -123,7 +128,6 @@ export async function readCachedOverview(
     });
     return res?.entry ?? null;
   }
-  const map = await readCacheMap();
   const entry = map[key];
   if (!entry || typeof entry.text !== "string" || !entry.text.trim()) return null;
   const ttlMs = ttlMinutes * 60_000;
@@ -145,7 +149,8 @@ export async function writeCachedOverview(
   if (isIncognitoContext() || ttlMinutes <= 0 || !entry.text.trim()) return;
   const key = buildQueryCacheKey(query, useHistory);
   if (key.startsWith("|")) return;
-  if (!sessionStorageArea()) {
+  const map = await readCacheMap();
+  if (!map) {
     await sendCacheMessage({
       action: "set",
       query,
@@ -156,7 +161,6 @@ export async function writeCachedOverview(
     });
     return;
   }
-  const map = await readCacheMap();
   map[key] = { ...entry, cachedAt: now };
   await writeCacheMap(pruneMap(map));
 }
@@ -165,11 +169,11 @@ export async function deleteCachedOverview(query: string, useHistory: boolean): 
   if (isIncognitoContext()) return;
   const key = buildQueryCacheKey(query, useHistory);
   if (key.startsWith("|")) return;
-  if (!sessionStorageArea()) {
+  const map = await readCacheMap();
+  if (!map) {
     await sendCacheMessage({ action: "delete", query, useHistory });
     return;
   }
-  const map = await readCacheMap();
   if (!(key in map)) return;
   delete map[key];
   await writeCacheMap(map);

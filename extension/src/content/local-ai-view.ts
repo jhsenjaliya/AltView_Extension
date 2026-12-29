@@ -15,6 +15,7 @@ const STYLE_ID = "altview-local-ai-overview-styles";
 
 const COMPONENT_CSS = `
 .altview-local-ai-card {
+  position: relative;
   box-sizing: border-box;
   width: 100%;
   margin: 0 0 20px 0;

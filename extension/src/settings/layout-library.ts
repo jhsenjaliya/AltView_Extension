@@ -195,6 +195,8 @@ export class LayoutLibrary {
     element("layoutDomainBuiltIn").hidden = !builtIn;
     element("layoutDomainYours").hidden = !entries.length;
     element("builtInLayoutScope").hidden = !builtIn;
+    // On the current Google Search page the view buttons above already switch AI Split view.
+    element("builtInLayoutRow").hidden = current && siteOn && this.sites.showsGoogleOptions;
     element("builtInLayoutActive").hidden = !current || originalActive || !bundledActive || customActive || this.editing;
     element("currentLayoutContext").hidden = !current || (!hasChoice && !view?.paused);
     element("layoutBrowsing").hidden = !this.current || current || !selected;

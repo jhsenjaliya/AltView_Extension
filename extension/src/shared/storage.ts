@@ -375,7 +375,7 @@ function sanitizePreferences(input: StoredUserPreferences): UserPreferences {
       typeof input.googleSearchAutoExpandAiOverview === "boolean"
         ? input.googleSearchAutoExpandAiOverview
         : DEFAULT_PREFERENCES.googleSearchAutoExpandAiOverview,
-    googleSearchResultDensity: input.googleSearchResultDensity === "native" ? "native" : "compact",
+    googleSearchResultDensity: input.googleSearchResultDensity === "compact" ? "compact" : "native",
     googleSearchMaximizeContentSpace:
       typeof input.googleSearchMaximizeContentSpace === "boolean"
         ? input.googleSearchMaximizeContentSpace

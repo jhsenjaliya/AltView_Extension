@@ -115,6 +115,8 @@ const AI_OVERVIEW_MAX_TEXT_WIDTH_PX = 720;
 
 // Widest the side column of extra sections grows; Google designs those sections for 652px.
 const SIDE_COLUMN_MAX_WIDTH_PX = 600;
+// The smallest gap a widened on-device card leaves to the viewport edge or the column divider.
+const LOCAL_AI_CARD_EDGE_MARGIN_PX = 24;
 const SIDE_COLUMN_INNER_PADDING_PX = 56;
 const SIDE_COLUMN_EDGE_PADDING_PX = 32;
 const SIDE_COLUMN_DIVIDER_INSET_PX = 16;
@@ -230,7 +232,12 @@ export class GoogleSearchAdapter implements SiteAdapter {
   private localAiDismissedHref: string | null = null;
   private localAiCache: { href: string; entry: CachedLocalAiOverview } | null = null;
   private aiOverviewWidthPx: number | null = null;
-  private initialAutoOverviewWidthPx: number | null = null;
+  // The drag preview and a not-yet-stored commit are kept apart from the saved width: every runtime cycle
+  // re-reads preferences, and a difference there is treated as a settings change that rebuilds the layout.
+  private previewWidthPx: number | null = null;
+  private pendingWidth: { from: number | null; to: number | null } | null = null;
+  /** The on-device card's width as first laid out; it keeps that size when the window grows. */
+  private autoCardWidthPx: number | null = null;
   private resizeHandles: GoogleAiResizeHandles | null = null;
   private lastAppliedViewportWidth = 0;
   private detachNativeClickTracker: (() => void) | null = null;
@@ -315,7 +322,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
     const relatedPopup = prefs.googleSearchRelatedSearchesPopup !== false;
     const timeFilter = prefs.googleSearchTimeFilter !== false;
     const autoExpand = prefs.googleSearchAutoExpandAiOverview !== false;
-    const density = prefs.googleSearchResultDensity === "native" ? "native" : "compact";
+    const density = prefs.googleSearchResultDensity === "compact" ? "compact" : "native";
     const maximizeContentSpace = prefs.googleSearchMaximizeContentSpace === true;
     const localAiOverview = prefs.googleSearchLocalAiOverview !== false;
     const localAiCacheTtlMinutes =
@@ -325,10 +332,15 @@ export class GoogleSearchAdapter implements SiteAdapter {
         : 60;
     this.localAiCacheTtlMinutes = localAiCacheTtlMinutes;
     const knowledgePanelMode = prefs.googleSearchKnowledgePanelMode === "keep-only" ? "keep-only" : "above";
-    const overviewWidthPx =
+    let overviewWidthPx =
       typeof prefs.googleSearchAiOverviewWidthPx === "number" && Number.isFinite(prefs.googleSearchAiOverviewWidthPx)
         ? prefs.googleSearchAiOverviewWidthPx
         : null;
+    if (this.pendingWidth) {
+      // Preferences read before our own save landed still hold the old width.
+      if (overviewWidthPx === this.pendingWidth.from) overviewWidthPx = this.pendingWidth.to;
+      else this.pendingWidth = null;
+    }
     const othersUnchanged = sections === this.sectionsPlacement &&
       relatedPopup === this.relatedSearchesPopup &&
       timeFilter === this.timeFilterEnabled &&
@@ -339,8 +351,8 @@ export class GoogleSearchAdapter implements SiteAdapter {
     if (overviewWidthPx !== this.aiOverviewWidthPx && side === this.aiOverviewSide && othersUnchanged) {
       this.aiOverviewWidthPx = overviewWidthPx;
       if (this.transformed && this.doc && this.panes?.overview?.isConnected) {
-        if (overviewWidthPx !== null) {
-          this.applyCustomOverviewWidth(this.doc, overviewWidthPx);
+        if (overviewWidthPx !== null || this.localAiCard()) {
+          this.applyOverviewWidth(this.doc);
         } else {
           this.restore();
           this.invalidate?.();
@@ -369,7 +381,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
       this.localAiOverviewEnabled = localAiOverview;
       this.knowledgePanelMode = knowledgePanelMode;
       this.aiOverviewWidthPx = overviewWidthPx;
-      this.initialAutoOverviewWidthPx = null;
+      this.autoCardWidthPx = null;
       this.localAiDismissedHref = null;
       if (!localAiOverview) this.stopModelPreparation();
     }
@@ -995,12 +1007,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
       const recenter = () => {
         const left = this.leftOverviewPane === railHost;
         this.centerLayout(doc, rcnt, left ? railHost : centerCol, left ? centerCol : railHost);
-        if (this.aiOverviewWidthPx !== null) {
-          this.applyCustomOverviewWidth(doc, this.aiOverviewWidthPx);
-        } else {
-          this.pin?.sync();
-          this.resizeHandles?.sync();
-        }
+        this.applyOverviewWidth(doc);
       };
       recenter();
       win.addEventListener("resize", recenter, { passive: true });
@@ -1122,6 +1129,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
   private teardown(): RestoreOutcome {
     this.resizeHandles?.destroy();
     this.resizeHandles = null;
+    this.previewWidthPx = null;
     this.lastAppliedViewportWidth = 0;
     this.stopModelPreparation();
     this.localAiController?.unmount();
@@ -1207,6 +1215,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
       this.lastHref = href;
       this.localAiDismissedHref = null;
       this.localAiCache = null;
+      this.autoCardWidthPx = null;
       this.stopModelPreparation();
       this.lastDecline = null;
       this.expander.reset();
@@ -1437,19 +1446,15 @@ export class GoogleSearchAdapter implements SiteAdapter {
       if (win && win.innerWidth > 0 && win.innerWidth !== this.lastAppliedViewportWidth) {
         const prevWidth = this.lastAppliedViewportWidth;
         this.lastAppliedViewportWidth = win.innerWidth;
-        if (this.aiOverviewWidthPx !== null) {
-          this.applyCustomOverviewWidth(doc, this.aiOverviewWidthPx);
-        } else if (this.recenterLayout) {
+        if (this.recenterLayout) {
           this.recenterLayout();
         } else {
-          if (this.initialAutoOverviewWidthPx !== null && this.sideHost?.isConnected) {
-            this.ledger.setStyle(this.sideHost, "max-width", `${this.initialAutoOverviewWidthPx}px`, "important");
-          }
-          if (prevWidth > 0 && Math.abs(win.innerWidth - prevWidth) >= 20 && this.mode === "ai-overview") {
+          if (this.requestedWidthPx() === null && prevWidth > 0 &&
+            Math.abs(win.innerWidth - prevWidth) >= 20 && this.mode === "ai-overview") {
             this.invalidate?.();
             return;
           }
-          this.resizeHandles?.sync();
+          this.applyOverviewWidth(doc);
         }
       }
       this.pin?.sync();
@@ -1574,6 +1579,11 @@ export class GoogleSearchAdapter implements SiteAdapter {
     controller.mount(doc, container, {
       prepend: true,
       recordCreated: (el) => this.ledger.recordCreatedElement(el),
+      onViewMounted: (card) => {
+        if (this.doc !== doc) return;
+        this.attachOverviewResizeHandles(doc, card, true);
+        this.applyOverviewWidth(doc);
+      },
       settleMs: this.localAiSettleMs,
       cacheTtlMinutes: this.localAiCacheTtlMinutes,
       cached: this.localAiCache?.href === mountHref ? this.localAiCache.entry : null,
@@ -1605,7 +1615,6 @@ export class GoogleSearchAdapter implements SiteAdapter {
     if (wantLocalAi && nativePanel) {
       this.sectionTarget = this.sectionsPlacement === "results" ? null : "edge";
       this.moveRelatedSearches(doc);
-      this.mountLocalAi(doc, nativePanel);
       const centerCol = this.roleElement(doc, "centerColumn");
       const rcnt = this.roleElement(doc, "resultsGrid") ?? centerCol?.parentElement ?? null;
       const win = doc.defaultView;
@@ -1626,18 +1635,14 @@ export class GoogleSearchAdapter implements SiteAdapter {
         this.stopCentering();
         const recenter = () => {
           this.centerLayout(doc, rcnt, centerCol, nativePanel);
-          if (this.aiOverviewWidthPx !== null) {
-            this.applyCustomOverviewWidth(doc, this.aiOverviewWidthPx);
-          } else {
-            this.resizeHandles?.sync();
-          }
+          this.applyOverviewWidth(doc);
         };
         recenter();
         win.addEventListener("resize", recenter, { passive: true });
         this.detachRecenterListener = () => win.removeEventListener("resize", recenter);
         this.recenterLayout = recenter;
       }
-      this.attachOverviewResizeHandles(doc, nativePanel);
+      this.mountLocalAi(doc, nativePanel);
     } else if ((this.sectionsPlacement === "side" || wantLocalAi) && this.canUseSideColumn(doc)) {
       this.sectionTarget = this.sectionsPlacement === "side" ? "side" : null;
       // Related searches take their Tools row dropdown; the other sections fill the free right side.
@@ -1652,7 +1657,6 @@ export class GoogleSearchAdapter implements SiteAdapter {
         }
         if (wantLocalAi) {
           this.mountLocalAi(doc, host);
-          this.attachOverviewResizeHandles(doc, host);
         }
         if (hasSideSections) {
           this.placeSideSections(doc);
@@ -1724,9 +1728,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
       this.ledger.setStyle(host, "align-self", "start", "important");
       this.ledger.setStyle(host, "min-width", "0", "important");
       this.ledger.setStyle(host, "width", "100%", "important");
-      const autoMax = this.initialAutoOverviewWidthPx !== null
-        ? `${this.initialAutoOverviewWidthPx}px`
-        : (!placeLeft && this.maximizeContentSpace ? "none" : `${maxWidthPx}px`);
+      const autoMax = !placeLeft && this.maximizeContentSpace ? "none" : `${maxWidthPx}px`;
       this.ledger.setStyle(host, "max-width", autoMax, "important");
       this.ledger.setStyle(host, "margin-left", "0", "important");
       if (placeLeft) {
@@ -1746,26 +1748,12 @@ export class GoogleSearchAdapter implements SiteAdapter {
       if (this.maximizeContentSpace) {
         const recenter = () => {
           this.centerLayout(doc, rcnt, placeLeft ? host : centerCol, placeLeft ? centerCol : host);
-          if (this.aiOverviewWidthPx !== null) {
-            this.applyCustomOverviewWidth(doc, this.aiOverviewWidthPx);
-          } else {
-            if (this.initialAutoOverviewWidthPx !== null) {
-              this.ledger.setStyle(host, "max-width", `${this.initialAutoOverviewWidthPx}px`, "important");
-            }
-            this.resizeHandles?.sync();
-          }
+          this.applyOverviewWidth(doc);
         };
         recenter();
         win.addEventListener("resize", recenter, { passive: true });
         this.detachRecenterListener = () => win.removeEventListener("resize", recenter);
         this.recenterLayout = recenter;
-      }
-      if (this.aiOverviewWidthPx === null && this.initialAutoOverviewWidthPx === null) {
-        const measuredWidth = Math.round(host.getBoundingClientRect().width);
-        if (measuredWidth >= AI_OVERVIEW_RESIZE_MIN_PX) {
-          this.initialAutoOverviewWidthPx = measuredWidth;
-          this.ledger.setStyle(host, "max-width", `${measuredWidth}px`, "important");
-        }
       }
     }
     return host;
@@ -1812,11 +1800,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
       const x = isRoot ? -win.scrollX : (origin?.left ?? 0) + (parent?.clientLeft ?? 0) - (parent?.scrollLeft ?? 0);
       const y = isRoot ? -win.scrollY : (origin?.top ?? 0) + (parent?.clientTop ?? 0) - (parent?.scrollTop ?? 0);
       const left = bounds.width ? bounds.right + 36 : 712;
-      const capWidth = this.aiOverviewWidthPx ?? this.initialAutoOverviewWidthPx ?? maxWidthPx;
-      const nextWidth = Math.max(0, Math.min(capWidth, win.innerWidth - left - 24));
-      if (this.aiOverviewWidthPx === null && this.initialAutoOverviewWidthPx === null && nextWidth >= AI_OVERVIEW_RESIZE_MIN_PX) {
-        this.initialAutoOverviewWidthPx = nextWidth;
-      }
+      const nextWidth = Math.max(0, Math.min(maxWidthPx, win.innerWidth - left - 24));
       column.style.left = `${left - x}px`;
       column.style.top = `${bounds.top - y}px`;
       column.style.width = `${nextWidth}px`;
@@ -2017,11 +2001,9 @@ export class GoogleSearchAdapter implements SiteAdapter {
     // As in applyOverview: grid clamps and centering run after the panes are placed.
     for (const root of this.overviewRoots(panes.overview)) this.clampInternalGrids(root);
     if (this.recenterLayout) this.recenterLayout();
-    else this.pin?.sync();
-    if (this.aiOverviewWidthPx !== null) {
-      this.applyCustomOverviewWidth(doc, this.aiOverviewWidthPx);
-    } else {
-      this.resizeHandles?.sync();
+    else {
+      this.pin?.sync();
+      this.applyOverviewWidth(doc);
     }
     const violation = this.geometryViolation(doc);
     if (violation) this.fail(violation);
@@ -2072,31 +2054,102 @@ export class GoogleSearchAdapter implements SiteAdapter {
     this.resizeHandles?.sync();
   }
 
-  private attachOverviewResizeHandles(doc: Document, overview: HTMLElement): void {
+  /** The width the user wants: the one being dragged, else the saved one. */
+  private requestedWidthPx(): number | null {
+    return this.previewWidthPx ?? this.aiOverviewWidthPx;
+  }
+
+  /** The on-device overview card, when that is what the overview pane shows. */
+  private localAiCard(): HTMLElement | null {
+    return this.panes?.overview.querySelector<HTMLElement>(":scope > .altview-local-ai-card") ?? null;
+  }
+
+  /**
+   * Google's overview is sized by its pane. The on-device card is sized itself: the pane's padding is
+   * recomputed on every window resize, so a pane width would not keep the visible box still.
+   */
+  private applyOverviewWidth(doc: Document): void {
+    const card = this.localAiCard();
+    const widthPx = this.requestedWidthPx();
+    if (card) this.sizeLocalAiCard(doc, card, widthPx);
+    else if (widthPx !== null && this.mode === "ai-overview") {
+      this.applyCustomOverviewWidth(doc, widthPx);
+      return;
+    }
+    this.pin?.sync();
+    this.resizeHandles?.sync();
+  }
+
+  /**
+   * How wide the card may get: into the pane's padding on both sides, and into any blank page to its right
+   * (up to the results column when the overview is on the left). Null without layout geometry.
+   */
+  private localAiCardRoom(doc: Document, card: HTMLElement): { max: number; left: number; right: number } | null {
+    const pane = card.parentElement;
+    const win = doc.defaultView;
+    if (!pane || !win) return null;
+    const box = pane.getBoundingClientRect();
+    if (box.width <= 0) return null;
+    const style = win.getComputedStyle(pane);
+    const paddingLeft = Number.parseFloat(style.paddingLeft) || 0;
+    const contentLeft = box.left + paddingLeft;
+    const results = this.panes?.results;
+    const limit = this.leftOverviewPane === pane && results
+      ? results.getBoundingClientRect().left
+      : (doc.documentElement.clientWidth || win.innerWidth) - LOCAL_AI_CARD_EDGE_MARGIN_PX;
+    const left = Math.max(0, paddingLeft - LOCAL_AI_CARD_EDGE_MARGIN_PX);
+    const right = Math.max(0, limit - contentLeft);
+    return { max: Math.floor(Math.min(AI_OVERVIEW_RESIZE_MAX_PX, left + right)), left, right };
+  }
+
+  private sizeLocalAiCard(doc: Document, card: HTMLElement, widthPx: number | null): void {
+    if (widthPx === null) {
+      card.style.removeProperty("width");
+      card.style.removeProperty("margin-left");
+      if (this.autoCardWidthPx === null) {
+        card.style.removeProperty("max-width");
+        const measured = Math.round(card.getBoundingClientRect().width);
+        if (measured >= AI_OVERVIEW_RESIZE_MIN_PX) this.autoCardWidthPx = measured;
+      }
+      if (this.autoCardWidthPx !== null) card.style.setProperty("max-width", `${this.autoCardWidthPx}px`);
+      return;
+    }
+    const room = this.localAiCardRoom(doc, card);
+    const wanted = Math.max(AI_OVERVIEW_RESIZE_MIN_PX, Math.round(widthPx));
+    const width = room && room.max > 0 ? Math.min(room.max, wanted) : wanted;
+    const overflowLeft = room ? Math.min(room.left, Math.max(0, width - room.right)) : 0;
+    card.style.setProperty("width", `${width}px`);
+    card.style.setProperty("max-width", "none");
+    card.style.setProperty("margin-left", `${-Math.round(overflowLeft)}px`);
+  }
+
+  private attachOverviewResizeHandles(doc: Document, box: HTMLElement, isLocalAiCard = false): void {
     this.resizeHandles?.destroy();
     const win = doc.defaultView;
-    if (win && win.getComputedStyle(overview).position === "static") {
-      this.ledger.setStyle(overview, "position", "relative", "important");
+    if (!isLocalAiCard && win && win.getComputedStyle(box).position === "static") {
+      this.ledger.setStyle(box, "position", "relative", "important");
     }
-    this.resizeHandles = new GoogleAiResizeHandles(doc, overview, {
+    this.resizeHandles = new GoogleAiResizeHandles(doc, box, {
       minWidthPx: AI_OVERVIEW_RESIZE_MIN_PX,
-      maxWidthPx: () => this.maxOverviewWidthPx(doc, overview),
+      insetByPadding: !isLocalAiCard,
+      maxWidthPx: () => isLocalAiCard
+        ? this.localAiCardRoom(doc, box)?.max ?? AI_OVERVIEW_RESIZE_MAX_PX
+        : this.maxOverviewWidthPx(doc, box),
       getCurrentWidthPx: () => {
-        const inlineMax = Number.parseFloat(overview.style.maxWidth);
-        const measured = overview.getBoundingClientRect().width;
+        const measured = box.getBoundingClientRect().width;
         if (measured > 0) return Math.round(measured);
-        if (this.aiOverviewWidthPx !== null) return this.aiOverviewWidthPx;
-        if (Number.isFinite(inlineMax) && inlineMax >= AI_OVERVIEW_RESIZE_MIN_PX) return Math.round(inlineMax);
-        return overview.id === "myspace-google-side" ? SIDE_COLUMN_MAX_WIDTH_PX : 652;
+        return this.requestedWidthPx() ?? 652;
       },
       onPreview: (widthPx) => {
-        this.aiOverviewWidthPx = widthPx;
-        this.applyCustomOverviewWidth(doc, widthPx);
+        this.previewWidthPx = widthPx;
+        this.applyOverviewWidth(doc);
       },
       onCommit: (widthPx) => {
+        this.previewWidthPx = null;
+        this.pendingWidth = { from: this.aiOverviewWidthPx, to: widthPx };
         this.aiOverviewWidthPx = widthPx;
-        if (widthPx !== null) {
-          this.applyCustomOverviewWidth(doc, widthPx);
+        if (widthPx !== null || isLocalAiCard) {
+          this.applyOverviewWidth(doc);
           this.requestVerification?.();
         } else {
           this.restore();
@@ -2105,9 +2158,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
         void saveUserPreferences({ googleSearchAiOverviewWidthPx: widthPx });
       },
     });
-    if (this.aiOverviewWidthPx !== null) {
-      this.applyCustomOverviewWidth(doc, this.aiOverviewWidthPx);
-    }
+    if (!isLocalAiCard) this.applyOverviewWidth(doc);
   }
 
   private placeOverviewOnLeft(

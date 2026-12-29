@@ -179,7 +179,7 @@ describe("GoogleSearchAdapter Local AI Overview integration", () => {
     await new Promise((r) => setTimeout(r, 20));
 
     // Config change restores & re-applies, but must reuse cached overview without another START
-    adapter.configure({ ...DEFAULT_PREFERENCES, googleSearchLocalAiOverview: true, googleSearchResultDensity: "native" });
+    adapter.configure({ ...DEFAULT_PREFERENCES, googleSearchLocalAiOverview: true, googleSearchResultDensity: "compact" });
     expect(adapter.apply(document, adapter.probe(document))).toBe(true);
     await new Promise((r) => setTimeout(r, 20));
 
@@ -208,14 +208,15 @@ describe("GoogleSearchAdapter Local AI Overview integration", () => {
     await new Promise((r) => setTimeout(r, 20));
 
     const side = document.getElementById("myspace-google-side")!;
-    expect(side.style.width).toBe("520px");
-    expect(side.style.maxWidth).toBe("520px");
-    expect(side.querySelector('[data-altview-ai-resize="true"][data-edge="left"]')).not.toBeNull();
-    expect(side.querySelector('[data-altview-ai-resize="true"][data-edge="right"]')).not.toBeNull();
+    const card = side.querySelector<HTMLElement>(":scope > .altview-local-ai-card")!;
+    expect(card.style.width).toBe("520px");
+    expect(side.style.width).toBe("100%");
+    expect(card.querySelector('[data-altview-ai-resize="true"][data-edge="left"]')).not.toBeNull();
+    expect(card.querySelector('[data-altview-ai-resize="true"][data-edge="right"]')).not.toBeNull();
 
     // Updating googleSearchAiOverviewWidthPx applies in place without re-running Local AI
     adapter.configure({ ...DEFAULT_PREFERENCES, googleSearchLocalAiOverview: true, googleSearchAiOverviewWidthPx: 640 });
-    expect(side.style.width).toBe("640px");
+    expect(card.style.width).toBe("640px");
     expect(sentToBg.filter((m) => m.type === "START")).toHaveLength(1);
 
     adapter.restore();

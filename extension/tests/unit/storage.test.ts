@@ -65,7 +65,7 @@ describe("preference storage migration", () => {
       googleSearchRelatedSearchesPopup: true,
       googleSearchTimeFilter: true,
       googleSearchAutoExpandAiOverview: true,
-      googleSearchResultDensity: "compact",
+      googleSearchResultDensity: "native",
       googleSearchMaximizeContentSpace: false,
     });
     await saveUserPreferences({

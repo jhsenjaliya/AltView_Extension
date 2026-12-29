@@ -360,6 +360,16 @@
       .advanced-area .code-block { display: grid; gap: 8px; padding: 10px 0; border-top: 1px solid var(--line); }
       .advanced-area .code-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
       .advanced-area .code-warning { margin: 0; color: #92400e; font-size: 12px; }
+      .card select.control {
+        appearance: none;
+        padding-right: 30px;
+        text-overflow: ellipsis;
+        cursor: pointer;
+        background: #ffffff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' fill='none' stroke='%235b6b88' stroke-width='1.6'%3E%3Cpath d='M1.5 1.5 6 6l4.5-4.5'/%3E%3C/svg%3E") no-repeat right 10px center;
+      }
+      .card select.control:disabled { opacity: 0.55; cursor: not-allowed; }
+      .google-options .google-advanced { margin-top: 8px; }
+      .google-advanced[open] > summary { margin-bottom: 4px; }
       .site-preference-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); }
       .site-preference-row > label { min-width: 0; flex: 1; }
       .site-description { font-size: 11.5px; line-height: 1.4; color: var(--muted); margin-top: 2px; overflow-wrap: anywhere; }
@@ -793,6 +803,8 @@
             </div>
             <div class="google-options" id="googleSearchLayout" hidden>
               <p class="hint" id="googleHealStatus" role="status" hidden></p>
+              <details class="advanced-area google-advanced" id="googleSearchAdvanced">
+              <summary>Advanced</summary>
               <div class="setting-row ai-side-field">
                 <span class="label" id="googleSearchAiOverviewSideLabel">AI Overview</span>
                 <div class="segmented-switch" id="googleSearchAiOverviewSide" role="group" aria-labelledby="googleSearchAiOverviewSideLabel" data-value="right">
@@ -801,7 +813,7 @@
                 </div>
               </div>
               <div class="setting-row">
-                <span class="label" id="googleSearchExtraSectionsLabel" title="Where extra sections go when there is no AI Overview">Extra sections</span>
+                <span class="label" id="googleSearchExtraSectionsLabel" title="Where non-link results go when there is no AI Overview">Extract non-link results</span>
                 <div class="segmented-switch" id="googleSearchExtraSections" role="group" aria-labelledby="googleSearchExtraSectionsLabel" data-value="side">
                   <button class="segmented-btn active" type="button" data-extra-sections="side" aria-pressed="true" disabled>Side</button>
                   <button class="segmented-btn" type="button" data-extra-sections="edge" aria-pressed="false" disabled>Tools</button>
@@ -831,9 +843,9 @@
               </div>
               <div class="setting-row">
                 <span class="label" id="googleSearchResultDensityLabel">Result text</span>
-                <div class="segmented-switch" id="googleSearchResultDensity" role="group" aria-labelledby="googleSearchResultDensityLabel" data-value="compact">
-                  <button class="segmented-btn active" type="button" data-result-density="compact" aria-pressed="true" disabled>Compact</button>
-                  <button class="segmented-btn" type="button" data-result-density="native" aria-pressed="false" disabled>Native</button>
+                <div class="segmented-switch" id="googleSearchResultDensity" role="group" aria-labelledby="googleSearchResultDensityLabel" data-value="native">
+                  <button class="segmented-btn" type="button" data-result-density="compact" aria-pressed="false" disabled>Compact</button>
+                  <button class="segmented-btn active" type="button" data-result-density="native" aria-pressed="true" disabled>Native</button>
                 </div>
               </div>
               <div class="setting-row">
@@ -857,29 +869,11 @@
                   <button class="segmented-btn" type="button" data-kp-mode="keep-only" aria-pressed="false" disabled>Keep only</button>
                 </div>
               </div>
-              <div class="setting-row" id="localAiKeepWarmRow">
-                <div class="setting-copy">
-                  <span class="label" id="googleSearchLocalAiKeepWarmModeLabel">Keep model warm</span>
-                  <div class="hint" id="googleSearchLocalAiKeepWarmHint">Keep the shared on-device session warm across searches. Chrome may still unload it under memory pressure.</div>
-                </div>
-                <div class="authoring-actions" style="flex-wrap:wrap;justify-content:flex-end;">
-                  <div class="segmented-switch" id="googleSearchLocalAiKeepWarmMode" role="group" aria-labelledby="googleSearchLocalAiKeepWarmModeLabel" data-value="always">
-                    <button class="segmented-btn active" type="button" data-warm-mode="always" aria-pressed="true" disabled>Always</button>
-                    <button class="segmented-btn" type="button" data-warm-mode="interval" aria-pressed="false" disabled>Timed</button>
-                    <button class="segmented-btn" type="button" data-warm-mode="off" aria-pressed="false" disabled>Off</button>
-                  </div>
-                  <label class="hint" id="localAiKeepWarmMinutesWrap" style="display:inline-flex;align-items:center;gap:4px;" hidden>
-                    <input class="control" id="googleSearchLocalAiKeepWarmMinutes" type="number" min="1" max="1440" step="1" value="10" style="width:68px;padding:3px 6px;" aria-label="Keep model warm duration in minutes" disabled />
-                    <span>min</span>
-                  </label>
-                </div>
-              </div>
               <div class="setting-row" id="localAiCacheRow">
                 <div class="setting-copy">
-                  <label class="label" for="googleSearchLocalAiCacheTtlMinutes">Cache same query</label>
-                  <div class="hint" id="googleSearchLocalAiCacheTtlHint">Temporarily reuse overviews for the same query this session (never in Incognito).</div>
+                  <label class="label" for="googleSearchLocalAiCacheTtlMinutes">Cache AI overview results</label>
                 </div>
-                <select class="control" id="googleSearchLocalAiCacheTtlMinutes" aria-describedby="googleSearchLocalAiCacheTtlHint" style="width:auto;min-width:96px;" disabled>
+                <select class="control" id="googleSearchLocalAiCacheTtlMinutes" style="width:auto;min-width:96px;" disabled>
                   <option value="0">Off</option>
                   <option value="15">15 min</option>
                   <option value="30">30 min</option>
@@ -889,21 +883,15 @@
               </div>
               <div class="setting-row" id="localAiHistoryRow">
                 <div class="setting-copy">
-                  <label class="label" for="localAiUseChromeHistory">Use Chrome browsing history</label>
-                  <div class="hint" id="localAiUseChromeHistoryHint">Improves local relevance using visited pages. Stays strictly on-device.</div>
+                  <label class="label" for="localAiUseChromeHistory">Use history to improve results</label>
+                  <div class="hint" id="localAiUseChromeHistoryHint">Uses pages from your Chrome browsing history. Stays strictly on-device.</div>
                 </div>
                 <input class="site-toggle" id="localAiUseChromeHistory" type="checkbox" role="switch" aria-describedby="localAiUseChromeHistoryHint" />
-              </div>
-              <div class="setting-row" id="localAiStatusRow">
-                <div class="setting-copy">
-                  <div class="hint" id="localAiModelStatus" role="status">Checking on-device AI…</div>
-                </div>
-                <div class="authoring-actions">
-                  <button type="button" class="ghost-btn" id="localAiTestModel" hidden>Test AI</button>
-                  <button type="button" class="ghost-btn" id="localAiDownloadModel" hidden>Download on-device AI</button>
+                <div class="authoring-actions" style="flex-basis:100%;justify-content:flex-end;">
                   <button type="button" class="ghost-btn" id="localAiClearHistory">Clear search history</button>
                 </div>
               </div>
+              </details>
             </div>
             <div id="savedLayoutList" class="layout-list" aria-label="Saved layouts" hidden></div>
             <section class="layout-review" id="layoutContribution" aria-labelledby="layoutContributionTitle" hidden>
@@ -975,6 +963,38 @@
                 </div>
               </div>
             </details>
+          </section>
+
+          <section class="section" id="onDeviceAiSection" aria-labelledby="onDeviceAiHeading">
+            <h2 class="section-title" id="onDeviceAiHeading">On-device AI</h2>
+            <div class="google-options">
+              <div class="setting-row" id="localAiKeepWarmRow">
+                <div class="setting-copy">
+                  <span class="label" id="googleSearchLocalAiKeepWarmModeLabel">Keep model warm</span>
+                  <div class="hint" id="googleSearchLocalAiKeepWarmHint">Keep the shared on-device session warm across searches. Chrome may still unload it under memory pressure.</div>
+                </div>
+                <div class="authoring-actions" style="flex-wrap:wrap;justify-content:flex-end;">
+                  <div class="segmented-switch" id="googleSearchLocalAiKeepWarmMode" role="group" aria-labelledby="googleSearchLocalAiKeepWarmModeLabel" data-value="always">
+                    <button class="segmented-btn active" type="button" data-warm-mode="always" aria-pressed="true" disabled>Always</button>
+                    <button class="segmented-btn" type="button" data-warm-mode="interval" aria-pressed="false" disabled>Timed</button>
+                    <button class="segmented-btn" type="button" data-warm-mode="off" aria-pressed="false" disabled>Off</button>
+                  </div>
+                  <label class="hint" id="localAiKeepWarmMinutesWrap" style="display:inline-flex;align-items:center;gap:4px;" hidden>
+                    <input class="control" id="googleSearchLocalAiKeepWarmMinutes" type="number" min="1" max="1440" step="1" value="10" style="width:68px;padding:3px 6px;" aria-label="Keep model warm duration in minutes" disabled />
+                    <span>min</span>
+                  </label>
+                </div>
+              </div>
+              <div class="setting-row" id="localAiStatusRow">
+                <div class="setting-copy">
+                  <div class="hint" id="localAiModelStatus" role="status">Checking on-device AI…</div>
+                </div>
+                <div class="authoring-actions">
+                  <button type="button" class="ghost-btn" id="localAiTestModel" hidden>Test AI</button>
+                  <button type="button" class="ghost-btn" id="localAiDownloadModel" hidden>Download on-device AI</button>
+                </div>
+              </div>
+            </div>
           </section>
 
           <section class="section" id="placementEngineSection" data-feature-stage="beta" hidden>

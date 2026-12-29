@@ -802,6 +802,12 @@ function bootstrap(): void {
     });
   }
 
+  // The overview card's "Settings" link lands here, and what it points to is folded away.
+  if (window.location.hash === "#local-ai-overview") {
+    const advanced = document.getElementById("googleSearchAdvanced") as HTMLDetailsElement | null;
+    if (advanced) advanced.open = true;
+  }
+
   // 1. Load preferences and populate all UI controls immediately (takes <5ms)
   void loadOptions().catch(() => setStatus("Could not load settings. Please reopen configuration.", 5000));
 

@@ -123,6 +123,7 @@ describe("Google module placement controls", () => {
 
     expect(document.getElementById("googleSearchHideAiSourceCards")).toBeNull();
     expect(document.getElementById("builtInLayoutName")!.textContent).toBe("AI Split view");
+    expect(document.querySelector<HTMLDetailsElement>("#googleSearchAdvanced")!.open).toBe(false);
 
     const relatedPopup = document.getElementById("googleSearchRelatedSearchesPopup") as HTMLInputElement;
     expect(relatedPopup.disabled).toBe(false);

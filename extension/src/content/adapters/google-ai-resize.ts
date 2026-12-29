@@ -66,6 +66,8 @@ const RESIZE_CSS = `
 
 export interface GoogleAiResizeOptions {
   minWidthPx: number;
+  /** False when the host's own border is the visible box, so the handles sit on its edges. */
+  insetByPadding?: boolean;
   maxWidthPx: () => number;
   getCurrentWidthPx: () => number;
   onPreview: (widthPx: number) => void;
@@ -248,7 +250,7 @@ export class GoogleAiResizeHandles {
   sync(): void {
     if (this.destroyed) return;
     const win = this.doc.defaultView;
-    if (win) {
+    if (win && this.options.insetByPadding !== false) {
       const style = win.getComputedStyle(this.host);
       const padLeft = Number.parseFloat(style.paddingLeft);
       const padRight = Number.parseFloat(style.paddingRight);

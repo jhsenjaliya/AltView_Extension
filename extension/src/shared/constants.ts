@@ -80,7 +80,7 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   googleSearchRelatedSearchesPopup: true,
   googleSearchTimeFilter: true,
   googleSearchAutoExpandAiOverview: true,
-  googleSearchResultDensity: "compact",
+  googleSearchResultDensity: "native",
   googleSearchMaximizeContentSpace: false,
   googleSearchLocalAiOverview: true,
   googleSearchLocalAiKeepWarmMode: "always",

@@ -123,7 +123,7 @@ export class LocalAiSettingsController {
         toggle.checked = Boolean(granted);
         this.onStatus(
           granted
-            ? "Chrome browsing history enabled for local context"
+            ? "Using history to improve results"
             : "Chrome browsing history permission was not granted",
         );
       } catch {
@@ -133,7 +133,7 @@ export class LocalAiSettingsController {
     } else {
       try {
         await chrome.permissions.remove({ permissions: ["history"] });
-        this.onStatus("Chrome browsing history disconnected");
+        this.onStatus("History is no longer used");
       } catch {
         await this.refreshHistoryPermission();
       }
