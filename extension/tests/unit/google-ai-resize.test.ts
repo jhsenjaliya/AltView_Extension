@@ -35,6 +35,12 @@ describe("GoogleAiResizeHandles", () => {
     expect(right).not.toBeNull();
     expect(right.getAttribute("aria-valuenow")).toBe("600");
 
+    host.style.paddingLeft = "86px";
+    host.style.paddingRight = "32px";
+    handles.sync();
+    expect(host.style.getPropertyValue("--altview-resize-left")).toBe("86px");
+    expect(host.style.getPropertyValue("--altview-resize-right")).toBe("32px");
+
     // Drag right edge +80px -> 680px
     right.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0, clientX: 500 }) as unknown as PointerEvent);
     window.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: 580 }) as unknown as PointerEvent);

@@ -898,6 +898,17 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
 
         adapter.configure({ ...EDGE_PREFERENCES, googleSearchAiOverviewWidthPx: 680 });
         expect(rail.style.width).toBe("680px");
+        expect(rail.style.getPropertyValue("--altview-resize-left")).toBe("40px");
+        expect(rail.style.getPropertyValue("--altview-resize-right")).toBe("40px");
+
+        // Simulate opening config side panel (narrowing viewport) and closing it again (restoring width)
+        Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 1200 });
+        adapter.configure({ ...EDGE_PREFERENCES, googleSearchMaximizeContentSpace: true, googleSearchAiOverviewWidthPx: 680 });
+        expect(adapter.apply(document, adapter.probe(document))).toBe(true);
+        window.dispatchEvent(new Event("resize"));
+        Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 1700 });
+        window.dispatchEvent(new Event("resize"));
+        expect(rail.style.width).toBe("680px");
 
         adapter.restore();
         expect(rail.querySelector("[data-altview-ai-resize]")).toBeNull();

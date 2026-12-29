@@ -230,6 +230,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
   private localAiCache: { href: string; entry: CachedLocalAiOverview } | null = null;
   private aiOverviewWidthPx: number | null = null;
   private resizeHandles: GoogleAiResizeHandles | null = null;
+  private lastAppliedViewportWidth = 0;
   private detachNativeClickTracker: (() => void) | null = null;
   private detachTimeFilterListener: (() => void) | null = null;
   private detachAuxiliaryLayout: (() => void) | null = null;
@@ -565,6 +566,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
       if (Math.abs(displacement) > 1) doc.scrollingElement.scrollTop += displacement;
     }
     this.lifecycle.activate();
+    this.lastAppliedViewportWidth = win?.innerWidth ?? 0;
     writeDocumentMarker(doc, "transformed");
     this.startMonitoring(doc);
     this.installAiModeGuard(doc);
@@ -984,7 +986,12 @@ export class GoogleSearchAdapter implements SiteAdapter {
       const recenter = () => {
         const left = this.leftOverviewPane === railHost;
         this.centerLayout(doc, rcnt, left ? railHost : centerCol, left ? centerCol : railHost);
-        this.pin?.sync();
+        if (this.aiOverviewWidthPx !== null) {
+          this.applyCustomOverviewWidth(doc, this.aiOverviewWidthPx);
+        } else {
+          this.pin?.sync();
+          this.resizeHandles?.sync();
+        }
       };
       recenter();
       win.addEventListener("resize", recenter, { passive: true });
@@ -1106,6 +1113,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
   private teardown(): RestoreOutcome {
     this.resizeHandles?.destroy();
     this.resizeHandles = null;
+    this.lastAppliedViewportWidth = 0;
     this.stopModelPreparation();
     this.localAiController?.unmount();
     this.localAiController = null;
@@ -1417,6 +1425,20 @@ export class GoogleSearchAdapter implements SiteAdapter {
         this.invalidate?.();
         return;
       }
+      if (win && win.innerWidth > 0 && win.innerWidth !== this.lastAppliedViewportWidth) {
+        const prevWidth = this.lastAppliedViewportWidth;
+        this.lastAppliedViewportWidth = win.innerWidth;
+        if (this.aiOverviewWidthPx !== null) {
+          this.applyCustomOverviewWidth(doc, this.aiOverviewWidthPx);
+        } else if (this.recenterLayout) {
+          this.recenterLayout();
+        } else if (prevWidth > 0 && Math.abs(win.innerWidth - prevWidth) >= 20 && this.mode === "ai-overview") {
+          this.invalidate?.();
+          return;
+        } else {
+          this.resizeHandles?.sync();
+        }
+      }
       this.pin?.sync();
       const violation = this.geometryViolation(doc);
       if (violation) this.fail(violation);
@@ -1588,7 +1610,14 @@ export class GoogleSearchAdapter implements SiteAdapter {
         this.columnPlan = this.resolveColumnPlan(rcnt, centerCol);
         this.panes = { results: centerCol, overview: nativePanel };
         this.stopCentering();
-        const recenter = () => this.centerLayout(doc, rcnt, centerCol, nativePanel);
+        const recenter = () => {
+          this.centerLayout(doc, rcnt, centerCol, nativePanel);
+          if (this.aiOverviewWidthPx !== null) {
+            this.applyCustomOverviewWidth(doc, this.aiOverviewWidthPx);
+          } else {
+            this.resizeHandles?.sync();
+          }
+        };
         recenter();
         win.addEventListener("resize", recenter, { passive: true });
         this.detachRecenterListener = () => win.removeEventListener("resize", recenter);
@@ -1698,8 +1727,14 @@ export class GoogleSearchAdapter implements SiteAdapter {
       }
       this.stopCentering();
       if (this.maximizeContentSpace) {
-        const recenter = () =>
+        const recenter = () => {
           this.centerLayout(doc, rcnt, placeLeft ? host : centerCol, placeLeft ? centerCol : host);
+          if (this.aiOverviewWidthPx !== null) {
+            this.applyCustomOverviewWidth(doc, this.aiOverviewWidthPx);
+          } else {
+            this.resizeHandles?.sync();
+          }
+        };
         recenter();
         win.addEventListener("resize", recenter, { passive: true });
         this.detachRecenterListener = () => win.removeEventListener("resize", recenter);
@@ -2595,8 +2630,17 @@ export class GoogleSearchAdapter implements SiteAdapter {
     const observedPanels = new WeakSet<Element>();
     let refreshing = false;
 
-    const refresh = () => {
-      if (refreshing) return;
+    const isCarouselOnlyMutation = (records?: MutationRecord[]): boolean => {
+      if (!records || records.length === 0) return false;
+      return records.every((record) => {
+        if (record.type !== "attributes") return false;
+        const target = record.target as Element | null;
+        return Boolean(target && typeof target.closest === "function" && target.closest("g-scrolling-carousel"));
+      });
+    };
+
+    const refresh = (records?: MutationRecord[]) => {
+      if (refreshing || isCarouselOnlyMutation(records)) return;
       refreshing = true;
       try {
         this.refreshResultModules(doc, overview, results);
@@ -2617,7 +2661,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
     };
 
     const Observer = win?.MutationObserver;
-    if (Observer) this.resultModulesObserver = new Observer(refresh);
+    if (Observer) this.resultModulesObserver = new Observer((records) => refresh(records));
     refresh();
     if (!this.resultModulesObserver) return;
     const bodyRoot = doc.body ?? doc.documentElement;

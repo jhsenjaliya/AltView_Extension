@@ -5,7 +5,7 @@ const RESIZE_CSS = `
   position: absolute;
   top: 0;
   bottom: 0;
-  width: 12px;
+  width: 14px;
   padding: 0;
   border: 0;
   background: transparent;
@@ -18,23 +18,23 @@ const RESIZE_CSS = `
   outline: none;
 }
 .altview-ai-resize-handle[data-edge="left"] {
-  left: 0;
+  left: calc(var(--altview-resize-left, 0px) - 7px);
 }
 .altview-ai-resize-handle[data-edge="right"] {
-  right: 0;
+  right: calc(var(--altview-resize-right, 0px) - 7px);
 }
 .altview-ai-resize-grip {
   width: 3px;
-  height: 40px;
+  height: 44px;
   border-radius: 999px;
-  background: color-mix(in srgb, currentColor 28%, transparent);
-  opacity: 0;
+  background: color-mix(in srgb, currentColor 32%, transparent);
+  opacity: 0.45;
   transition: opacity 0.15s ease, background-color 0.15s ease, width 0.15s ease;
   pointer-events: none;
 }
 [data-altview-ai-resize-host="true"]:hover .altview-ai-resize-grip,
 .altview-ai-resize-handle:hover .altview-ai-resize-grip {
-  opacity: 0.85;
+  opacity: 0.9;
 }
 .altview-ai-resize-handle:focus-visible .altview-ai-resize-grip,
 .altview-ai-resize-handle--dragging .altview-ai-resize-grip {
@@ -247,6 +247,16 @@ export class GoogleAiResizeHandles {
 
   sync(): void {
     if (this.destroyed) return;
+    const win = this.doc.defaultView;
+    if (win) {
+      const style = win.getComputedStyle(this.host);
+      const padLeft = Number.parseFloat(style.paddingLeft);
+      const padRight = Number.parseFloat(style.paddingRight);
+      const leftInset = Number.isFinite(padLeft) && padLeft > 0 ? Math.max(7, Math.round(padLeft)) : 7;
+      const rightInset = Number.isFinite(padRight) && padRight > 0 ? Math.max(7, Math.round(padRight)) : 7;
+      this.host.style.setProperty("--altview-resize-left", `${leftInset}px`);
+      this.host.style.setProperty("--altview-resize-right", `${rightInset}px`);
+    }
     const min = String(this.options.minWidthPx);
     const max = String(Math.max(this.options.minWidthPx, Math.round(this.options.maxWidthPx())));
     const now = String(this.clampWidth(this.options.getCurrentWidthPx()));
@@ -266,6 +276,8 @@ export class GoogleAiResizeHandles {
     this.leftHandle.remove();
     this.rightHandle.remove();
     this.host.removeAttribute("data-altview-ai-resize-host");
+    this.host.style.removeProperty("--altview-resize-left");
+    this.host.style.removeProperty("--altview-resize-right");
     if (!this.doc.querySelector("[data-altview-ai-resize]")) {
       this.doc.getElementById(STYLE_ID)?.remove();
     }

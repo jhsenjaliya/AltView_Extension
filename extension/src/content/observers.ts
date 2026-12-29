@@ -210,6 +210,9 @@ export class DetectionObservers {
         if (!target || this.isInjectedNode(target)) {
           continue;
         }
+        if (this.matchesNodeOrAncestor(target, "g-scrolling-carousel")) {
+          continue;
+        }
         if (record.attributeName === "class" || record.attributeName === "style") {
           return true;
         }
