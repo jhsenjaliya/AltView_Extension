@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
-import { normalizeStreamChunk, wrapModelSession } from "../../src/background/research/model-runner";
+import {
+  createDirectLanguageModelRunner,
+  normalizeStreamChunk,
+  wrapModelSession,
+} from "../../src/background/research/model-runner";
 import { createResearchPortHandler } from "../../src/background/research/research-engine";
 import {
   LOCAL_AI_PORT_NAME,
@@ -176,5 +180,36 @@ describe("model-runner and research-engine", () => {
     }
     expect(fakeSession.prompt).toHaveBeenCalledTimes(1);
     expect(chunks).toEqual(["Fallback answer [1]."]);
+  });
+
+  it("aborts underlying LanguageModel.create() signal and destroys late session on create timeout", async () => {
+    const lateDestroy = vi.fn();
+    let capturedSignal: AbortSignal | undefined;
+    let resolveLate!: (s: { prompt: () => Promise<string>; destroy: () => void }) => void;
+
+    (globalThis as unknown as { LanguageModel: unknown }).LanguageModel = {
+      availability: vi.fn(async () => "available"),
+      create: vi.fn((opts: { signal?: AbortSignal }) => {
+        capturedSignal = opts.signal;
+        return new Promise((resolve) => {
+          resolveLate = resolve;
+        });
+      }),
+    };
+
+    try {
+      const runner = createDirectLanguageModelRunner({ sessionCreateTimeoutMs: 30 });
+      await expect(runner.createSession("sys", new AbortController().signal)).rejects.toThrow(
+        "timed out while starting",
+      );
+      expect(capturedSignal?.aborted).toBe(true);
+
+      // Late resolution must destroy the orphaned session
+      resolveLate({ prompt: vi.fn(), destroy: lateDestroy });
+      await new Promise((r) => setTimeout(r, 10));
+      expect(lateDestroy).toHaveBeenCalledTimes(1);
+    } finally {
+      delete (globalThis as unknown as { LanguageModel?: unknown }).LanguageModel;
+    }
   });
 });

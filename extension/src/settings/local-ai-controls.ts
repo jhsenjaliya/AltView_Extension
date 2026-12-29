@@ -28,6 +28,10 @@ export class LocalAiSettingsController {
     return this.doc.getElementById("localAiDownloadModel") as HTMLButtonElement | null;
   }
 
+  private get testBtn(): HTMLButtonElement | null {
+    return this.doc.getElementById("localAiTestModel") as HTMLButtonElement | null;
+  }
+
   private get clearBtn(): HTMLButtonElement | null {
     return this.doc.getElementById("localAiClearHistory") as HTMLButtonElement | null;
   }
@@ -41,6 +45,9 @@ export class LocalAiSettingsController {
     });
     this.downloadBtn?.addEventListener("click", () => {
       void this.handleDownloadModel();
+    });
+    this.testBtn?.addEventListener("click", () => {
+      void this.handleTestModel();
     });
     void this.refresh();
   }
@@ -80,9 +87,13 @@ export class LocalAiSettingsController {
   private renderAvailability(state: Availability, progress?: number): void {
     const status = this.statusEl;
     const downloadBtn = this.downloadBtn;
+    const testBtn = this.testBtn;
     if (downloadBtn) {
       downloadBtn.hidden = state !== "downloadable" || this.downloading;
       downloadBtn.disabled = this.downloading;
+    }
+    if (testBtn) {
+      testBtn.hidden = state !== "available";
     }
     if (!status) return;
     if (state === "available") {
@@ -126,6 +137,34 @@ export class LocalAiSettingsController {
       } catch {
         await this.refreshHistoryPermission();
       }
+    }
+  }
+
+  async handleTestModel(): Promise<void> {
+    const api = languageModel();
+    const status = this.statusEl;
+    const testBtn = this.testBtn;
+    if (!api || !status) return;
+    if (testBtn) testBtn.disabled = true;
+    status.textContent = "On-device AI: Testing session…";
+    const started = Date.now();
+    const abort = new AbortController();
+    const timer = setTimeout(() => abort.abort(), 30_000);
+    let session: Awaited<ReturnType<typeof api.create>> | undefined;
+    try {
+      session = await api.create({ ...MODEL_OPTIONS, signal: abort.signal, monitor() {} });
+      const reply = await session.prompt("Reply with OK.", { signal: abort.signal });
+      const ms = Date.now() - started;
+      status.textContent = `On-device AI: Verified (${ms}ms — "${reply.trim().slice(0, 20)}")`;
+    } catch (err) {
+      const msg = abort.signal.aborted
+        ? "Timed out after 30s — check chrome://on-device-internals or chrome://components"
+        : (err instanceof Error ? err.message : "Failed");
+      status.textContent = `On-device AI test failed: ${msg}`;
+    } finally {
+      clearTimeout(timer);
+      session?.destroy();
+      if (testBtn) testBtn.disabled = false;
     }
   }
 

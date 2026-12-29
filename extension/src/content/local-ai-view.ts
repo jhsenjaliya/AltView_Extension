@@ -360,6 +360,7 @@ export class LocalAiOverviewView {
   private readonly regenBtn: HTMLButtonElement;
   private activeFollowUpAnswerEl: HTMLElement | null = null;
   private streaming = false;
+  private hasStreamedChunk = false;
   private lastRenderAt = 0;
   private pendingRender: { target: HTMLElement; text: string; serpResults: SerpResult[] } | null = null;
   private renderTimer: ReturnType<typeof setTimeout> | null = null;
@@ -578,6 +579,7 @@ export class LocalAiOverviewView {
   beginOverviewStream(): void {
     this.flushPendingRender();
     this.lastRenderAt = 0;
+    this.hasStreamedChunk = false;
     this.regenBtn.hidden = false;
     this.threadEl.textContent = "";
     this.threadEl.hidden = true;
@@ -592,7 +594,16 @@ export class LocalAiOverviewView {
     this.bodyEl.appendChild(status);
   }
 
+  updateStatus(message: string): void {
+    if (this.hasStreamedChunk) return;
+    const statusEl = this.bodyEl.querySelector<HTMLElement>(".altview-local-ai-status");
+    if (statusEl) {
+      statusEl.textContent = message;
+    }
+  }
+
   updateOverviewText(fullText: string, serpResults: SerpResult[]): void {
+    this.hasStreamedChunk = true;
     this.scheduleStreamRender(this.bodyEl, fullText, serpResults);
   }
 
@@ -693,7 +704,7 @@ export class LocalAiOverviewView {
     this.activeFollowUpAnswerEl = null;
   }
 
-  renderError(message: string): void {
+  renderError(message: string, opts?: { showSettings?: boolean }): void {
     this.pendingRender = null;
     if (this.renderTimer !== null) {
       clearTimeout(this.renderTimer);
@@ -710,6 +721,17 @@ export class LocalAiOverviewView {
     p.className = "altview-local-ai-status";
     p.textContent = message;
     target.appendChild(p);
+    if (opts?.showSettings && isInitialFailure) {
+      const actions = this.doc.createElement("div");
+      actions.className = "altview-local-ai-context-actions";
+      const settingsBtn = this.doc.createElement("button");
+      settingsBtn.type = "button";
+      settingsBtn.className = "altview-local-ai-link-btn";
+      settingsBtn.textContent = "Open Settings";
+      settingsBtn.addEventListener("click", () => this.callbacks.onOpenSettings());
+      actions.appendChild(settingsBtn);
+      target.appendChild(actions);
+    }
     this.activeFollowUpAnswerEl = null;
   }
 

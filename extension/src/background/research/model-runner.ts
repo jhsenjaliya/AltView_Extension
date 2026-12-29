@@ -1,9 +1,10 @@
 import { languageModel, MODEL_OPTIONS, type Availability, type ModelSession } from "../../shared/language-model";
 import type { ModelRunner, ModelRunSession } from "../../shared/local-ai-protocol";
 
-const SESSION_CREATE_TIMEOUT_MS = 12_000;
+const SESSION_CREATE_TIMEOUT_MS = 45_000;
+const COLD_LOAD_NOTICE_DELAY_MS = 2_000;
 const FIRST_TOKEN_TIMEOUT_MS = 6_000;
-const PROMPT_FALLBACK_TIMEOUT_MS = 20_000;
+const PROMPT_FALLBACK_TIMEOUT_MS = 25_000;
 
 /**
  * Chrome's Prompt API `promptStreaming()` has varied between yielding incremental deltas
@@ -158,11 +159,18 @@ export function wrapModelSession(
   };
 }
 
+export interface DirectRunnerOptions {
+  onStatus?: (message: string) => void;
+  sessionCreateTimeoutMs?: number;
+}
+
 /**
  * Runs `globalThis.LanguageModel` directly in the current Window/Worker context.
- * Uses the plain `LanguageModel.create()` signature proven across Chrome builds.
+ * Aborts the underlying `LanguageModel.create()` on timeout so Chrome's model queue is never leaked.
  */
-export function createDirectLanguageModelRunner(): ModelRunner {
+export function createDirectLanguageModelRunner(opts: DirectRunnerOptions = {}): ModelRunner {
+  const createTimeoutMs = opts.sessionCreateTimeoutMs ?? SESSION_CREATE_TIMEOUT_MS;
+
   return {
     async availability(): Promise<Availability> {
       const api = languageModel();
@@ -178,18 +186,75 @@ export function createDirectLanguageModelRunner(): ModelRunner {
       if (!api) {
         throw new Error("On-device LanguageModel API is unavailable.");
       }
+
       const started = Date.now();
-      const session = await withTimeout(
-        api.create({
+      const createAbort = new AbortController();
+      const forwardAbort = () => createAbort.abort();
+      if (signal.aborted) {
+        throw new Error("Aborted");
+      }
+      signal.addEventListener("abort", forwardAbort, { once: true });
+
+      let timedOut = false;
+      const coldLoadTimer = setTimeout(() => {
+        if (!createAbort.signal.aborted) {
+          opts.onStatus?.("Loading Chrome's on-device AI… (first search may take 15–30s)");
+        }
+      }, COLD_LOAD_NOTICE_DELAY_MS);
+
+      const timeoutTimer = setTimeout(() => {
+        timedOut = true;
+        createAbort.abort();
+      }, createTimeoutMs);
+
+      try {
+        const rawPromise = api.create({
           ...MODEL_OPTIONS,
-          signal,
-          monitor() {},
-        }),
-        SESSION_CREATE_TIMEOUT_MS,
-        "Timed out starting Chrome's on-device AI session.",
-      );
-      console.info(`[AltView LocalAI] LanguageModel.create() ready in ${Date.now() - started}ms`);
-      return wrapModelSession(session, systemPrompt);
+          signal: createAbort.signal,
+          monitor(target) {
+            target.addEventListener("downloadprogress", (event) => {
+              const loaded = (event as unknown as { loaded?: number }).loaded;
+              if (typeof loaded === "number" && Number.isFinite(loaded)) {
+                const pct = Math.max(0, Math.min(100, Math.round(loaded * 100)));
+                opts.onStatus?.(`Preparing Chrome's on-device AI (${pct}%)…`);
+              }
+            });
+          },
+        });
+
+        // Clean up a late-resolving session if Chrome ignores AbortSignal during create()
+        void rawPromise
+          .then((lateSession) => {
+            if (createAbort.signal.aborted) {
+              try {
+                lateSession.destroy();
+              } catch {
+                // Ignore
+              }
+            }
+          })
+          .catch(() => {});
+
+        const session = await Promise.race([
+          rawPromise,
+          abortPromise(createAbort.signal),
+        ]);
+
+        console.info(`[AltView LocalAI] LanguageModel.create() ready in ${Date.now() - started}ms`);
+        return wrapModelSession(session, systemPrompt);
+      } catch (err) {
+        if (timedOut) {
+          console.warn(`[AltView LocalAI] LanguageModel.create() timed out after ${createTimeoutMs}ms`);
+          throw new Error(
+            "Chrome's on-device AI timed out while starting. Open Settings to test on-device AI or check chrome://on-device-internals.",
+          );
+        }
+        throw err;
+      } finally {
+        clearTimeout(coldLoadTimer);
+        clearTimeout(timeoutTimer);
+        signal.removeEventListener("abort", forwardAbort);
+      }
     },
   };
 }

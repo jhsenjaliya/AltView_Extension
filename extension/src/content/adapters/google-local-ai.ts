@@ -52,7 +52,9 @@ export class GoogleLocalAiController {
   private hiddenByUser = false;
 
   // Direct active-tab LanguageModel runner (preferred over hidden offscreen/SW contexts)
-  private readonly tabRunner = createDirectLanguageModelRunner();
+  private readonly tabRunner = createDirectLanguageModelRunner({
+    onStatus: (msg) => this.view?.updateStatus(msg),
+  });
   private useTabRunner = false;
   private tabSession: ModelRunSession | null = null;
   private tabSessionPromise: Promise<ModelRunSession> | null = null;
@@ -336,9 +338,8 @@ export class GoogleLocalAiController {
     } catch (error) {
       if (abort.signal.aborted || !this.mounted || this.activeRequestId !== requestId) return;
       console.warn("[AltView LocalAI] tab overview failed:", error);
-      this.view?.renderError(
-        error instanceof Error ? error.message : "Failed to generate Local AI Overview.",
-      );
+      const msg = error instanceof Error ? error.message : "Failed to generate Local AI Overview.";
+      this.view?.renderError(msg, { showSettings: msg.includes("Settings") || msg.includes("timed out") });
       this.activeRequestId = null;
       this.activeKind = null;
     } finally {
