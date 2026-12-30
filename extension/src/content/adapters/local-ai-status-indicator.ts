@@ -32,7 +32,7 @@ export class LocalAiStatusIndicator {
 
     this.host = doc.createElement("div");
     this.host.id = "altview-local-ai-status";
-    this.host.setAttribute("data-myspace-managed", "true");
+    this.host.setAttribute("data-altview-local-ai", "status");
 
     this.button = doc.createElement("button");
     this.button.type = "button";

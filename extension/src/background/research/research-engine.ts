@@ -68,9 +68,7 @@ export class WarmSessionPool {
           this.destroyBase();
         }
       } else {
-        const reused = this.baseSession;
-        this.scheduleIdleDestroyIfNeeded();
-        return { session: reused, shared: true };
+        this.destroyBase();
       }
     }
 
@@ -79,21 +77,18 @@ export class WarmSessionPool {
       session.destroy();
       throw new Error("Aborted");
     }
-    if (this.config.mode === "off") {
+    if (this.config.mode === "off" || typeof session.clone !== "function") {
       return { session, shared: false };
     }
-    this.baseSession = session;
-    if (typeof session.clone === "function") {
-      try {
-        const cloned = await session.clone(signal);
-        this.scheduleIdleDestroyIfNeeded();
-        return { session: cloned, shared: false };
-      } catch {
-        // Fall back to sharing the base session directly.
-      }
+    try {
+      const cloned = await session.clone(signal);
+      this.baseSession = session;
+      this.scheduleIdleDestroyIfNeeded();
+      return { session: cloned, shared: false };
+    } catch {
+      // Un-clonable session: return it directly as an isolated per-request session without pooling.
+      return { session, shared: false };
     }
-    this.scheduleIdleDestroyIfNeeded();
-    return { session, shared: true };
   }
 
   release(session: ModelRunSession | null, isShared: boolean): void {

@@ -284,4 +284,38 @@ describe("model-runner and research-engine", () => {
     pool.setConfig({ mode: "off", minutes: 10 });
     expect(baseDestroy).toHaveBeenCalledTimes(1);
   });
+
+  it("does not share un-clonable sessions across concurrent acquires", async () => {
+    const destroyA = vi.fn();
+    const destroyB = vi.fn();
+    let count = 0;
+    const runner: ModelRunner = {
+      availability: vi.fn(async () => "available" as const),
+      createSession: vi.fn(async (): Promise<ModelRunSession> => {
+        count += 1;
+        const destroy = count === 1 ? destroyA : destroyB;
+        return {
+          async *promptStreaming() {
+            yield { delta: "ok", fullText: "ok" };
+          },
+          destroy,
+        };
+      }),
+    };
+
+    const pool = new WarmSessionPool(runner);
+    const ac = new AbortController();
+    const first = await pool.acquire("sys", ac.signal);
+    const second = await pool.acquire("sys", ac.signal);
+
+    expect(first.shared).toBe(false);
+    expect(second.shared).toBe(false);
+    expect(first.session).not.toBe(second.session);
+    expect(runner.createSession).toHaveBeenCalledTimes(2);
+
+    pool.release(first.session, first.shared);
+    pool.release(second.session, second.shared);
+    expect(destroyA).toHaveBeenCalledTimes(1);
+    expect(destroyB).toHaveBeenCalledTimes(1);
+  });
 });

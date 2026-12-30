@@ -664,6 +664,99 @@ export class GoogleSearchAdapter implements SiteAdapter {
     this.requestVerification?.();
   }
 
+  private styleResultsPane(
+    centerCol: HTMLElement,
+    opts: {
+      keepNativeResults: boolean;
+      isGrid: boolean;
+      isFlex: boolean;
+      resultsColumn: string;
+      paneRow: string;
+      includePositionClear: boolean;
+    },
+  ): void {
+    if (opts.keepNativeResults && opts.isGrid) {
+      this.ledger.setStyle(centerCol, "grid-row", opts.paneRow, "important");
+      return;
+    }
+    if (opts.keepNativeResults) return;
+    const resultsMaxWidthPx = this.maximizeContentSpace ? Math.round(652 * MAXIMIZE_RESULTS_WIDTH_SCALE) : 652;
+    this.ledger.setAttribute(centerCol, "data-myspace-managed", "true");
+    this.ledger.setStyle(centerCol, "display", "block", "important");
+    this.ledger.setStyle(centerCol, "visibility", "visible", "important");
+    this.ledger.setStyle(centerCol, "opacity", "1", "important");
+    this.ledger.setStyle(centerCol, "grid-column", opts.resultsColumn, "important");
+    this.ledger.setStyle(centerCol, "grid-row", opts.paneRow, "important");
+    this.ledger.setStyle(centerCol, "align-self", "start", "important");
+    this.ledger.setStyle(centerCol, "float", "left", "important");
+    this.ledger.setStyle(centerCol, "width", opts.isGrid ? "100%" : `${resultsMaxWidthPx}px`, "important");
+    this.ledger.setStyle(centerCol, "max-width", `${resultsMaxWidthPx}px`, "important");
+    if (opts.isFlex) {
+      this.ledger.setStyle(centerCol, "flex", `0 0 ${resultsMaxWidthPx}px`, "important");
+    }
+    this.ledger.setStyle(centerCol, "padding-right", PANE_WHITESPACE_PADDING, "important");
+    this.ledger.setStyle(centerCol, "box-sizing", "border-box", "important");
+    if (opts.includePositionClear) {
+      this.ledger.setStyle(centerCol, "position", "relative", "important");
+      this.ledger.setStyle(centerCol, "clear", "none", "important");
+    }
+    if (this.maximizeContentSpace) {
+      this.clampInternalGrids(centerCol);
+    }
+  }
+
+  private styleRailPane(
+    rail: HTMLElement,
+    opts: {
+      isGrid: boolean;
+      isFlex: boolean;
+      railColumn: string;
+      paneRow: string;
+      nonGridMarginLeft: string;
+      importantPlacement: boolean;
+      dividerColor: string;
+      sepHeight: number;
+    },
+  ): void {
+    const placementPriority = opts.importantPlacement ? "important" : undefined;
+    this.ledger.setAttribute(rail, "data-myspace-managed", "true");
+    this.ledger.setStyle(rail, "display", "block", "important");
+    this.ledger.setStyle(rail, "visibility", "visible", "important");
+    this.ledger.setStyle(rail, "opacity", "1", "important");
+    this.ledger.setStyle(rail, "grid-column", opts.railColumn, "important");
+    this.ledger.setStyle(rail, "grid-row", opts.paneRow, placementPriority);
+    this.ledger.setStyle(rail, "align-self", "start", placementPriority);
+    this.ledger.setStyle(rail, "float", "left", placementPriority);
+    this.ledger.setStyle(rail, "margin-left", opts.isGrid ? "0px" : opts.nonGridMarginLeft, placementPriority);
+    if (opts.isFlex) {
+      this.ledger.setStyle(rail, "flex", "1 1 auto", "important");
+      this.ledger.setStyle(rail, "min-width", "360px", "important");
+      this.ledger.setStyle(rail, "width", "auto", "important");
+    } else if (opts.isGrid) {
+      this.ledger.setStyle(rail, "width", "100%", "important");
+    } else {
+      this.ledger.setStyle(rail, "width", "calc(100% - 688px)", "important");
+      this.ledger.setStyle(rail, "min-width", "360px", "important");
+    }
+    this.ledger.removeStyle(rail, "max-width");
+    this.ledger.setStyle(rail, "max-width", "none", "important");
+    this.ledger.setStyle(rail, "border-left", "none", "important");
+    this.ledger.setStyle(
+      rail,
+      "background-image",
+      `linear-gradient(to bottom, transparent, ${opts.dividerColor} 8%, ${opts.dividerColor} 92%, transparent)`,
+      "important",
+    );
+    this.ledger.setStyle(rail, "background-repeat", "no-repeat", "important");
+    this.ledger.setStyle(rail, "background-position", "0px 16px", "important");
+    this.ledger.setStyle(rail, "background-size", `1px ${opts.sepHeight}px`, "important");
+    this.ledger.setStyle(rail, "padding-left", PANE_WHITESPACE_PADDING, "important");
+    this.ledger.setStyle(rail, "padding-right", RIGHT_EDGE_WHITESPACE_PADDING, "important");
+    this.ledger.setStyle(rail, "box-sizing", "border-box", "important");
+    this.ledger.setStyle(rail, "position", "relative", placementPriority);
+    this.ledger.setStyle(rail, "clear", "none", placementPriority);
+  }
+
   private applyOverview(doc: Document, target: HTMLElement): boolean {
     // 1. Find main container (#rcnt) and center column (#center_col)
     const centerCol = this.roleElement(doc, "centerColumn") ?? target.closest("#center_col");
@@ -789,70 +882,26 @@ export class GoogleSearchAdapter implements SiteAdapter {
     if (isDirectRcntChild) {
       // Case A: Modern Google Search (aiUnit is a direct child of #rcnt, e.g. .bzXtMb holding SafeSearch + AI Overview)
       const paneRow = String(this.paneRow(rcnt, centerCol, aiUnit));
-      // Left Column: #center_col (Organic Search Results remain in primary position)
-      if (centerCol && keepNativeResults && isGrid) {
-        this.ledger.setStyle(centerCol, "grid-row", paneRow, "important");
+      if (centerCol) {
+        this.styleResultsPane(centerCol, {
+          keepNativeResults,
+          isGrid,
+          isFlex,
+          resultsColumn: plan.results,
+          paneRow,
+          includePositionClear: true,
+        });
       }
-      if (centerCol && !keepNativeResults) {
-        const resultsMaxWidthPx = this.maximizeContentSpace ? Math.round(652 * MAXIMIZE_RESULTS_WIDTH_SCALE) : 652;
-        this.ledger.setAttribute(centerCol, "data-myspace-managed", "true");
-        this.ledger.setStyle(centerCol, "display", "block", "important");
-        this.ledger.setStyle(centerCol, "visibility", "visible", "important");
-        this.ledger.setStyle(centerCol, "opacity", "1", "important");
-        this.ledger.setStyle(centerCol, "grid-column", plan.results, "important");
-        this.ledger.setStyle(centerCol, "grid-row", paneRow, "important");
-        this.ledger.setStyle(centerCol, "align-self", "start", "important");
-        this.ledger.setStyle(centerCol, "float", "left", "important");
-        this.ledger.setStyle(centerCol, "width", isGrid ? "100%" : `${resultsMaxWidthPx}px`, "important");
-        this.ledger.setStyle(centerCol, "max-width", `${resultsMaxWidthPx}px`, "important");
-        if (isFlex) {
-          this.ledger.setStyle(centerCol, "flex", `0 0 ${resultsMaxWidthPx}px`, "important");
-        }
-        this.ledger.setStyle(centerCol, "padding-right", PANE_WHITESPACE_PADDING, "important");
-        this.ledger.setStyle(centerCol, "box-sizing", "border-box", "important");
-        this.ledger.setStyle(centerCol, "position", "relative", "important");
-        this.ledger.setStyle(centerCol, "clear", "none", "important");
-        if (this.maximizeContentSpace) {
-          this.clampInternalGrids(centerCol);
-        }
-      }
-
-      // Right Column: aiUnit (AI Overview relocated to right rail)
-      this.ledger.setAttribute(aiUnit, "data-myspace-managed", "true");
-      this.ledger.setStyle(aiUnit, "display", "block", "important");
-      this.ledger.setStyle(aiUnit, "visibility", "visible", "important");
-      this.ledger.setStyle(aiUnit, "opacity", "1", "important");
-      this.ledger.setStyle(aiUnit, "grid-column", plan.rail, "important");
-      this.ledger.setStyle(aiUnit, "grid-row", paneRow, "important");
-      this.ledger.setStyle(aiUnit, "align-self", "start", "important");
-      this.ledger.setStyle(aiUnit, "float", "left", "important");
-      this.ledger.setStyle(aiUnit, "margin-left", isGrid ? "0px" : "20px", "important");
-      if (isFlex) {
-        this.ledger.setStyle(aiUnit, "flex", "1 1 auto", "important");
-        this.ledger.setStyle(aiUnit, "min-width", "360px", "important");
-        this.ledger.setStyle(aiUnit, "width", "auto", "important");
-      } else if (isGrid) {
-        this.ledger.setStyle(aiUnit, "width", "100%", "important");
-      } else {
-        this.ledger.setStyle(aiUnit, "width", "calc(100% - 688px)", "important");
-        this.ledger.setStyle(aiUnit, "min-width", "360px", "important");
-      }
-      this.ledger.removeStyle(aiUnit, "max-width");
-      this.ledger.setStyle(aiUnit, "max-width", "none", "important");
-      this.ledger.setStyle(aiUnit, "border-left", "none", "important");
-      this.ledger.setStyle(aiUnit, 
-        "background-image",
-        `linear-gradient(to bottom, transparent, ${dividerColor} 8%, ${dividerColor} 92%, transparent)`,
-        "important"
-      );
-      this.ledger.setStyle(aiUnit, "background-repeat", "no-repeat", "important");
-      this.ledger.setStyle(aiUnit, "background-position", "0px 16px", "important");
-      this.ledger.setStyle(aiUnit, "background-size", `1px ${sepHeight}px`, "important");
-      this.ledger.setStyle(aiUnit, "padding-left", PANE_WHITESPACE_PADDING, "important");
-      this.ledger.setStyle(aiUnit, "padding-right", RIGHT_EDGE_WHITESPACE_PADDING, "important");
-      this.ledger.setStyle(aiUnit, "box-sizing", "border-box", "important");
-      this.ledger.setStyle(aiUnit, "position", "relative", "important");
-      this.ledger.setStyle(aiUnit, "clear", "none", "important");
+      this.styleRailPane(aiUnit, {
+        isGrid,
+        isFlex,
+        railColumn: plan.rail,
+        paneRow,
+        nonGridMarginLeft: "20px",
+        importantPlacement: true,
+        dividerColor,
+        sepHeight,
+      });
       this.movedUnit = aiUnit;
       // Whatever else rides in the unit moves with it, so a module sized for the results column (the
       // 708px wrapper Google keeps its ads in, even when empty) must shrink to the rail, not overflow it.
@@ -878,69 +927,26 @@ export class GoogleSearchAdapter implements SiteAdapter {
       }
 
       const paneRow = String(this.paneRow(rcnt, centerCol, rhs));
-
-      // Left Column: #center_col (organic search results)
-      if (centerCol && keepNativeResults && isGrid) {
-        this.ledger.setStyle(centerCol, "grid-row", paneRow, "important");
+      if (centerCol) {
+        this.styleResultsPane(centerCol, {
+          keepNativeResults,
+          isGrid,
+          isFlex,
+          resultsColumn: plan.results,
+          paneRow,
+          includePositionClear: false,
+        });
       }
-      if (centerCol && !keepNativeResults) {
-        const resultsMaxWidthPx = this.maximizeContentSpace ? Math.round(652 * MAXIMIZE_RESULTS_WIDTH_SCALE) : 652;
-        this.ledger.setAttribute(centerCol, "data-myspace-managed", "true");
-        this.ledger.setStyle(centerCol, "display", "block", "important");
-        this.ledger.setStyle(centerCol, "visibility", "visible", "important");
-        this.ledger.setStyle(centerCol, "opacity", "1", "important");
-        this.ledger.setStyle(centerCol, "grid-column", plan.results, "important");
-        this.ledger.setStyle(centerCol, "grid-row", paneRow, "important");
-        this.ledger.setStyle(centerCol, "align-self", "start", "important");
-        this.ledger.setStyle(centerCol, "float", "left", "important");
-        this.ledger.setStyle(centerCol, "width", isGrid ? "100%" : `${resultsMaxWidthPx}px`, "important");
-        this.ledger.setStyle(centerCol, "max-width", `${resultsMaxWidthPx}px`, "important");
-        if (isFlex) {
-          this.ledger.setStyle(centerCol, "flex", `0 0 ${resultsMaxWidthPx}px`, "important");
-        }
-        this.ledger.setStyle(centerCol, "padding-right", PANE_WHITESPACE_PADDING, "important");
-        this.ledger.setStyle(centerCol, "box-sizing", "border-box", "important");
-        if (this.maximizeContentSpace) {
-          this.clampInternalGrids(centerCol);
-        }
-      }
-
-      // Right Column: #rhs (containing the AI Overview)
-      this.ledger.setAttribute(rhs, "data-myspace-managed", "true");
-      this.ledger.setStyle(rhs, "display", "block", "important");
-      this.ledger.setStyle(rhs, "visibility", "visible", "important");
-      this.ledger.setStyle(rhs, "opacity", "1", "important");
-      this.ledger.setStyle(rhs, "grid-column", plan.rail, "important");
-      this.ledger.setStyle(rhs, "grid-row", paneRow);
-      this.ledger.setStyle(rhs, "align-self", "start");
-      this.ledger.setStyle(rhs, "float", "left");
-      this.ledger.setStyle(rhs, "margin-left", isGrid ? "0px" : "36px");
-      if (isFlex) {
-        this.ledger.setStyle(rhs, "flex", "1 1 auto", "important");
-        this.ledger.setStyle(rhs, "min-width", "360px", "important");
-        this.ledger.setStyle(rhs, "width", "auto", "important");
-      } else if (isGrid) {
-        this.ledger.setStyle(rhs, "width", "100%", "important");
-      } else {
-        this.ledger.setStyle(rhs, "width", "calc(100% - 688px)", "important");
-        this.ledger.setStyle(rhs, "min-width", "360px", "important");
-      }
-      this.ledger.removeStyle(rhs, "max-width");
-      this.ledger.setStyle(rhs, "max-width", "none", "important");
-      this.ledger.setStyle(rhs, "border-left", "none", "important");
-      this.ledger.setStyle(rhs, 
-        "background-image",
-        `linear-gradient(to bottom, transparent, ${dividerColor} 8%, ${dividerColor} 92%, transparent)`,
-        "important"
-      );
-      this.ledger.setStyle(rhs, "background-repeat", "no-repeat", "important");
-      this.ledger.setStyle(rhs, "background-position", "0px 16px", "important");
-      this.ledger.setStyle(rhs, "background-size", `1px ${sepHeight}px`, "important");
-      this.ledger.setStyle(rhs, "padding-left", PANE_WHITESPACE_PADDING, "important");
-      this.ledger.setStyle(rhs, "padding-right", RIGHT_EDGE_WHITESPACE_PADDING, "important");
-      this.ledger.setStyle(rhs, "box-sizing", "border-box", "important");
-      this.ledger.setStyle(rhs, "position", "relative");
-      this.ledger.setStyle(rhs, "clear", "none");
+      this.styleRailPane(rhs, {
+        isGrid,
+        isFlex,
+        railColumn: plan.rail,
+        paneRow,
+        nonGridMarginLeft: "36px",
+        importantPlacement: false,
+        dividerColor,
+        sepHeight,
+      });
     }
 
     // Restrict internal sub-grid widths so that Google's 20-column grid does not overflow horizontally.

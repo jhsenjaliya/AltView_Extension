@@ -15,6 +15,8 @@ describe("LocalAiStatusIndicator", () => {
     const detachRelated = attachGoogleToolbarControl(document, relatedHost, 30);
 
     const indicator = new LocalAiStatusIndicator(document, { phase: "downloadable" });
+    expect(indicator.host.hasAttribute("data-myspace-managed")).toBe(false);
+    expect(indicator.host.getAttribute("data-altview-local-ai")).toBe("status");
     const toolbar = document.getElementById("myspace-google-search-options")!;
     const ids = Array.from(toolbar.children).map((el) => el.id);
     expect(ids).toEqual(["altview-local-ai-status", "myspace-google-related"]);
