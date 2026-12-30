@@ -1,6 +1,6 @@
 # Chrome Web Store listing — AltView
 
-Last updated: 2026-12-29 · Extension version: 0.4.0
+Last updated: 2026-12-29 · Extension version: 0.3.0
 
 Copy each field into the Chrome Web Store Developer Dashboard. Items marked **TODO** still need
 the publisher. Current release status: [docs/chrome-web-store-release-readiness.md](docs/chrome-web-store-release-readiness.md).
@@ -127,7 +127,6 @@ No account or login is needed.
 
 | Version | Date | Changes | Status |
 | --- | --- | --- | --- |
-| 0.4.0 | 2026-12-29 | On-device Local AI Overview on Google Search News, Forums, and Shopping tabs with per-tab session caching, dual-edge resizable AI Overview width, keep-warm model session pooling and getting-ready status indicator, and refined Maximize content space centering. | Release candidate |
-| 0.3.0 | 2026-12-28 | On-device Local AI Overview with follow-up chat, clickable SERP citations, local search/click context and optional Chrome browsing history, configurable Knowledge Panel placement, per-site optional host permissions, and resource/telemetry hardening. | Superseded |
+| 0.3.0 | 2026-12-29 | On-device Local AI Overview (All, News, Forums, and Shopping tabs with per-tab session caching), follow-up chat, clickable SERP citations, local search/click context and optional Chrome browsing history, dual-edge resizable AI Overview width, configurable Knowledge Panel placement, per-site optional host permissions, and resource/telemetry hardening. | Release candidate |
 | 0.2.0 | 2026-12-27 | Custom visual layout editor for any website, pre-paint CSS fast path, Reddit SPA & sidebar anchoring/persistence fixes, self-healing drifted layouts, streamlined side panel UI, and opt-out anonymous PostHog diagnostic & daily usage reporting. | Superseded |
 | 0.1.0 | 2026-11-27 | First release: Google Search AI Overview side-by-side layout with configurable side, extra sections, source cards, text size and content space. | Superseded |

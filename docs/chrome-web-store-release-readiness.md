@@ -1,13 +1,13 @@
 # AltView Chrome Web Store release readiness
 
-Updated: December 29, 2026, for version 0.4.0.
+Updated: December 29, 2026, for version 0.3.0.
 
-**Status** — Preparing version 0.4.0 release candidate. Store metadata (`CHROMEWEBSTORE.md`), privacy policy (`PRIVACY.md`), build packaging (`pnpm run package`), and automated unit/integration suites are synced with the current codebase.
+**Status** — Preparing version 0.3.0 release candidate. Store metadata (`CHROMEWEBSTORE.md`), privacy policy (`PRIVACY.md`), build packaging (`pnpm run package`), and automated unit/integration suites are synced with the current codebase.
 
-## Scope of 0.4.0
+## Scope of 0.3.0
 
-- **News, Forums, and Shopping Local AI Overview + per-tab caching (new in 0.4.0):** On-device AI Overviews now run on Google Search **News**, **Forums**, and **Shopping** tabs as well as **All**, grounded in each tab's results with independent per-tab session caching (`chrome.storage.session`) while keeping specialist result layouts intact.
-- **Resizable AI Overview & performance polish (new in 0.4.0):** Persistent dual-edge drag handles for resizing the AI Overview card (stored as a viewport percentage + offset), keep-warm on-device model session pooling, getting-ready toolbar indicator, and refined Maximize content space centering.
+- **News, Forums, and Shopping Local AI Overview + per-tab caching (new in 0.3.0):** On-device AI Overviews run on Google Search **News**, **Forums**, and **Shopping** tabs as well as **All**, grounded in each tab's results with independent per-tab session caching (`chrome.storage.session`) while keeping specialist result layouts intact.
+- **Resizable AI Overview & performance polish (new in 0.3.0):** Persistent dual-edge drag handles for resizing the AI Overview card (stored as a viewport percentage + offset), keep-warm on-device model session pooling, getting-ready toolbar indicator, and refined Maximize content space centering.
 
 - **On-device Local AI Overview (new in 0.3.0):** When Google Search does not show a native AI Overview, AltView synthesizes a concise, citation-linked summary right in the side column using Chrome's built-in `LanguageModel` API—grounded in the current page's organic results, AltView's bounded local search/click log (`chrome.storage.local`), and optional opt-in Chrome browsing history (`optional_permissions: ["history"]`), with an interactive follow-up chat box and expandable `Context` drawer. All inference and history stay strictly on-device (disabled in Incognito).
 - **Configurable Knowledge Panel placement (new in 0.3.0):** Choose whether Local AI Overview appears above a Google Knowledge Panel or keeps the Knowledge Panel only, plus Settings controls to clear local search history, toggle Chrome browsing history, and verify on-device AI (`Test AI`).
@@ -31,8 +31,8 @@ Updated: December 29, 2026, for version 0.4.0.
   - Creating, saving, scrolling, and reloading a custom layout (including a Reddit post with a moved right side pane).
   - Toggling **Diagnostic reporting** off and confirming no PostHog requests are sent.
 - Confirm the publisher's developer registration, 2-Step Verification, verified contact email, trader declaration, and Privacy tab data-usage disclosures in the [Chrome Web Store dashboard](https://chrome.google.com/webstore/devconsole).
-- Upload `extension/altview-v0.4.0.zip` and store assets, paste the updated listing/privacy fields from `CHROMEWEBSTORE.md`, and submit.
-- Tag the release commit (`v0.4.0`) once ready to push.
+- Upload `extension/altview-v0.3.0.zip` and store assets, paste the updated listing/privacy fields from `CHROMEWEBSTORE.md`, and submit.
+- Tag the release commit (`v0.3.0`) once ready to push.
 
 ## Official references
 
