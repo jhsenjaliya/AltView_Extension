@@ -1,8 +1,8 @@
 # AltView Privacy Policy
 
-Effective date: December 28, 2026
+Effective date: December 29, 2026
 
-This policy covers the AltView Chrome extension, version 0.3.0 and later. It is published at
+This policy covers the AltView Chrome extension, version 0.4.0 and later. It is published at
 <https://jhsenjaliya.github.io/AltView/privacy/>.
 
 ## Summary
@@ -37,7 +37,7 @@ AltView uses Chrome's extension storage:
 | Storage | What is kept | Notes |
 | --- | --- | --- |
 | `chrome.storage.sync` | Your settings: on/off, per-site layout switch, AI Overview side, extra-section placement, source-card, text-size and content-space choices, plus default values for features that are switched off in this version. | If you have turned on Chrome Sync, Chrome synchronises these settings across your signed-in browsers through your Google account, under Google's privacy policy. AltView itself never receives them. |
-| `chrome.storage.session` | For a tab where AltView stepped back after a layout problem: a status name and reason code, used for the toolbar badge. | Nothing about the page is stored. Cleared when the tab loads a new page, closes, or the browser restarts. |
+| `chrome.storage.session` | For a tab where AltView stepped back after a layout problem: a status name and reason code used for the toolbar badge. When **Local AI Overview** caching is enabled (outside Incognito), it also caches up to 25 recent on-device overviews keyed by query and search tab (`All`, `News`, `Forums`, `Shopping`) for your configured TTL. | Nothing is sent off your device. Cleared when the browser restarts or when the TTL expires. |
 
 `chrome.storage.local` keeps saved layouts, local element references, any notes you saved in the layout, the site and path associated with a saved layout, per-page view choices, and—while **Local AI Overview** is enabled—the bounded local search and click log (`altview_local_search_log`, capped at 500 entries or 90 days). All of this stays strictly in the current Chrome profile and never leaves your device. You can clear the local search log at any time in the Configuration Center. To keep your views working when a site changes, AltView stores short labels from the page parts a view uses (such as headings) in your browser's local extension storage; they never leave your device. AltView does not save follow-up chat transcripts or Reddit post bodies.
 

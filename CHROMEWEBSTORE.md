@@ -1,6 +1,6 @@
 # Chrome Web Store listing — AltView
 
-Last updated: 2026-12-28 · Extension version: 0.3.0
+Last updated: 2026-12-29 · Extension version: 0.4.0
 
 Copy each field into the Chrome Web Store Developer Dashboard. Items marked **TODO** still need
 the publisher. Current release status: [docs/chrome-web-store-release-readiness.md](docs/chrome-web-store-release-readiness.md).
@@ -18,8 +18,8 @@ Altview offers customized layout for power users.
 Customize webpage layouts in your own browser. AltView ships with a built-in side-by-side layout for Google Search and lets you create, save, and replay your own custom layouts on websites you visit.
 
 Built-in Google Search layout & Local AI Overview
-• Moves Google's AI Overview into its own column — on the right by default, or on the left if you prefer.
-• Local AI Overview (on-device): when Google doesn't show a native AI Overview, AltView automatically generates a concise, citation-linked summary right in the side column using Chrome's built-in LanguageModel API — grounded in the current search results, your local search/click context, and optional Chrome browsing history, with an interactive follow-up chat box and expandable Context drawer. Everything runs strictly on-device (never sent to any remote server).
+• Moves Google's AI Overview into its own column — on the right by default, or on the left if you prefer, with dual-edge drag handles to resize its width.
+• Local AI Overview (on-device): when Google doesn't show a native AI Overview on All, News, Forums, or Shopping tabs, AltView automatically generates a concise, citation-linked summary right in the side column using Chrome's built-in LanguageModel API — grounded in the current tab's results, your local search/click context, and optional Chrome browsing history, cached per tab in session storage with an interactive follow-up chat box and expandable Context drawer. Everything runs strictly on-device (never sent to any remote server).
 • Configurable Knowledge Panel placement: show Local AI Overview above Google's Knowledge Panel or keep the Knowledge Panel only.
 • Gathers extra sections such as videos, products, People also ask and related searches into the side column, puts them in dropdowns on Google's Tools row, or leaves them in place.
 • Hides Google's separate AI source cards by default (sources stay linked inside the AI Overview), with a toggle to show them again.
@@ -91,7 +91,7 @@ Review and select only the categories matching the anonymous PostHog diagnostic 
 
 - **Publisher name:** AltView
 - **Contact email:** jaysen@apache.org (must be verified in the dashboard)
-- **TODO:** confirm 2-Step Verification, trader / non-trader declaration, and publish the updated `PRIVACY.md` (effective December 28, 2026) to `https://jhsenjaliya.github.io/AltView/privacy/`.
+- **TODO:** confirm 2-Step Verification, trader / non-trader declaration, and publish the updated `PRIVACY.md` (effective December 29, 2026) to `https://jhsenjaliya.github.io/AltView/privacy/`.
 
 ## Graphics and assets
 
@@ -127,6 +127,7 @@ No account or login is needed.
 
 | Version | Date | Changes | Status |
 | --- | --- | --- | --- |
-| 0.3.0 | 2026-12-28 | On-device Local AI Overview with follow-up chat, clickable SERP citations, local search/click context and optional Chrome browsing history, configurable Knowledge Panel placement, per-site optional host permissions, and resource/telemetry hardening. | Release candidate |
+| 0.4.0 | 2026-12-29 | On-device Local AI Overview on Google Search News, Forums, and Shopping tabs with per-tab session caching, dual-edge resizable AI Overview width, keep-warm model session pooling and getting-ready status indicator, and refined Maximize content space centering. | Release candidate |
+| 0.3.0 | 2026-12-28 | On-device Local AI Overview with follow-up chat, clickable SERP citations, local search/click context and optional Chrome browsing history, configurable Knowledge Panel placement, per-site optional host permissions, and resource/telemetry hardening. | Superseded |
 | 0.2.0 | 2026-12-27 | Custom visual layout editor for any website, pre-paint CSS fast path, Reddit SPA & sidebar anchoring/persistence fixes, self-healing drifted layouts, streamlined side panel UI, and opt-out anonymous PostHog diagnostic & daily usage reporting. | Superseded |
 | 0.1.0 | 2026-11-27 | First release: Google Search AI Overview side-by-side layout with configurable side, extra sections, source cards, text size and content space. | Superseded |

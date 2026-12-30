@@ -19,11 +19,11 @@ Website: <https://jhsenjaliya.github.io/AltView/> · Privacy policy: <https://jh
 
 - **AI Overview beside the results.** The AI Overview moves into its own column, on the right
   by default. You can switch it to the left.
-- **Local AI Overview (on-device).** When Google does not show a native AI Overview, AltView
-  can synthesize an on-device overview directly in Chrome using Chrome's built-in model—grounded
-  in the page's results, clickable citations, your local search/click history, and optional Chrome
-  browsing history, with an interactive follow-up chat input at the bottom. Everything stays
-  strictly on-device.
+- **Local AI Overview (on-device).** When Google does not show a native AI Overview on **All**,
+  **News**, **Forums**, or **Shopping** tabs, AltView can synthesize an on-device overview
+  directly in Chrome using Chrome's built-in model—grounded in that tab's results, clickable
+  citations, your local search/click history, and optional Chrome browsing history, cached
+  per tab with an interactive follow-up chat input at the bottom. Everything stays strictly on-device.
 - **Extra sections out of the way.** Videos, products, People also ask and similar blocks move
   into the side column (default), into dropdowns on Google's Tools row, or stay where Google put
   them.
@@ -33,10 +33,12 @@ Website: <https://jhsenjaliya.github.io/AltView/> · Privacy policy: <https://jh
   screen; you can return to Google's native size.
 - **Optional wider layout.** "Maximize content space" shifts the results and header left to give
   the side column more room. Off by default.
-- **Safe by design.** AltView only changes Google's **All** results tab, on Google Search
-  domains. If a page doesn't look like a layout it recognises, or a change fails, it leaves the
-  page exactly as Google made it and shows a **!** badge on its toolbar icon for that tab. Turning
-  AltView off restores Google's own layout without a reload.
+- **Safe by design.** AltView restructures Google's **All** results tab and adds on-device AI
+  summaries on **News**, **Forums**, and **Shopping** tabs while leaving other specialist
+  verticals (Images, Videos, Web, AI Mode) native. If a page doesn't look like a layout it
+  recognises, or a change fails, it leaves the page exactly as Google made it and shows a **!**
+  badge on its toolbar icon for that tab. Turning AltView off restores Google's own layout
+  without a reload.
 - **On-device privacy.** Local AI Overviews, search logs, and optional Chrome history run strictly
   on-device and never leave your browser. By default, AltView sends anonymous layout-error and
   daily usage counts to PostHog (toggleable in Settings). See [PRIVACY.md](PRIVACY.md).
