@@ -1953,8 +1953,20 @@ describe("GoogleSearchAdapter and SiteAdapterRegistry", () => {
     }
   });
 
-  it.each(["2", "7", "12", "14", "18", "28", "39", "50"])("preserves the specialist udm=%s page", (udm) => {
+  it.each(["2", "7", "14", "39", "50"])("preserves the specialist udm=%s page", (udm) => {
     expect(adapter.matches(new URL("https://www.google.com/search?q=solar&udm=" + udm))).toBe(false);
+  });
+
+  it.each(["12", "18", "28", "37"])("matches AI-supported tab udm=%s while preserving it when Local AI is disabled", (udm) => {
+    expect(adapter.matches(new URL("https://www.google.com/search?q=solar&udm=" + udm))).toBe(true);
+    const previous = window.location.href;
+    try {
+      window.history.replaceState(null, "", `?q=solar&udm=${udm}`);
+      adapter.configure({ ...DEFAULT_PREFERENCES, googleSearchLocalAiOverview: false });
+      expect(adapter.probe(document).status).toBe("ineligible");
+    } finally {
+      window.history.replaceState(null, "", previous);
+    }
   });
 
   it("uses native presentation on RTL pages", () => {

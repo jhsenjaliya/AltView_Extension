@@ -1,3 +1,4 @@
+import { normalizeGoogleSearchTab, type GoogleSearchTab } from "./google-search-tab";
 import type { ContextSummaryItem, SerpResult } from "./local-ai-protocol";
 import { createWriteQueue } from "./write-queue";
 
@@ -70,9 +71,17 @@ export function hasSessionQueryCache(): boolean {
   return !isIncognitoContext() && (sessionStorageArea() !== null || canSendRuntimeMessage());
 }
 
-export function buildQueryCacheKey(query: string, useHistory: boolean): string {
+export function buildQueryCacheKey(
+  query: string,
+  useHistory: boolean,
+  tab: GoogleSearchTab = "all",
+): string {
   const normalized = query.trim().toLowerCase().replace(/\s+/g, " ");
-  return `${normalized}|${useHistory ? "h" : "n"}`;
+  const normalizedTab = normalizeGoogleSearchTab(tab);
+  const historyFlag = useHistory ? "h" : "n";
+  return normalizedTab === "all"
+    ? `${normalized}|${historyFlag}`
+    : `${normalized}|${historyFlag}|${normalizedTab}`;
 }
 
 /**
@@ -116,9 +125,11 @@ export async function readCachedOverview(
   useHistory: boolean,
   ttlMinutes: number,
   now = Date.now(),
+  tab: GoogleSearchTab = "all",
 ): Promise<StoredLocalAiCacheEntry | null> {
   if (isIncognitoContext() || ttlMinutes <= 0) return null;
-  const key = buildQueryCacheKey(query, useHistory);
+  const normalizedTab = normalizeGoogleSearchTab(tab);
+  const key = buildQueryCacheKey(query, useHistory, normalizedTab);
   if (key.startsWith("|")) return null;
   return enqueueCacheWrite(async () => {
     const map = await readCacheMap();
@@ -127,6 +138,7 @@ export async function readCachedOverview(
         action: "get",
         query,
         useHistory,
+        tab: normalizedTab,
         ttlMinutes,
         now,
       });
@@ -150,9 +162,11 @@ export async function writeCachedOverview(
   entry: Omit<StoredLocalAiCacheEntry, "cachedAt">,
   ttlMinutes: number,
   now = Date.now(),
+  tab: GoogleSearchTab = "all",
 ): Promise<void> {
   if (isIncognitoContext() || ttlMinutes <= 0 || !entry.text.trim()) return;
-  const key = buildQueryCacheKey(query, useHistory);
+  const normalizedTab = normalizeGoogleSearchTab(tab);
+  const key = buildQueryCacheKey(query, useHistory, normalizedTab);
   if (key.startsWith("|")) return;
   await enqueueCacheWrite(async () => {
     const map = await readCacheMap();
@@ -161,6 +175,7 @@ export async function writeCachedOverview(
         action: "set",
         query,
         useHistory,
+        tab: normalizedTab,
         entry,
         ttlMinutes,
         now,
@@ -172,14 +187,19 @@ export async function writeCachedOverview(
   });
 }
 
-export async function deleteCachedOverview(query: string, useHistory: boolean): Promise<void> {
+export async function deleteCachedOverview(
+  query: string,
+  useHistory: boolean,
+  tab: GoogleSearchTab = "all",
+): Promise<void> {
   if (isIncognitoContext()) return;
-  const key = buildQueryCacheKey(query, useHistory);
+  const normalizedTab = normalizeGoogleSearchTab(tab);
+  const key = buildQueryCacheKey(query, useHistory, normalizedTab);
   if (key.startsWith("|")) return;
   await enqueueCacheWrite(async () => {
     const map = await readCacheMap();
     if (!map) {
-      await sendCacheMessage({ action: "delete", query, useHistory });
+      await sendCacheMessage({ action: "delete", query, useHistory, tab: normalizedTab });
       return;
     }
     if (!(key in map)) return;

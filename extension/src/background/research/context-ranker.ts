@@ -1,3 +1,4 @@
+import { normalizeGoogleSearchTab, type GoogleSearchTab } from "../../shared/google-search-tab";
 import { tokenizeQuery } from "../../shared/local-search-log";
 import type {
   EvidenceItem,
@@ -84,6 +85,20 @@ function formatHistoryLines(items: LocalHistoryItem[]): string[] {
   });
 }
 
+const TAB_RESULTS_LABEL: Record<GoogleSearchTab, string> = {
+  all: "Google Search results",
+  news: "Google News results",
+  forums: "Google Forums & discussions results",
+  shopping: "Google Shopping product results",
+};
+
+const TAB_SUMMARY_FOCUS: Record<GoogleSearchTab, string> = {
+  all: "Write the summary now, starting directly with the answer.",
+  news: "Summarize the key news developments, sources, and dates from the numbered articles, starting directly with the answer.",
+  forums: "Summarize the main viewpoints, experiences, and consensus from the numbered forum discussions, starting directly with the answer.",
+  shopping: "Summarize the top product options, typical prices, merchants, and key differences from the numbered results, starting directly with the answer.",
+};
+
 export const SYSTEM_PROMPT = [
   "Write a concise summary answering the user's Google Search query.",
   "Start directly with the answer; do not include a title, heading, or label such as 'Local AI Overview:'.",
@@ -126,9 +141,13 @@ export function buildResearchPrompts(
   }
   const historyText = truncateToBudget(historyLines, MAX_HISTORY_CHARS);
 
+  const tab = normalizeGoogleSearchTab(request.tab);
   const sections: string[] = [`User query: ${request.query.trim().slice(0, 240)}`];
+  if (tab !== "all") {
+    sections.push(`Search tab: ${tab}`);
+  }
   if (serpText) {
-    sections.push(`Google Search results:\n${serpText}`);
+    sections.push(`${TAB_RESULTS_LABEL[tab]}:\n${serpText}`);
   }
   if (paaQuestions.length > 0) {
     sections.push(`People also ask:\n${paaQuestions.slice(0, 4).map((q) => `- ${q}`).join("\n")}`);
@@ -143,7 +162,7 @@ export function buildResearchPrompts(
   if (historyText) {
     sections.push(`User's local context (use only if relevant):\n${historyText}`);
   }
-  sections.push("Write the summary now, starting directly with the answer.");
+  sections.push(TAB_SUMMARY_FOCUS[tab]);
 
   let userPrompt = sections.join("\n\n");
   const maxUserChars = Math.max(500, MAX_TOTAL_PROMPT_CHARS - SYSTEM_PROMPT.length);

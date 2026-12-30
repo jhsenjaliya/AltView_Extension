@@ -1,8 +1,19 @@
+import { detectGoogleSearchTab, type GoogleSearchTab } from "../shared/google-search-tab";
 import type { ClickedResult, SerpResult } from "../shared/local-ai-protocol";
 
 const MAX_SNIPPET_CHARS = 280;
 const MAX_TITLE_CHARS = 140;
 const MAX_PAA_QUESTIONS = 4;
+
+const RESULT_CARD_SELECTOR =
+  ".MjjYud, .g, .SoaBEf, .sh-dgr__content, .sh-dlr__list-result, .i0X6df, .KZmu8e, .xcR77, [data-docid], [data-offer-id], [data-hveid]";
+
+const HEADING_SELECTOR_BY_TAB: Record<GoogleSearchTab, string> = {
+  all: "h3",
+  news: 'h3, [role="heading"]',
+  forums: 'h3, [role="heading"]',
+  shopping: 'h3, h4, [role="heading"]',
+};
 
 function cleanText(text: string | null | undefined, maxLen: number): string {
   const normalized = (text ?? "").replace(/\s+/g, " ").trim();
@@ -30,68 +41,164 @@ function isSponsoredContainer(el: Element): boolean {
   return false;
 }
 
-function extractSnippetForBlock(block: HTMLElement, titleEl: Element): string {
-  // Prefer Google's common organic snippet containers
+function extractLeafFragments(
+  block: HTMLElement,
+  titleEl: Element,
+  minLen: number,
+  skipSelector = "h3, h4, cite, script, style, button",
+): string[] {
+  const parts: string[] = [];
+  const seen = new Set<string>();
+  for (const child of Array.from(block.querySelectorAll("span, div, p"))) {
+    if (child.children.length > 0) continue;
+    if (titleEl.contains(child) || child.closest(skipSelector)) continue;
+    const text = (child.textContent ?? "").replace(/\s+/g, " ").trim();
+    if (text.length < minLen || seen.has(text)) continue;
+    seen.add(text);
+    parts.push(text);
+  }
+  return parts;
+}
+
+function extractSnippetForBlock(block: HTMLElement, titleEl: Element, tab: GoogleSearchTab): string {
+  if (tab === "shopping") {
+    const preferred = block.querySelector<HTMLElement>(
+      '.VwiC3b, [data-sncf], .lEBKkf, .IsZvec, [style*="-webkit-line-clamp"]',
+    );
+    const fragments = extractLeafFragments(block, titleEl, 2);
+    if (preferred && !preferred.contains(titleEl)) {
+      const prefText = cleanText(preferred.textContent, MAX_SNIPPET_CHARS);
+      if (prefText.length >= 20 && !fragments.includes(prefText)) {
+        fragments.push(prefText);
+      }
+    }
+    return cleanText(fragments.join(" · "), MAX_SNIPPET_CHARS);
+  }
+
+  // Prefer Google's common organic & news snippet containers
   const preferred = block.querySelector<HTMLElement>(
-    '.VwiC3b, [data-sncf], .lEBKkf, .IsZvec, [style*="-webkit-line-clamp"]',
+    '.VwiC3b, [data-sncf], .lEBKkf, .IsZvec, .GI74Re, [style*="-webkit-line-clamp"]',
   );
   if (preferred && !preferred.contains(titleEl)) {
     const text = cleanText(preferred.textContent, MAX_SNIPPET_CHARS);
-    if (text.length >= 20) return text;
+    if (text.length >= 20) {
+      if (tab === "news") {
+        const meta = extractNewsMeta(block, titleEl, text);
+        return meta ? cleanText(`${meta} — ${text}`, MAX_SNIPPET_CHARS) : text;
+      }
+      return text;
+    }
   }
 
   // Fallback: collect text excluding the title heading and cite/URL line
-  const parts: string[] = [];
-  for (const child of Array.from(block.querySelectorAll("span, div"))) {
-    if (child.children.length > 0) continue;
-    if (titleEl.contains(child) || child.closest("h3, cite, script, style")) continue;
-    const text = (child.textContent ?? "").replace(/\s+/g, " ").trim();
-    if (text.length >= 25) parts.push(text);
+  const parts = extractLeafFragments(block, titleEl, tab === "all" ? 25 : 8);
+  const joined = cleanText(parts.join(" "), MAX_SNIPPET_CHARS);
+  if (tab === "news") {
+    const meta = extractNewsMeta(block, titleEl, joined);
+    if (meta && joined) return cleanText(`${meta} — ${joined}`, MAX_SNIPPET_CHARS);
+    if (meta) return cleanText(meta, MAX_SNIPPET_CHARS);
   }
-  return cleanText(parts.join(" "), MAX_SNIPPET_CHARS);
+  return joined;
+}
+
+function extractNewsMeta(block: HTMLElement, titleEl: Element, bodyText: string): string {
+  const parts: string[] = [];
+  for (const el of Array.from(block.querySelectorAll<HTMLElement>(".NUnG9d, .MgUUmf, .CEMjEf, .OSrXXb"))) {
+    if (titleEl.contains(el) || el.closest("h3, script, style")) continue;
+    const text = (el.textContent ?? "").replace(/\s+/g, " ").trim();
+    if (!text || text.length > 60 || bodyText.includes(text) || parts.includes(text)) continue;
+    parts.push(text);
+  }
+  return parts.join(" · ");
+}
+
+function resolveAnchorForHeading(
+  heading: HTMLElement,
+  block: HTMLElement,
+  tab: GoogleSearchTab,
+): { anchor: HTMLAnchorElement; parsed: URL } | null {
+  const directAnchor =
+    heading.closest<HTMLAnchorElement>("a[href]") ?? heading.querySelector<HTMLAnchorElement>("a[href]");
+  if (directAnchor) {
+    const parsed = parseHttpUrl(directAnchor.href);
+    if (parsed && !(/^(www\.)?google\./i.test(parsed.hostname) && parsed.pathname.startsWith("/search"))) {
+      return { anchor: directAnchor, parsed };
+    }
+    return null;
+  }
+
+  if (tab === "shopping" && block !== heading) {
+    for (const candidate of Array.from(block.querySelectorAll<HTMLAnchorElement>("a[href]"))) {
+      const parsed = parseHttpUrl(candidate.href);
+      if (!parsed) continue;
+      if (/^(www\.)?google\./i.test(parsed.hostname) && parsed.pathname.startsWith("/search")) continue;
+      return { anchor: candidate, parsed };
+    }
+  }
+  return null;
+}
+
+interface CollectedSerpEntry {
+  result: SerpResult;
+  element: HTMLElement;
+}
+
+function collectSerpEntries(
+  doc: Document,
+  maxResults = 8,
+  tab?: GoogleSearchTab,
+): CollectedSerpEntry[] {
+  const activeTab = tab ?? detectGoogleSearchTab(doc) ?? "all";
+  const root =
+    doc.getElementById("rso") ??
+    doc.getElementById("search") ??
+    doc.getElementById("center_col") ??
+    doc.body;
+  const entries: CollectedSerpEntry[] = [];
+  const seenUrls = new Set<string>();
+
+  if (root) {
+    const headings = Array.from(root.querySelectorAll<HTMLElement>(HEADING_SELECTOR_BY_TAB[activeTab]));
+    for (const heading of headings) {
+      if (entries.length >= maxResults) break;
+      if (isSponsoredContainer(heading)) continue;
+      if (heading.closest("[data-altview-local-ai], #myspace-google-side")) continue;
+      if ((heading.tagName === "H1" || heading.tagName === "H2") && !heading.closest("a[href]")) continue;
+
+      const block = heading.closest<HTMLElement>(RESULT_CARD_SELECTOR) ?? heading.parentElement ?? root;
+      const resolved = resolveAnchorForHeading(heading, block, activeTab);
+      if (!resolved) continue;
+
+      const canonicalUrl = resolved.parsed.href;
+      if (seenUrls.has(canonicalUrl)) continue;
+      seenUrls.add(canonicalUrl);
+
+      const title = cleanText(heading.textContent, MAX_TITLE_CHARS);
+      if (!title) continue;
+
+      const snippet = extractSnippetForBlock(block, heading, activeTab);
+      entries.push({
+        result: {
+          index: entries.length + 1,
+          title,
+          url: canonicalUrl,
+          domain: resolved.parsed.hostname.replace(/^www\./i, ""),
+          snippet,
+        },
+        element: block !== root ? block : heading,
+      });
+    }
+  }
+
+  return entries;
 }
 
 export function extractSerpEvidence(
   doc: Document,
   maxResults = 8,
+  tab?: GoogleSearchTab,
 ): { serpResults: SerpResult[]; paaQuestions: string[] } {
-  const root = doc.getElementById("rso") ?? doc.getElementById("search") ?? doc.body;
-  const serpResults: SerpResult[] = [];
-  const seenUrls = new Set<string>();
-
-  if (root) {
-    const headings = Array.from(root.querySelectorAll<HTMLElement>("h3"));
-    for (const h3 of headings) {
-      if (serpResults.length >= maxResults) break;
-      if (isSponsoredContainer(h3)) continue;
-      if (h3.closest("[data-altview-local-ai], #myspace-google-side")) continue;
-
-      const anchor = h3.closest<HTMLAnchorElement>("a[href]") ?? h3.querySelector<HTMLAnchorElement>("a[href]");
-      if (!anchor) continue;
-      const parsed = parseHttpUrl(anchor.href);
-      if (!parsed) continue;
-      if (/^(www\.)?google\./i.test(parsed.hostname) && parsed.pathname.startsWith("/search")) continue;
-
-      const canonicalUrl = parsed.href;
-      if (seenUrls.has(canonicalUrl)) continue;
-      seenUrls.add(canonicalUrl);
-
-      const title = cleanText(h3.textContent, MAX_TITLE_CHARS);
-      if (!title) continue;
-
-      const block =
-        h3.closest<HTMLElement>(".MjjYud, .g, [data-hveid]") ?? h3.parentElement ?? root;
-      const snippet = extractSnippetForBlock(block, h3);
-
-      serpResults.push({
-        index: serpResults.length + 1,
-        title,
-        url: canonicalUrl,
-        domain: parsed.hostname.replace(/^www\./i, ""),
-        snippet,
-      });
-    }
-  }
+  const serpResults = collectSerpEntries(doc, maxResults, tab).map((entry) => entry.result);
 
   // Extract People Also Ask questions
   const paaQuestions: string[] = [];
@@ -115,23 +222,13 @@ export function extractSerpEvidence(
   return { serpResults, paaQuestions };
 }
 
-export function findSerpElementByIndex(doc: Document, index: number): HTMLElement | null {
-  const { serpResults } = extractSerpEvidence(doc, Math.max(8, index));
-  const target = serpResults.find((r) => r.index === index);
-  if (!target) return null;
-  const root = doc.getElementById("rso") ?? doc.getElementById("search") ?? doc.body;
-  if (!root) return null;
-  for (const h3 of Array.from(root.querySelectorAll<HTMLElement>("h3"))) {
-    if (isSponsoredContainer(h3)) continue;
-    if (h3.closest("[data-altview-local-ai], #myspace-google-side")) continue;
-    const anchor = h3.closest<HTMLAnchorElement>("a[href]") ?? h3.querySelector<HTMLAnchorElement>("a[href]");
-    if (!anchor) continue;
-    const parsed = parseHttpUrl(anchor.href);
-    if (parsed?.href === target.url) {
-      return h3.closest<HTMLElement>(".MjjYud, .g") ?? h3;
-    }
-  }
-  return null;
+export function findSerpElementByIndex(
+  doc: Document,
+  index: number,
+  tab?: GoogleSearchTab,
+): HTMLElement | null {
+  const entries = collectSerpEntries(doc, Math.max(8, index), tab);
+  return entries.find((entry) => entry.result.index === index)?.element ?? null;
 }
 
 export function attachResultClickTracker(
@@ -142,14 +239,16 @@ export function attachResultClickTracker(
   const handler = (event: Event) => {
     const target = event.target as Element | null;
     if (!target) return;
-    const anchor = target.closest<HTMLAnchorElement>("#search a[href], #rso a[href]");
+    const anchor = target.closest<HTMLAnchorElement>("#search a[href], #rso a[href], #center_col a[href]");
     if (!anchor || isSponsoredContainer(anchor)) return;
-    if (anchor.closest("[data-altview-local-ai]")) return;
+    if (anchor.closest("[data-altview-local-ai], #myspace-google-side")) return;
     const parsed = parseHttpUrl(anchor.href);
     if (!parsed) return;
     if (/^(www\.)?google\./i.test(parsed.hostname) && parsed.pathname.startsWith("/search")) return;
 
-    const heading = anchor.querySelector("h3") ?? anchor.closest(".MjjYud, .g")?.querySelector("h3");
+    const heading =
+      anchor.querySelector('h3, h4, [role="heading"]') ??
+      anchor.closest(RESULT_CARD_SELECTOR)?.querySelector('h3, h4, [role="heading"]');
     const title = cleanText(heading?.textContent ?? anchor.textContent, MAX_TITLE_CHARS);
     if (!title) return;
 

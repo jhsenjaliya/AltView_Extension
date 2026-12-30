@@ -16,7 +16,13 @@ import { GoogleLocalAiController, type CachedLocalAiOverview } from "./google-lo
 import { OnDeviceModelPreparer } from "./local-ai-preparer";
 import { LocalAiStatusIndicator } from "./local-ai-status-indicator";
 import { extractSearchQuery } from "../local-ai-query";
-import { attachResultClickTracker } from "../local-ai-serp";
+import { attachResultClickTracker, extractSerpEvidence } from "../local-ai-serp";
+import {
+  detectGoogleSearchTab,
+  resolveGoogleSearchTabFromUrl,
+  type GoogleSearchTab,
+} from "../../shared/google-search-tab";
+import { buildQueryCacheKey } from "../../shared/local-ai-cache";
 import { recordResultClick, recordSearchQuery } from "../../shared/local-search-log";
 import { findSideSections, hasRenderedContent } from "./google-sections";
 import { checkBaseline, roleElement, type GoogleRole } from "./google-roles";
@@ -234,7 +240,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
   private preparingIndicator: LocalAiStatusIndicator | null = null;
   private localAiSettleMs: number | undefined;
   private localAiDismissedHref: string | null = null;
-  private localAiCache: { href: string; entry: CachedLocalAiOverview } | null = null;
+  private localAiCache = new Map<string, { href: string; entry: CachedLocalAiOverview; cachedAt: number }>();
   private aiOverviewWidthPct: number | null = null;
   // The drag preview and a not-yet-stored commit are kept apart from the saved width: every runtime cycle
   // re-reads preferences, and a difference there is treated as a settings change that rebuilds the layout.
@@ -261,6 +267,9 @@ export class GoogleSearchAdapter implements SiteAdapter {
   private readonly lifecycle = new SafetyLifecycle();
   private doc: Document | null = null;
   private lastHref = "";
+  private lastTab: GoogleSearchTab | null = null;
+  private appliedTab: GoogleSearchTab | null = null;
+  private appliedQuery: string | null = null;
   private lastDecline: AdapterProbeResult | null = null;
   private invalidate: (() => void) | null = null;
   // The two side-by-side panes of the applied layout, when it has them.
@@ -420,9 +429,9 @@ export class GoogleSearchAdapter implements SiteAdapter {
       (host === "127.0.0.1" || host === "localhost") &&
       url.pathname.includes("google-search");
 
-    // Specialist tabs have their own full-page layouts; only the All route is supported.
-    const udm = url.searchParams?.get("udm");
-    if ((udm && udm !== "0") || url.searchParams.get("tbm")) {
+    // Specialist tabs (Images, Videos, Web, AI Mode, etc.) keep their native layouts;
+    // All, News, Forums, and Shopping are supported.
+    if (resolveGoogleSearchTabFromUrl(url) === null) {
       return false;
     }
 
@@ -469,6 +478,11 @@ export class GoogleSearchAdapter implements SiteAdapter {
     }
     if (!this.lifecycle.beginEvaluation()) {
       return this.decline(key, "EVALUATION_LIMIT", { status: "ineligible", reason: "destination-unsafe" });
+    }
+
+    const tab = detectGoogleSearchTab(doc);
+    if (tab !== "all") {
+      return this.probeTabLocalAi(doc, key, tab!);
     }
 
     // What the adapter relies on must still be there. Drift is judged on the settled page only (see GoogleHeal):
@@ -592,6 +606,8 @@ export class GoogleSearchAdapter implements SiteAdapter {
     }
 
     this.baseState = base;
+    this.appliedTab = detectGoogleSearchTab(doc);
+    this.appliedQuery = extractSearchQuery(doc);
     const violation = this.structureViolation(doc, base) ?? this.geometryViolation(doc);
     if (violation) {
       this.fail(violation);
@@ -1158,6 +1174,8 @@ export class GoogleSearchAdapter implements SiteAdapter {
     this.currentTarget = null;
     this.movedUnit = null;
     this.mode = null;
+    this.appliedTab = null;
+    this.appliedQuery = null;
     this.panes = null;
     this.leftOverviewPane = null;
     this.paneFrame = null;
@@ -1197,6 +1215,14 @@ export class GoogleSearchAdapter implements SiteAdapter {
   /** Tracks the document: inherits a terminal state left behind, and notices navigation. */
   private enterDocument(doc: Document): void {
     const href = doc.location?.href ?? "";
+    let tab: GoogleSearchTab | null = "all";
+    if (href) {
+      try {
+        tab = resolveGoogleSearchTabFromUrl(new URL(href));
+      } catch {
+        tab = "all";
+      }
+    }
     if (this.doc !== doc) {
       if (this.doc) {
         this.heal?.newPage();
@@ -1204,18 +1230,19 @@ export class GoogleSearchAdapter implements SiteAdapter {
       }
       this.doc = doc;
       this.lastHref = href;
+      this.lastTab = tab;
       this.localAiDismissedHref = null;
-      this.localAiCache = null;
+      this.localAiCache.clear();
       this.roleElements = {};
       this.expander.reset();
       if (!this.transformed && !this.ledger.isActive()) {
         const inherited = inheritedTerminalState(doc);
         if (inherited) this.lifecycle.fail("ORPHANED_STATE", inherited === "disabled");
       }
-    } else if (href !== this.lastHref) {
+    } else if (href !== this.lastHref || tab !== this.lastTab) {
       this.lastHref = href;
+      this.lastTab = tab;
       this.localAiDismissedHref = null;
-      this.localAiCache = null;
       this.stopModelPreparation();
       this.lastDecline = null;
       this.expander.reset();
@@ -1247,33 +1274,79 @@ export class GoogleSearchAdapter implements SiteAdapter {
       (win && win.innerWidth > 0 && win.innerWidth < 1000)) {
       return { status: "ineligible", reason: "destination-unsafe" };
     }
-    const udm = (() => {
-      try {
-        return new URL(doc.location?.href ?? "").searchParams.get("udm");
-      } catch {
-        return null;
-      }
-    })();
-    if (
-      (udm && udm !== "0") ||
-      Boolean(doc.querySelector("#rcnt.Dylz0d, #center_col.Dylz0d, #eKIzJc.OEFRze, [data-lf-root]"))
-    ) {
-      return { status: "ineligible", reason: "route-mismatch" };
-    }
-    // The page may have moved into AI Mode through same-document navigation.
-    const activeTab = doc.querySelector(
-      '[role="tab"][aria-selected="true"], [role="link"][aria-current="page"], .n6jPcf, .q3y1kd',
-    );
-    if (activeTab && /ai\s+mode/i.test(activeTab.textContent || "")) {
+    if (detectGoogleSearchTab(doc) === null) {
       return { status: "ineligible", reason: "route-mismatch" };
     }
     return null;
+  }
+
+  /** Evaluates News, Forums, and Shopping tabs solely for on-device AI summary in the side rail. */
+  private probeTabLocalAi(doc: Document, key: string, tab: Exclude<GoogleSearchTab, "all">): AdapterProbeResult {
+    if (!this.localAiOverviewEnabled || this.localAiDismissedHref === (doc.location?.href ?? "")) {
+      return this.decline(key, "NO_SUPPORTED_COMPONENT", { status: "ineligible", reason: "target-missing" });
+    }
+    if (typeof chrome === "undefined" || typeof chrome.runtime?.connect !== "function" || !extractSearchQuery(doc)) {
+      return this.decline(key, "NO_SUPPORTED_COMPONENT", { status: "ineligible", reason: "target-missing" });
+    }
+
+    const centerColumn =
+      roleElement(doc, "centerColumn") ??
+      doc.getElementById("search") ??
+      doc.querySelector<HTMLElement>('[role="main"]');
+    if (!centerColumn) {
+      return this.waitOrDecline(key, "NO_SUPPORTED_COMPONENT", { status: "ineligible", reason: "target-missing" });
+    }
+
+    const rawGrid = roleElement(doc, "resultsGrid");
+    const gridDisplay = rawGrid ? doc.defaultView?.getComputedStyle(rawGrid).display ?? "block" : "";
+    const validGrid =
+      rawGrid &&
+      rawGrid.contains(centerColumn) &&
+      ["grid", "flex", "block"].includes(gridDisplay)
+        ? rawGrid
+        : null;
+    const resultsList = roleElement(doc, "resultsList");
+    const rightRail = roleElement(doc, "rightRail");
+
+    this.roleElements = {
+      ...(validGrid ? { resultsGrid: validGrid } : {}),
+      centerColumn,
+      ...(resultsList && centerColumn.contains(resultsList) ? { resultsList } : {}),
+      ...(rightRail && (!validGrid || validGrid.contains(rightRail)) ? { rightRail } : {}),
+    };
+    this.roleElementsHref = doc.location?.href ?? "";
+    this.roleElementsLearned = false;
+
+    if (!this.canUseLocalAiOverview(doc)) {
+      return this.decline(key, "INSUFFICIENT_LAYOUT_SPACE", { status: "ineligible", reason: "destination-unsafe" });
+    }
+
+    if (extractSerpEvidence(doc, 1, tab).serpResults.length === 0) {
+      return this.waitOrDecline(key, "NO_SUPPORTED_COMPONENT", { status: "ineligible", reason: "target-missing" });
+    }
+
+    const localAnchor =
+      this.nativeSidePanel(doc) ??
+      centerColumn ??
+      resultsList ??
+      doc.getElementById("search");
+    if (!localAnchor) {
+      return this.waitOrDecline(key, "NO_SUPPORTED_COMPONENT", { status: "ineligible", reason: "target-missing" });
+    }
+
+    return { status: "eligible", reason: "transformed", target: localAnchor, targets: [localAnchor] };
   }
 
   /** Whether the applied plan is still the one a fresh evaluation would choose. */
   private planStillHolds(doc: Document): boolean {
     const target = this.currentTarget;
     if (!target || !doc.contains(target)) return false;
+    const currentTab = detectGoogleSearchTab(doc);
+    if (this.appliedTab !== null && currentTab !== this.appliedTab) return false;
+    if (this.appliedQuery !== null && extractSearchQuery(doc) !== this.appliedQuery) return false;
+    if (this.appliedTab && this.appliedTab !== "all") {
+      return this.canUseLocalAiOverview(doc) && (Boolean(this.nativeSidePanel(doc)) || this.canUseSideColumn(doc));
+    }
     if (this.mode === "ai-overview") {
       if (!this.hasAiTwoColumnSpace(doc) || !this.hasReadableAnswer(target) || this.adsJoinedMovedUnit()) return false;
       if (this.isValidAiOverview(target)) return true;
@@ -1571,14 +1644,37 @@ export class GoogleSearchAdapter implements SiteAdapter {
     );
   }
 
-  private mountLocalAi(doc: Document, container: HTMLElement): void {
+  private readInMemoryLocalAiCache(doc: Document, tab: GoogleSearchTab, mountHref: string): CachedLocalAiOverview | null {
+    const query = extractSearchQuery(doc);
+    const cacheKey = query ? buildQueryCacheKey(query, true, tab) : mountHref;
+    const hit = this.localAiCache.get(cacheKey);
+    if (!hit) return null;
+    if (hit.href === mountHref) return hit.entry;
+    let incognito = false;
+    try {
+      incognito = Boolean(chrome?.extension?.inIncognitoContext);
+    } catch {
+      incognito = false;
+    }
+    if (incognito || this.localAiCacheTtlMinutes <= 0) return null;
+    if (Date.now() - hit.cachedAt > this.localAiCacheTtlMinutes * 60_000) {
+      this.localAiCache.delete(cacheKey);
+      return null;
+    }
+    return hit.entry;
+  }
+
+  private mountLocalAi(doc: Document, container: HTMLElement, tab: GoogleSearchTab = "all"): void {
     this.stopModelPreparation();
     this.localAiController?.unmount();
     const controller = new GoogleLocalAiController();
     this.localAiController = controller;
     const mountHref = doc.location?.href ?? "";
+    const query = extractSearchQuery(doc);
+    const cacheKey = query ? buildQueryCacheKey(query, true, tab) : mountHref;
     controller.mount(doc, container, {
       prepend: true,
+      tab,
       recordCreated: (el) => this.ledger.recordCreatedElement(el),
       onViewMounted: (card) => {
         if (this.doc !== doc) return;
@@ -1587,10 +1683,14 @@ export class GoogleSearchAdapter implements SiteAdapter {
       },
       settleMs: this.localAiSettleMs,
       cacheTtlMinutes: this.localAiCacheTtlMinutes,
-      cached: this.localAiCache?.href === mountHref ? this.localAiCache.entry : null,
+      cached: this.readInMemoryLocalAiCache(doc, tab, mountHref),
       onCacheUpdate: (entry) => {
         if (this.doc === doc && (doc.location?.href ?? "") === mountHref) {
-          this.localAiCache = entry ? { href: mountHref, entry } : null;
+          if (entry) {
+            this.localAiCache.set(cacheKey, { href: mountHref, entry, cachedAt: Date.now() });
+          } else {
+            this.localAiCache.delete(cacheKey);
+          }
         }
       },
       onUnavailable: (reason) => {
@@ -1608,13 +1708,19 @@ export class GoogleSearchAdapter implements SiteAdapter {
   }
 
   private applyFallback(doc: Document, modules: HTMLElement[]): boolean {
-    this.installResultStyles(doc);
+    const tab = detectGoogleSearchTab(doc) ?? "all";
+    const specialistTab = tab !== "all";
+    if (!specialistTab) {
+      this.installResultStyles(doc);
+    }
     const wantLocalAi = this.canUseLocalAiOverview(doc);
     const nativePanel = this.nativeSidePanel(doc);
 
     if (wantLocalAi && nativePanel) {
-      this.sectionTarget = this.sectionsPlacement === "results" ? null : "edge";
-      this.moveRelatedSearches(doc);
+      if (!specialistTab) {
+        this.sectionTarget = this.sectionsPlacement === "results" ? null : "edge";
+        this.moveRelatedSearches(doc);
+      }
       const centerCol = this.roleElement(doc, "centerColumn");
       const rcnt = this.roleElement(doc, "resultsGrid") ?? centerCol?.parentElement ?? null;
       const win = doc.defaultView;
@@ -1637,12 +1743,14 @@ export class GoogleSearchAdapter implements SiteAdapter {
           this.applyOverviewWidth(doc);
         });
       }
-      this.mountLocalAi(doc, nativePanel);
-    } else if ((this.sectionsPlacement === "side" || wantLocalAi) && this.canUseSideColumn(doc)) {
-      this.sectionTarget = this.sectionsPlacement === "side" ? "side" : null;
-      // Related searches take their Tools row dropdown; the other sections fill the free right side.
-      this.moveRelatedSearches(doc);
-      const hasSideSections = this.sectionsPlacement === "side" && findSideSections(doc).length > 0;
+      this.mountLocalAi(doc, nativePanel, tab);
+    } else if (((!specialistTab && this.sectionsPlacement === "side") || wantLocalAi) && this.canUseSideColumn(doc)) {
+      if (!specialistTab) {
+        this.sectionTarget = this.sectionsPlacement === "side" ? "side" : null;
+        // Related searches take their Tools row dropdown; the other sections fill the free right side.
+        this.moveRelatedSearches(doc);
+      }
+      const hasSideSections = !specialistTab && this.sectionsPlacement === "side" && findSideSections(doc).length > 0;
       if (wantLocalAi || hasSideSections) {
         const placeLeft = wantLocalAi && this.aiOverviewSide === "left";
         const host = this.attachSideHost(doc, placeLeft, wantLocalAi);
@@ -1651,7 +1759,7 @@ export class GoogleSearchAdapter implements SiteAdapter {
           return false;
         }
         if (wantLocalAi) {
-          this.mountLocalAi(doc, host);
+          this.mountLocalAi(doc, host, tab);
         }
         if (hasSideSections) {
           this.placeSideSections(doc);
@@ -1661,14 +1769,19 @@ export class GoogleSearchAdapter implements SiteAdapter {
         this.abortReason = "UNSAFE_MOVEMENT_BOUNDARY";
         return false;
       }
-    } else {
+    } else if (!specialistTab) {
       this.sectionTarget = this.sectionsPlacement === "results" ? null : "edge";
       this.movePeopleAlsoAsk(doc);
       this.moveRelatedSearches(doc);
+    } else {
+      this.abortReason = "INSUFFICIENT_LAYOUT_SPACE";
+      return false;
     }
     this.mode = "custom-answers";
     this.startResultModulesWatcher(doc, null, this.roleElement(doc, "resultsList"));
-    this.attachTimeFilter(doc);
+    if (!specialistTab) {
+      this.attachTimeFilter(doc);
+    }
     this.transformed = true;
     this.currentTarget = modules[0]!;
     return true;
@@ -2611,6 +2724,9 @@ export class GoogleSearchAdapter implements SiteAdapter {
   private refreshResultModules(doc: Document, overview: HTMLElement | null, results: HTMLElement | null): void {
     if (this.unsupportedSurface(doc)) {
       this.invalidate?.();
+      return;
+    }
+    if (this.appliedTab && this.appliedTab !== "all") {
       return;
     }
     if (overview) {

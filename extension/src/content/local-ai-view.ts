@@ -1,3 +1,4 @@
+import { googleSearchTabLabel, type GoogleSearchTab } from "../shared/google-search-tab";
 import type { ContextSummaryItem, SerpResult } from "../shared/local-ai-protocol";
 
 export interface LocalAiViewCallbacks {
@@ -426,6 +427,7 @@ export class LocalAiOverviewView {
   readonly root: HTMLElement;
   private readonly doc: Document;
   private readonly callbacks: LocalAiViewCallbacks;
+  private readonly badgeEl: HTMLElement;
   private readonly bodyEl: HTMLElement;
   private readonly contextEl: HTMLElement;
   private readonly contextToggleBtn: HTMLButtonElement;
@@ -435,6 +437,7 @@ export class LocalAiOverviewView {
   private readonly submitBtn: HTMLButtonElement;
   private readonly stopBtn: HTMLButtonElement;
   private readonly regenBtn: HTMLButtonElement;
+  private tab: GoogleSearchTab = "all";
   private activeFollowUpAnswerEl: HTMLElement | null = null;
   private streaming = false;
   private hasStreamedChunk = false;
@@ -473,6 +476,7 @@ export class LocalAiOverviewView {
     const badge = doc.createElement("span");
     badge.className = "altview-local-ai-badge";
     badge.textContent = "On-device";
+    this.badgeEl = badge;
 
     titleGroup.append(sparkle, title, badge);
 
@@ -593,6 +597,12 @@ export class LocalAiOverviewView {
 
     this.chatForm.append(chatIcon, this.chatInput, this.submitBtn, this.stopBtn);
     card.append(header, this.contextEl, this.bodyEl, this.threadEl, this.chatForm);
+  }
+
+  setTab(tab: GoogleSearchTab): void {
+    this.tab = tab;
+    const label = googleSearchTabLabel(tab);
+    this.badgeEl.textContent = label ? `On-device · ${label}` : "On-device";
   }
 
   private setStreaming(active: boolean): void {
@@ -783,7 +793,10 @@ export class LocalAiOverviewView {
       const note = this.doc.createElement("p");
       note.className = "altview-local-ai-status";
       note.style.margin = "0 0 8px 0";
-      note.textContent = "Grounded in the visible Google Search results on this page.";
+      const tabLabel = googleSearchTabLabel(this.tab);
+      note.textContent = tabLabel
+        ? `Grounded in the visible Google ${tabLabel} results on this page.`
+        : "Grounded in the visible Google Search results on this page.";
       details.appendChild(note);
     }
 

@@ -1,3 +1,4 @@
+import { normalizeGoogleSearchTab } from "../../shared/google-search-tab";
 import {
   LOCAL_AI_PORT_NAME,
   type EvidenceItem,
@@ -531,12 +532,14 @@ export function installLocalAiOverview(): void {
       return false;
     }
     const action = message.action as string | undefined;
+    const tab = normalizeGoogleSearchTab(message.tab);
     if (action === "get") {
       void readCachedOverview(
         String(message.query ?? ""),
         Boolean(message.useHistory),
         Number(message.ttlMinutes ?? 0),
         typeof message.now === "number" ? message.now : undefined,
+        tab,
       )
         .then((entry) => sendResponse({ entry }))
         .catch(() => sendResponse({ entry: null }));
@@ -549,13 +552,14 @@ export function installLocalAiOverview(): void {
         message.entry as Omit<StoredLocalAiCacheEntry, "cachedAt">,
         Number(message.ttlMinutes ?? 0),
         typeof message.now === "number" ? message.now : undefined,
+        tab,
       )
         .then(() => sendResponse({ ok: true }))
         .catch(() => sendResponse({ ok: false }));
       return true;
     }
     if (action === "delete") {
-      void deleteCachedOverview(String(message.query ?? ""), Boolean(message.useHistory))
+      void deleteCachedOverview(String(message.query ?? ""), Boolean(message.useHistory), tab)
         .then(() => sendResponse({ ok: true }))
         .catch(() => sendResponse({ ok: false }));
       return true;

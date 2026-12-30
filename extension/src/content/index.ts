@@ -10,6 +10,7 @@ import { PanelInjector, type ManualResizePayload } from "./injector";
 import { DetectionObservers } from "./observers";
 import { SiteAdapterRegistry } from "./adapters/registry";
 import { GoogleSearchAdapter } from "./adapters/google-search-adapter";
+import { resolveGoogleSearchTabFromUrl } from "../shared/google-search-tab";
 import { GoogleHeal } from "./adapters/google-heal";
 import { HealRuntime } from "./heal-runtime";
 import { chooseCandidate } from "./repair-model";
@@ -411,7 +412,8 @@ function createGoogleHeal(): GoogleHeal | null {
 /** On a Google search, starts reading the learned locators at document_start, next to the settings read. */
 function prefetchGoogleHeal(): GoogleHeal | null {
   try {
-    if (!new GoogleSearchAdapter().matches(new URL(window.location.href))) return null;
+    const url = new URL(window.location.href);
+    if (!new GoogleSearchAdapter().matches(url) || resolveGoogleSearchTabFromUrl(url) !== "all") return null;
   } catch {
     return null;
   }
@@ -686,8 +688,11 @@ export class ContentRuntime {
   /** Attaches Google's heal (the prefetched one, else a new one) when this page is a Google search. */
   private prepareGoogleHeal(prefetched?: GoogleHeal | null): void {
     try {
-      const adapter = this.adapterRegistry.findMatchingAdapter(new URL(window.location.href));
-      if (adapter instanceof GoogleSearchAdapter) this.attachGoogleHeal(adapter, prefetched ?? createGoogleHeal());
+      const url = new URL(window.location.href);
+      const adapter = this.adapterRegistry.findMatchingAdapter(url);
+      if (adapter instanceof GoogleSearchAdapter && resolveGoogleSearchTabFromUrl(url) === "all") {
+        this.attachGoogleHeal(adapter, prefetched ?? createGoogleHeal());
+      }
     } catch {
       // Not a page the Google adapter handles.
     }
@@ -1196,10 +1201,8 @@ export class ContentRuntime {
     if (reason === "UNSUPPORTED_SURFACE") {
       try {
         const url = new URL(window.location.href);
-        const udm = url.searchParams.get("udm");
-        const tbm = url.searchParams.get("tbm");
         const isLtr = document.documentElement.dir !== "rtl";
-        return url.pathname === "/search" && (!udm || udm === "0") && !tbm && isLtr && window.innerWidth >= 1000;
+        return url.pathname === "/search" && resolveGoogleSearchTabFromUrl(url) !== null && isLtr && window.innerWidth >= 1000;
       } catch {
         return false;
       }
@@ -1376,7 +1379,15 @@ export class ContentRuntime {
           window.location.hostname,
         );
         if (isEnabled) {
-          if (matchingAdapter instanceof GoogleSearchAdapter) this.attachGoogleHeal(matchingAdapter);
+          if (matchingAdapter instanceof GoogleSearchAdapter) {
+            try {
+              if (resolveGoogleSearchTabFromUrl(new URL(window.location.href)) === "all") {
+                this.attachGoogleHeal(matchingAdapter);
+              }
+            } catch {
+              // Ignore invalid URL.
+            }
+          }
           matchingAdapter.configure?.(this.prefs);
           matchingAdapter.setInvalidationHandler?.(() => this.requestRunCycle());
           this.adapterRegistry.setActiveAdapter(matchingAdapter);

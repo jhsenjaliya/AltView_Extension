@@ -1,3 +1,4 @@
+import type { GoogleSearchTab } from "./google-search-tab";
 import type { Availability } from "./language-model";
 
 export const LOCAL_AI_PORT_NAME = "altview-local-ai-overview";
@@ -38,6 +39,7 @@ export interface LocalHistoryItem {
 export interface ResearchRequest {
   requestId: string;
   query: string;
+  tab?: GoogleSearchTab;
   serpResults: SerpResult[];
   paaQuestions: string[];
   useHistory: boolean;
@@ -93,6 +95,7 @@ export type LocalAiClientMessage =
       type: "START";
       requestId: string;
       query: string;
+      tab?: GoogleSearchTab;
       serpResults: SerpResult[];
       paaQuestions: string[];
       useHistory: boolean;
@@ -102,6 +105,7 @@ export type LocalAiClientMessage =
       type: "PREPARE_CONTEXT";
       requestId: string;
       query: string;
+      tab?: GoogleSearchTab;
       serpResults: SerpResult[];
       paaQuestions: string[];
       useHistory: boolean;

@@ -1,3 +1,8 @@
+import {
+  detectGoogleSearchTab,
+  normalizeGoogleSearchTab,
+  type GoogleSearchTab,
+} from "../../shared/google-search-tab";
 import { languageModel } from "../../shared/language-model";
 import {
   LOCAL_AI_PORT_NAME,
@@ -36,6 +41,7 @@ export interface CachedLocalAiOverview {
 
 export interface MountLocalAiOptions {
   prepend?: boolean;
+  tab?: GoogleSearchTab;
   recordCreated: (el: HTMLElement) => void;
   /** Called each time the overview card is inserted into the page. */
   onViewMounted?: (card: HTMLElement) => void;
@@ -71,6 +77,7 @@ export class GoogleLocalAiController {
   private highlightTimer: ReturnType<typeof setTimeout> | null = null;
   private detachClickTracker: (() => void) | null = null;
   private query = "";
+  private tab: GoogleSearchTab = "all";
   private serpResults: SerpResult[] = [];
   private paaQuestions: string[] = [];
   private lastOverviewText = "";
@@ -109,6 +116,7 @@ export class GoogleLocalAiController {
     this.container = container;
     this.opts = opts;
     this.query = query;
+    this.tab = normalizeGoogleSearchTab(opts.tab ?? detectGoogleSearchTab(doc) ?? "all");
     this.mounted = true;
     this.hiddenByUser = false;
 
@@ -122,7 +130,7 @@ export class GoogleLocalAiController {
     const startCheck = () => {
       if (!this.mounted || this.hiddenByUser) return;
       if (ttlMinutes > 0 && hasSessionQueryCache()) {
-        void readCachedOverview(query, CACHE_SLOT, ttlMinutes).then((stored) => {
+        void readCachedOverview(query, CACHE_SLOT, ttlMinutes, undefined, this.tab).then((stored) => {
           if (!this.mounted || this.hiddenByUser) return;
           if (stored?.text.trim()) {
             this.opts?.onCacheUpdate?.({
@@ -186,7 +194,7 @@ export class GoogleLocalAiController {
     this.opts?.onCacheUpdate?.(entry);
     const ttlMinutes = this.opts?.cacheTtlMinutes ?? 60;
     if (ttlMinutes > 0 && !isIncognitoContext()) {
-      void writeCachedOverview(this.query, CACHE_SLOT, entry, ttlMinutes);
+      void writeCachedOverview(this.query, CACHE_SLOT, entry, ttlMinutes, undefined, this.tab);
     }
   }
 
@@ -207,13 +215,13 @@ export class GoogleLocalAiController {
       onRegenerate: () => {
         this.completedTurns = [];
         this.opts?.onCacheUpdate?.(null);
-        void deleteCachedOverview(this.query, CACHE_SLOT);
+        void deleteCachedOverview(this.query, CACHE_SLOT, this.tab);
         this.startOverview(true);
       },
       onRetryWithoutHistory: () => {
         this.completedTurns = [];
         this.opts?.onCacheUpdate?.(null);
-        void deleteCachedOverview(this.query, CACHE_SLOT);
+        void deleteCachedOverview(this.query, CACHE_SLOT, this.tab);
         this.startOverview(false);
       },
       onFollowUp: (msg) => this.sendFollowUp(msg),
@@ -228,6 +236,7 @@ export class GoogleLocalAiController {
       onCitationClick: (index) => this.highlightCitation(index),
     });
 
+    view.setTab(this.tab);
     this.opts.recordCreated(view.root);
     if (this.opts.prepend && this.container.firstChild) {
       this.container.insertBefore(view.root, this.container.firstChild);
@@ -461,6 +470,7 @@ export class GoogleLocalAiController {
       {
         requestId,
         query: this.query,
+        tab: this.tab,
         serpResults: this.serpResults,
         paaQuestions: this.paaQuestions,
         useHistory: false,
@@ -563,6 +573,7 @@ export class GoogleLocalAiController {
     const seededSystem = [
       SYSTEM_PROMPT,
       `Original query: ${this.query}`,
+      this.tab !== "all" ? `Search tab: ${this.tab}` : "",
       serpBrief ? `Search results:\n${serpBrief}` : "",
       this.lastOverviewText ? `Previous overview:\n${this.lastOverviewText.slice(0, 800)}` : "",
     ]
@@ -642,7 +653,7 @@ export class GoogleLocalAiController {
     if (!this.doc || !this.mounted) return;
 
     this.abortActive();
-    const { serpResults, paaQuestions } = extractSerpEvidence(this.doc);
+    const { serpResults, paaQuestions } = extractSerpEvidence(this.doc, 8, this.tab);
     this.serpResults = serpResults;
     this.paaQuestions = paaQuestions;
     this.lastOverviewText = "";
@@ -671,6 +682,7 @@ export class GoogleLocalAiController {
         type: "PREPARE_CONTEXT",
         requestId,
         query: this.query,
+        tab: this.tab,
         serpResults,
         paaQuestions,
         useHistory,
@@ -687,6 +699,7 @@ export class GoogleLocalAiController {
       type: "START",
       requestId,
       query: this.query,
+      tab: this.tab,
       serpResults,
       paaQuestions,
       useHistory,
@@ -763,7 +776,7 @@ export class GoogleLocalAiController {
 
   private highlightCitation(index: number): void {
     if (!this.doc) return;
-    const el = findSerpElementByIndex(this.doc, index);
+    const el = findSerpElementByIndex(this.doc, index, this.tab);
     if (!el) return;
     if (this.highlightTimer !== null) {
       clearTimeout(this.highlightTimer);
@@ -810,6 +823,7 @@ export class GoogleLocalAiController {
     this.activeKind = null;
     this.hasEmittedChunk = false;
     this.lastOverviewText = "";
+    this.tab = "all";
     this.serpResults = [];
     this.paaQuestions = [];
     this.useTabRunner = false;

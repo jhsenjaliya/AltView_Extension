@@ -482,4 +482,150 @@ describe("GoogleSearchAdapter Local AI Overview integration", () => {
     const probe = adapter.probe(document);
     expect(probe.status).toBe("ineligible");
   });
+
+  it("generates tab-specific Local AI summaries on News, Forums, and Shopping and caches separately per tab", async () => {
+    const { sentToBg, emitFromBg } = installMockChromePort();
+    const sessionCache = new Map<string, Record<string, unknown>>();
+    const sendMessage = vi.fn(async (message: Record<string, unknown>) => {
+      const key = `${String(message.query ?? "").toLowerCase()}|${String(message.tab ?? "all")}`;
+      if (message.action === "get") {
+        return { entry: sessionCache.get(key) ?? null };
+      }
+      if (message.action === "set") {
+        sessionCache.set(key, { ...(message.entry as Record<string, unknown>), cachedAt: Date.now() });
+        return { ok: true };
+      }
+      if (message.action === "delete") {
+        sessionCache.delete(key);
+        return { ok: true };
+      }
+      return { ok: true };
+    });
+    Object.assign((globalThis as unknown as { chrome: { runtime: object } }).chrome.runtime, { sendMessage });
+
+    const renderTabPage = (search: string, resultsHtml: string) => {
+      history.replaceState(null, "", `/search${search}`);
+      document.body.innerHTML = `
+        <div id="searchform"><textarea name="q">sony headphones</textarea></div>
+        <div id="rcnt" style="display: grid; grid-template-columns: 180px 652px 372px;">
+          <div id="center_col" style="grid-column: 2 / 3;">
+            <div id="search">
+              <div id="rso">${resultsHtml}</div>
+            </div>
+          </div>
+        </div>
+      `;
+    };
+
+    const runTab = async (
+      search: string,
+      resultsHtml: string,
+      expectedBadge: string,
+      expectedTab: "all" | "news" | "forums" | "shopping",
+      summaryText: string,
+    ) => {
+      renderTabPage(search, resultsHtml);
+      adapter.configure({ ...DEFAULT_PREFERENCES, googleSearchLocalAiOverview: true });
+      const probe = adapter.probe(document);
+      expect(probe.status).toBe("eligible");
+      expect(adapter.apply(document, probe)).toBe(true);
+
+      await new Promise((r) => setTimeout(r, 20));
+      emitFromBg({ type: "AVAILABILITY", state: "available", historyConnected: false });
+      await new Promise((r) => setTimeout(r, 20));
+
+      const starts = sentToBg.filter((m) => m.type === "START") as Array<Extract<LocalAiClientMessage, { type: "START" }>>;
+      const latest = starts[starts.length - 1]!;
+      expect(latest.tab).toBe(expectedTab);
+      emitFromBg({ type: "CHUNK", requestId: latest.requestId, delta: summaryText, fullText: summaryText });
+      emitFromBg({ type: "DONE", requestId: latest.requestId });
+      await new Promise((r) => setTimeout(r, 20));
+
+      const badge = document.querySelector(".altview-local-ai-badge");
+      expect(badge?.textContent).toBe(expectedBadge);
+      expect(document.querySelector("[data-altview-local-ai]")?.textContent).toContain(summaryText.replace(" [1].", ""));
+      if (expectedTab !== "all") {
+        // Specialist tab result styles and controls remain native.
+        expect(document.getElementById("myspace-google-result-styles")).toBeNull();
+      }
+      adapter.restore();
+    };
+
+    await runTab(
+      "?q=sony+headphones",
+      `<div class="MjjYud"><div class="tF2Cxc"><a href="https://example.com/all"><h3>Sony Overview</h3></a><div class="VwiC3b">General review.</div></div></div>`,
+      "On-device",
+      "all",
+      "All tab summary [1].",
+    );
+    await runTab(
+      "?q=sony+headphones&udm=12",
+      `<div class="SoaBEf"><a class="WlydOe" href="https://news.example.com/sony"><div class="NUnG9d">TechNews</div><div role="heading" aria-level="3">Sony firmware update</div><div class="GI74Re">New multipoint fix released today.</div></a></div>`,
+      "On-device · News",
+      "news",
+      "News tab summary [1].",
+    );
+    await runTab(
+      "?q=sony+headphones&udm=18",
+      `<div class="MjjYud"><a href="https://reddit.com/r/headphones/1"><h3>Sony comfort thread</h3></a><div class="VwiC3b">Very comfortable for long flights.</div></div>`,
+      "On-device · Forums",
+      "forums",
+      "Forums tab summary [1].",
+    );
+    await runTab(
+      "?q=sony+headphones&udm=28",
+      `<div class="sh-dgr__content"><a href="https://shop.example.com/sony"><h3>Sony WH-1000XM5</h3></a><span>$298.00</span><div>Best Buy</div></div>`,
+      "On-device · Shopping",
+      "shopping",
+      "Shopping tab summary [1].",
+    );
+
+    expect(sentToBg.filter((m) => m.type === "START")).toHaveLength(4);
+
+    // Navigating back to News (even via legacy tbm=nws) hits the News cache without calling START again.
+    renderTabPage(
+      "?q=sony+headphones&tbm=nws",
+      `<div class="SoaBEf"><a class="WlydOe" href="https://news.example.com/sony"><div role="heading" aria-level="3">Sony firmware update</div></a></div>`,
+    );
+    expect(adapter.apply(document, adapter.probe(document))).toBe(true);
+    await new Promise((r) => setTimeout(r, 20));
+
+    expect(sentToBg.filter((m) => m.type === "START")).toHaveLength(4);
+    expect(document.querySelector(".altview-local-ai-badge")?.textContent).toBe("On-device · News");
+    expect(document.querySelector("[data-altview-local-ai]")?.textContent).toContain("News tab summary");
+
+    // Navigating back to Shopping (tbm=shop) hits the Shopping cache without calling START again.
+    adapter.restore();
+    renderTabPage(
+      "?q=sony+headphones&tbm=shop",
+      `<div class="sh-dgr__content"><a href="https://shop.example.com/sony"><h3>Sony WH-1000XM5</h3></a><span>$298.00</span></div>`,
+    );
+    expect(adapter.apply(document, adapter.probe(document))).toBe(true);
+    await new Promise((r) => setTimeout(r, 20));
+
+    expect(sentToBg.filter((m) => m.type === "START")).toHaveLength(4);
+    expect(document.querySelector(".altview-local-ai-badge")?.textContent).toBe("On-device · Shopping");
+    expect(document.querySelector("[data-altview-local-ai]")?.textContent).toContain("Shopping tab summary");
+  });
+
+  it("invalidates active layout when Google switches tabs without changing the domain", async () => {
+    installMockChromePort();
+    history.replaceState(null, "", "/search?q=sony+headphones");
+    document.body.innerHTML = `
+      <div id="searchform"><textarea name="q">sony headphones</textarea></div>
+      <div id="rcnt" style="display: grid; grid-template-columns: 180px 652px 372px;">
+        <div id="center_col" style="grid-column: 2 / 3;">
+          <div id="search"><div id="rso"><div class="MjjYud"><div class="tF2Cxc"><a href="https://example.com"><h3>All Result</h3></a></div></div></div></div>
+        </div>
+      </div>
+    `;
+    adapter.configure({ ...DEFAULT_PREFERENCES, googleSearchLocalAiOverview: true });
+    expect(adapter.apply(document, adapter.probe(document))).toBe(true);
+
+    // Same domain/path, only query param udm=28 changed (SPA tab click to Shopping)
+    history.replaceState(null, "", "/search?q=sony+headphones&udm=28");
+    const reprobe = adapter.probe(document);
+    expect(reprobe.status).toBe("ineligible");
+    expect(reprobe.reason).toBe("target-invalidated");
+  });
 });

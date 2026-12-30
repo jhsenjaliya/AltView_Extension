@@ -132,4 +132,30 @@ describe("evidence-sources and context-ranker", () => {
     expect(userPrompt).toContain("[1] Result 1");
     expect(systemPrompt).toContain("cite them inline as [1], [2]");
   });
+
+  it.each([
+    ["news", "Google News results:", "key news developments"],
+    ["forums", "Google Forums & discussions results:", "main viewpoints"],
+    ["shopping", "Google Shopping product results:", "typical prices"],
+  ] as const)("frames prompts appropriately for %s tab", (tab, expectedLabel, expectedFocus) => {
+    const request: ResearchRequest = {
+      requestId: `req-${tab}`,
+      query: "sony headphones",
+      tab,
+      serpResults: [
+        { index: 1, title: "Result A", url: "https://example.com/a", domain: "example.com", snippet: "Details." },
+      ],
+      paaQuestions: [],
+      useHistory: false,
+    };
+    const { systemPrompt, userPrompt } = buildResearchPrompts(
+      request,
+      [{ kind: "serp", result: request.serpResults[0]! }],
+      now,
+    );
+    expect(systemPrompt).toContain("cite them inline as [1], [2]");
+    expect(userPrompt).toContain(`Search tab: ${tab}`);
+    expect(userPrompt).toContain(expectedLabel);
+    expect(userPrompt).toContain(expectedFocus);
+  });
 });

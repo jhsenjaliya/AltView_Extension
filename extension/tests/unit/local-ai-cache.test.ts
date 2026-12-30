@@ -32,9 +32,38 @@ describe("local-ai-cache", () => {
     delete (globalThis as unknown as { chrome?: unknown }).chrome;
   });
 
-  it("normalizes query keys regardless of casing and extra whitespace", () => {
+  it("normalizes query keys regardless of casing and extra whitespace and isolates tabs", () => {
     expect(buildQueryCacheKey("  Vitest   VS Jest ", true)).toBe("vitest vs jest|h");
     expect(buildQueryCacheKey("vitest vs jest", false)).toBe("vitest vs jest|n");
+    expect(buildQueryCacheKey("vitest vs jest", true, "news")).toBe("vitest vs jest|h|news");
+    expect(buildQueryCacheKey("vitest vs jest", true, "forums")).toBe("vitest vs jest|h|forums");
+    expect(buildQueryCacheKey("vitest vs jest", true, "shopping")).toBe("vitest vs jest|h|shopping");
+  });
+
+  it("caches and deletes entries independently per all, news, forums, and shopping tab", async () => {
+    installSessionStorage(false);
+    const makeEntry = (text: string) => ({
+      text,
+      serpResults: [],
+      contextSummary: null,
+      turns: [],
+    });
+
+    await writeCachedOverview("headphones", true, makeEntry("All summary"), 60, 1_000, "all");
+    await writeCachedOverview("headphones", true, makeEntry("News summary"), 60, 1_000, "news");
+    await writeCachedOverview("headphones", true, makeEntry("Forums summary"), 60, 1_000, "forums");
+    await writeCachedOverview("headphones", true, makeEntry("Shopping summary"), 60, 1_000, "shopping");
+
+    expect((await readCachedOverview("headphones", true, 60, 2_000, "all"))?.text).toBe("All summary");
+    expect((await readCachedOverview("headphones", true, 60, 2_000, "news"))?.text).toBe("News summary");
+    expect((await readCachedOverview("headphones", true, 60, 2_000, "forums"))?.text).toBe("Forums summary");
+    expect((await readCachedOverview("headphones", true, 60, 2_000, "shopping"))?.text).toBe("Shopping summary");
+
+    await deleteCachedOverview("headphones", true, "news");
+    expect(await readCachedOverview("headphones", true, 60, 2_000, "news")).toBeNull();
+    expect((await readCachedOverview("headphones", true, 60, 2_000, "all"))?.text).toBe("All summary");
+    expect((await readCachedOverview("headphones", true, 60, 2_000, "forums"))?.text).toBe("Forums summary");
+    expect((await readCachedOverview("headphones", true, 60, 2_000, "shopping"))?.text).toBe("Shopping summary");
   });
 
   it("stores, retrieves, expires by TTL, and deletes cached overviews", async () => {
@@ -128,7 +157,7 @@ describe("local-ai-cache", () => {
       },
     };
 
-    const hit = await readCachedOverview("vitest", true, 60, 2_000);
+    const hit = await readCachedOverview("vitest", true, 60, 2_000, "shopping");
     expect(hit?.text).toBe("From background cache [1].");
 
     await writeCachedOverview(
@@ -137,10 +166,12 @@ describe("local-ai-cache", () => {
       { text: "Updated [1].", serpResults: [], contextSummary: null, turns: [] },
       60,
       3_000,
+      "shopping",
     );
-    await deleteCachedOverview("vitest", true);
+    await deleteCachedOverview("vitest", true, "shopping");
     await clearLocalAiQueryCache();
 
     expect(messages.map((m) => m.action)).toEqual(["get", "set", "delete", "clear"]);
+    expect(messages.slice(0, 3).map((m) => m.tab)).toEqual(["shopping", "shopping", "shopping"]);
   });
 });
